@@ -1089,9 +1089,6 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
   });
 
   test("automatic captions keep translating while ASR waits for manual start", async () => {
-    document
-      .querySelector(".ytp-subtitles-button")
-      .setAttribute("aria-pressed", "false");
     create({ asrApiSlug: "asr", showList: "on" });
     await act(async () => flushPromises());
     expect(mockAcquire).toHaveBeenCalledTimes(1);
@@ -1427,6 +1424,20 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     cc.setAttribute("aria-pressed", "true");
     await act(async () => flushPromises());
     expect(mockAcquire).toHaveBeenCalledTimes(2);
+  });
+
+  test("CC off at load keeps KISS subtitles hidden until CC is turned on", async () => {
+    const cc = document.querySelector(".ytp-subtitles-button");
+    cc.setAttribute("aria-pressed", "false");
+    create();
+    await act(async () => flushPromises());
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(mockManagers).toHaveLength(0);
+    expect(props().acquisition.phase).toBe("cc_off");
+    cc.setAttribute("aria-pressed", "true");
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(mockManagers.at(-1).formattedSubtitles[0].text).toBe("hello");
   });
 
   test("YouTube changing CC during track initialization is not treated as a user stop", async () => {

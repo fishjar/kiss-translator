@@ -523,6 +523,20 @@ export class YouTubeCaptionProvider {
     if (cc !== this.#boundCc) {
       this.#boundCc = cc;
       this.#lastCc = cc?.getAttribute("aria-pressed") === "true";
+      // 首次绑定时若原生 CC 明确为关闭，则视为用户未开启字幕：不自动获取/显示，
+      // 等待 CC 打开后由 #syncYtSubtitleState 恢复获取（#1450）。
+      // 仅在本视频尚未开始获取时生效，避免播放中控件重建被误判为关闭。
+      if (
+        cc?.getAttribute("aria-pressed") === "false" &&
+        this.#acquisitionState.phase === "idle" &&
+        !this.#asr?.active
+      ) {
+        this.#ccBlocked = true;
+        this.#acquisitionState = {
+          phase: "cc_off",
+          cooldownUntil: this.#captionCooldownUntil,
+        };
+      }
       if (cc) this.#observeYtSubtitleState(cc);
     }
     if (this.#setting.autoTranslate && !this.#ccBlocked)
