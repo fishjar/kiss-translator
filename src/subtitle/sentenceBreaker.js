@@ -59,13 +59,10 @@ class Word {
     return this.text.trim();
   }
 
-  // 判断单词尾部是否带有英文的句尾结束标点符号
+  // 判断单词尾部是否带有英文的句尾结束标点符号。
+  // 句末标点后可能紧跟闭合引号或括号（如 obviously!"），这类单词与不带引号的句尾同等对待。
   get endsWithSentencePunc() {
-    return (
-      this.stripped.endsWith(".") ||
-      this.stripped.endsWith("?") ||
-      this.stripped.endsWith("!")
-    );
+    return /[.?!][”’"'\])]*$/.test(this.stripped);
   }
 
   // 判断单词尾部是否带有逗号
