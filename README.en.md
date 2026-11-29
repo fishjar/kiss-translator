@@ -37,7 +37,7 @@ A simple, open-source [bilingual translation extension & userscript](https://git
 
 ### Translation Scenarios & Interactions
 
-- **Multi-scenario coverage**: Bilingual webpage translation, instant input-field translation, selection word lookup, mouse-hover translation, plus webpage image hover translation and region screenshot translation. Fully supports rich text styling, custom translation styles, and a "show translation only (hide original)" mode.
+- **Multi-scenario coverage**: Bilingual webpage translation, instant input-field translation, selection word lookup, mouse-hover translation, webpage image translation, and region screenshot translation. Translate webpage images from the hover toolbar or the browser extension's context menu. Supports rich text styling, custom translation styles, and a "show translation only (hide original)" mode.
 - **Lookup & comparison panels**: Floating popup and standalone comparison window to contrast multiple translation services side by side, look up English words with built-in/Collins dictionaries, save vocabulary to word lists, and optionally enable automatic clipboard translation.
 - **YouTube bilingual subtitles**: Merges subtitle segments intelligently with AI semantic sentence segmentation and ASR speech transcription for generating subtitles; offers customizable subtitle styles, full subtitle transcript view, hover word lookup, vocabulary saving, and AI video summaries based on subtitles.
 

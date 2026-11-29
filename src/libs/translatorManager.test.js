@@ -1,3 +1,5 @@
+import { MSG_TRANSLATE_IMAGE } from "../config/msg";
+
 const mockTranslatorInstances = [];
 const mockTranslatorArgs = [];
 const mockTransboxInstances = [];
@@ -183,6 +185,7 @@ jest.mock("./imageTranslate/imageTranslateManager", () => ({
       updateSetting: jest.fn(),
       updateRule: jest.fn(),
       startScreenshot: jest.fn(),
+      openImage: jest.fn(),
     };
     mockImageTranslateInstances.push(instance);
     return instance;
@@ -331,6 +334,7 @@ function setupMockConstructors() {
       updateSetting: jest.fn(),
       updateRule: jest.fn(),
       startScreenshot: jest.fn(),
+      openImage: jest.fn(),
     };
     mockImageTranslateInstances.push(instance);
     return instance;
@@ -439,6 +443,50 @@ describe("TranslatorManager SPA lifecycle", () => {
     jest.runOnlyPendingTimers();
     jest.useRealTimers();
   });
+
+  test.each([false, true])(
+    "translates only the clicked DOM image (iframe: %s)",
+    (isIframe) => {
+      const addListener = jest.spyOn(window, "addEventListener");
+      const manager = createManager({ isIframe });
+      let onContextMenu;
+      try {
+        manager.start();
+        [, onContextMenu] = addListener.mock.calls.find(
+          ([type]) => type === "contextmenu"
+        );
+      } finally {
+        addListener.mockRestore();
+      }
+      document.body.innerHTML =
+        '<img src="/same.png"><a href="/link"><img src="/same.png"></a>';
+      const clicked = document.querySelector("a img");
+      const click = () =>
+        sendRuntimeMessage({
+          action: MSG_TRANSLATE_IMAGE,
+          args: { srcUrl: clicked.src },
+        });
+      const remember = (isTrusted = true) =>
+        onContextMenu({ isTrusted, composedPath: () => [clicked] });
+
+      remember(false);
+      click();
+      expect(
+        manager._imageTranslateManager?.openImage.mock.calls || []
+      ).toEqual([]);
+      expect(Boolean(manager._imageTranslateManager)).toBe(!isIframe);
+
+      remember();
+      click();
+      const imageManager = manager._imageTranslateManager;
+      expect(imageManager.openImage).toHaveBeenCalledWith(clicked, "all");
+      click();
+      remember();
+      clicked.remove();
+      click();
+      expect(imageManager.openImage).toHaveBeenCalledTimes(1);
+    }
+  );
 
   test("restarts runtime modules when body is replaced", async () => {
     const manager = createManager();

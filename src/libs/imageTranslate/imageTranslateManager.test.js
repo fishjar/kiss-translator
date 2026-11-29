@@ -177,6 +177,49 @@ describe("ImageTranslateManager", () => {
     act(() => manager.destroy());
   });
 
+  test("opening an image directly keeps disabled hover buttons hidden after layout detection", async () => {
+    const image = document.createElement("img");
+    Object.defineProperties(image, {
+      complete: { value: true },
+      naturalWidth: { value: 400 },
+      naturalHeight: { value: 300 },
+    });
+    image.getBoundingClientRect = () => ({
+      top: 100,
+      left: 20,
+      right: 420,
+      bottom: 400,
+      width: 400,
+      height: 300,
+    });
+    document.body.appendChild(image);
+    const manager = new ImageTranslateManager({
+      setting: {},
+      rule: { imageTransOpen: "false" },
+      isIframe: false,
+    });
+    const hoverButtons = () =>
+      document.querySelector(
+        ".kt-image-hover-root .kt-image-dual-btn-container"
+      );
+    try {
+      await act(async () => manager.openImage(image, "all"));
+      const props = require("../../views/ImageTranslate").mock.lastCall[0];
+      expect(props.showBox).toBe(true);
+      expect(props.initialAutoTranslate).toBe(true);
+      expect(hoverButtons()).toBeNull();
+
+      act(() =>
+        props.onLayoutDetected([
+          { order: 0, bbox: [0, 0, 100, 50], enabled: true },
+        ])
+      );
+      expect(hoverButtons()).toBeNull();
+    } finally {
+      act(() => manager.destroy());
+    }
+  });
+
   describe("layout state across translation", () => {
     const regions = [
       { order: 0, bbox: [0, 0, 200, 50], enabled: true },
@@ -692,7 +735,7 @@ describe("ImageTranslateManager", () => {
     act(() => manager.destroy());
   });
 
-  describe("actual screenshot pointer cancellation", () => {
+  describe("actual screenshot selection", () => {
     let manager;
     let originalImage;
     let alertSpy;
@@ -736,7 +779,11 @@ describe("ImageTranslateManager", () => {
         width: options.width,
         height: options.height,
       }));
-      manager = new ImageTranslateManager({ setting: {}, isIframe: false });
+      manager = new ImageTranslateManager({
+        setting: {},
+        rule: { imageTransOpen: "false" },
+        isIframe: false,
+      });
       await act(async () => manager.startScreenshot());
       act(() => {
         pointer(root().firstElementChild, "pointerdown", 100, 100);
@@ -749,6 +796,19 @@ describe("ImageTranslateManager", () => {
       global.Image = originalImage;
       alertSpy.mockRestore();
     });
+
+    test("keeps the screenshot toolbar available with image hover buttons disabled", async () => {
+      const toolbar = root().querySelector(".kt-image-dual-btn-container");
+      await act(async () =>
+        toolbar.querySelector(".kt-image-dual-btn--translate").click()
+      );
+      expect(props().showBox).toBe(true);
+      expect(props().initialAutoTranslate).toBe(true);
+      expect(
+        root().querySelector(".kt-image-dual-btn-container")
+      ).not.toBeNull();
+    });
+
     test.each(["move", "resize", "unchanged", "unopened", "small", "failure"])(
       "%s cancellation settles the source and permits another gesture",
       async (scenario) => {

@@ -32,7 +32,7 @@
   "image_screenshot_command": {
     "message": "Dịch ảnh chụp màn hình"
   },
-  "image_screenshot": {
-    "message": "Dịch ảnh chụp màn hình"
+  "translate_image": {
+    "message": "Dịch hình ảnh"
   }
 }
