@@ -1440,6 +1440,184 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(mockManagers.at(-1).formattedSubtitles[0].text).toBe("hello");
   });
 
+  const flushDom = () => act(async () => flushPromises());
+  const ccButton = () => document.querySelector(".ytp-subtitles-button");
+  const mountCc = (pressed) => {
+    const button = document.createElement("button");
+    button.className = "ytp-subtitles-button";
+    button.setAttribute("aria-pressed", pressed);
+    document.querySelector(".ytp-right-controls").appendChild(button);
+    return button;
+  };
+  const replacePlayer = (pressed) => {
+    document.body.innerHTML = `<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="${pressed}"></button></div></div>`;
+  };
+
+  test("CC button mounted off during loading cancels the automatic acquisition", async () => {
+    ccButton().remove();
+    let finish;
+    mockAcquire.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    create();
+    await flushDom();
+    expect(props().acquisition.phase).toBe("loading");
+    mockCancel.mockClear();
+    const cc = mountCc("false");
+    await flushDom();
+    expect(mockCancel).toHaveBeenCalled();
+    finish(mockResult("video-1"));
+    await flushDom();
+    expect(props().acquisition.phase).toBe("cc_off");
+    expect(mockManagers).toHaveLength(0);
+    cc.setAttribute("aria-pressed", "true");
+    await flushDom();
+    expect(mockAcquire).toHaveBeenCalledTimes(2);
+    expect(mockManagers.at(-1).formattedSubtitles[0].text).toBe("hello");
+  });
+
+  test("CC button mounted off after captions are ready hides them", async () => {
+    ccButton().remove();
+    create();
+    await flushDom();
+    expect(props().acquisition.phase).toBe("ready");
+    mountCc("false");
+    await flushDom();
+    expect(props().acquisition.phase).toBe("cc_off");
+    expect(mockManagers.at(-1).destroy).toHaveBeenCalled();
+  });
+
+  test.each(["toggle", "retry"])(
+    "a manual %s before the CC button mounts is not revoked by it",
+    async (action) => {
+      ccButton().remove();
+      create();
+      await flushDom();
+      if (action === "toggle") {
+        provider.updateSetting({ name: "autoTranslate", value: false });
+        provider.updateSetting({ name: "autoTranslate", value: true });
+      } else await props().retryAcquisition();
+      await flushDom();
+      mountCc("false");
+      await flushDom();
+      expect(props().acquisition.phase).toBe("ready");
+    }
+  );
+
+  test("rebuilding the player keeps manually enabled subtitles while CC stays off", async () => {
+    ccButton().setAttribute("aria-pressed", "false");
+    create();
+    await flushDom();
+    provider.updateSetting({ name: "autoTranslate", value: false });
+    provider.updateSetting({ name: "autoTranslate", value: true });
+    await flushDom();
+    expect(props().acquisition.phase).toBe("ready");
+    replacePlayer("false");
+    await flushDom();
+    expect(props().acquisition.phase).toBe("ready");
+    expect(mockManagers.at(-1).destroy).not.toHaveBeenCalled();
+  });
+
+  test("rebuilding the player while CC is off stays in cc_off", async () => {
+    ccButton().setAttribute("aria-pressed", "false");
+    create();
+    await flushDom();
+    replacePlayer("false");
+    await flushDom();
+    expect(props().acquisition.phase).toBe("cc_off");
+    expect(mockAcquire).not.toHaveBeenCalled();
+    ccButton().setAttribute("aria-pressed", "true");
+    await flushDom();
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+  });
+
+  test("a new video applies its own initial CC state again", async () => {
+    create();
+    await flushDom();
+    window.dispatchEvent(new Event("yt-navigate-start"));
+    window.history.replaceState({}, "", "/watch?v=video-2");
+    replacePlayer("false");
+    window.dispatchEvent(new Event("yt-navigate-finish"));
+    await flushDom();
+    expect(props().acquisition.phase).toBe("cc_off");
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+  });
+
+  test("stopping ASR returns to cc_off when native CC was never on", async () => {
+    ccButton().setAttribute("aria-pressed", "false");
+    create({ asrApiSlug: "asr", showList: "on" });
+    await flushDom();
+    props().onSubtitleListToggle(true);
+    const list = YouTubeSubtitleList.mock.results.at(-1).value;
+    props().asrActions.start();
+    props().asrActions.stop();
+    await flushDom();
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
+    expect(list.setBilingualSubtitles).toHaveBeenLastCalledWith([], 0);
+    expect(list.updateCaptionState).toHaveBeenLastCalledWith(
+      expect.objectContaining({ phase: "cc_off" })
+    );
+    ccButton().setAttribute("aria-pressed", "true");
+    await flushDom();
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+  });
+
+  test("stopping ASR does not restore captions the user had turned off", async () => {
+    create({ asrApiSlug: "asr" });
+    await flushDom();
+    ccButton().dispatchEvent(new Event("pointerdown"));
+    ccButton().setAttribute("aria-pressed", "false");
+    await flushDom();
+    props().asrActions.start();
+    const managers = mockManagers.length;
+    props().asrActions.stop();
+    await flushDom();
+    expect(props().acquisition.phase).toBe("cc_off");
+    expect(mockManagers).toHaveLength(managers);
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+  });
+
+  test("stopping ASR fetches captions when CC was turned on during ASR", async () => {
+    ccButton().setAttribute("aria-pressed", "false");
+    create({ asrApiSlug: "asr" });
+    await flushDom();
+    props().asrActions.start();
+    ccButton().setAttribute("aria-pressed", "true");
+    await flushDom();
+    props().asrActions.stop();
+    await flushDom();
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(props().acquisition.phase).toBe("ready");
+  });
+
+  test("a captionless video's dimmed CC button still reports no subtitles and suggests ASR", async () => {
+    // Real youtube.com DOM: aria-pressed="false", not disabled, SVG fill-opacity="0.3".
+    ccButton().setAttribute("aria-pressed", "false");
+    ccButton().innerHTML = '<svg fill-opacity="0.3"></svg>';
+    mockAcquire.mockRejectedValue(
+      Object.assign(new Error(), { code: "NO_SUBTITLES" })
+    );
+    create({ asrApiSlug: "asr", showList: "on" });
+    await flushDom();
+    expect(props().acquisition.phase).toBe("empty");
+    expect(
+      YouTubeSubtitleList.mock.results.at(-1).value.selectAsrTab
+    ).toHaveBeenCalled();
+  });
+
+  test("CC state is applied once a dimmed button becomes available", async () => {
+    ccButton().setAttribute("aria-pressed", "false");
+    ccButton().innerHTML = '<svg fill-opacity="0.3"></svg>';
+    create();
+    await flushDom();
+    ccButton().innerHTML = "<svg></svg>";
+    await flushDom();
+    expect(props().acquisition.phase).toBe("cc_off");
+  });
+
   test("YouTube changing CC during track initialization is not treated as a user stop", async () => {
     create();
     await act(async () => flushPromises());

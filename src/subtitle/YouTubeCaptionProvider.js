@@ -75,6 +75,13 @@ function sampleTranscriptForContext(
   ].join(AI_CONTEXT_TRANSCRIPT_SEPARATOR);
 }
 
+// 无字幕视频的 CC 按钮仍可见且 aria-pressed="false"，没有 disabled/aria-disabled，
+// 仅 SVG 带 fill-opacity="0.3"（已在 youtube.com 无头浏览器中核对）；
+// 这种“不可用”不代表用户关闭了字幕，不能当作 cc_off。
+function isCcButtonAvailable(button) {
+  return !!button && !button.querySelector('[fill-opacity="0.3"]');
+}
+
 /**
  * YouTube 字幕翻译与双语渲染入口。
  * 负责页面生命周期、字幕轨处理调度、异步竞态保护，并把结果交给播放器渲染器。
@@ -100,6 +107,10 @@ export class YouTubeCaptionProvider {
   #acquisitionState = { phase: "idle" };
   #translationError = false;
   #ccBlocked = false;
+  // 本视频是否已按原生 CC 的首个可用状态做过判定（或用户已手动覆盖），仅切换视频时重置
+  #ccInitialChecked = false;
+  // 启动 ASR 前原生字幕是否因 CC 关闭而被拦截，停止 ASR 时据此恢复
+  #ccOffBeforeAsr = false;
   #boundPlayer = null;
   #boundCc = null;
   #lastCc = null;
@@ -464,6 +475,8 @@ export class YouTubeCaptionProvider {
     this.#lastCc = null;
     this.#observedVideoId = null;
     this.#ccBlocked = false;
+    this.#ccInitialChecked = false;
+    this.#ccOffBeforeAsr = false;
     this.#waitingForContent = false;
     this.#translationError = false;
     this.#acquisitionState = { phase: "idle" };
@@ -511,7 +524,10 @@ export class YouTubeCaptionProvider {
       };
       this.#boundCc = null;
       this.#lastCc = null;
-      this.#acquisitionState = { phase: "idle" };
+      // 同一视频内重建播放器时，CC 关闭状态需要保留
+      this.#acquisitionState = this.#ccBlocked
+        ? { phase: "cc_off", cooldownUntil: this.#captionCooldownUntil }
+        : { phase: "idle" };
       const ads = player.querySelector(YT_AD_SELECTOR);
       if (ads) this.#moAds(ads);
     }
@@ -520,23 +536,11 @@ export class YouTubeCaptionProvider {
       (window.location.pathname.startsWith("/shorts/") ? player : null);
     this.#playerUi.injectToggleButton(controls);
     const cc = player.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
+    // 按钮可能晚于播放器挂载，或先不可用后可用，因此每次检查都尝试首次判定
+    this.#applyInitialCcState(cc);
     if (cc !== this.#boundCc) {
       this.#boundCc = cc;
       this.#lastCc = cc?.getAttribute("aria-pressed") === "true";
-      // 首次绑定时若原生 CC 明确为关闭，则视为用户未开启字幕：不自动获取/显示，
-      // 等待 CC 打开后由 #syncYtSubtitleState 恢复获取（#1450）。
-      // 仅在本视频尚未开始获取时生效，避免播放中控件重建被误判为关闭。
-      if (
-        cc?.getAttribute("aria-pressed") === "false" &&
-        this.#acquisitionState.phase === "idle" &&
-        !this.#asr?.active
-      ) {
-        this.#ccBlocked = true;
-        this.#acquisitionState = {
-          phase: "cc_off",
-          cooldownUntil: this.#captionCooldownUntil,
-        };
-      }
       if (cc) this.#observeYtSubtitleState(cc);
     }
     if (this.#setting.autoTranslate && !this.#ccBlocked)
@@ -614,6 +618,53 @@ export class YouTubeCaptionProvider {
       });
   }
 
+  /**
+   * 本视频首次见到可用的原生 CC 按钮时应用其状态：关闭则视为用户未开启字幕，
+   * 取消已开始的自动获取并等待 CC 打开（#1450）。之后的状态变化由观察器处理。
+   * 用户已手动覆盖或处于 ASR 模式时不干预。
+   *
+   * @param {HTMLButtonElement|null} cc YouTube 原生字幕按钮。
+   */
+  #applyInitialCcState(cc) {
+    if (
+      this.#ccInitialChecked ||
+      this.#asr?.active ||
+      (this.#asrWanted && !this.#asrDisabled) ||
+      !isCcButtonAvailable(cc)
+    )
+      return;
+    this.#ccInitialChecked = true;
+    if (cc.getAttribute("aria-pressed") !== "false") return;
+    this.#enterCcOff();
+    this.#playerUi.updateMenuProps();
+  }
+
+  /** 停止原生字幕的获取、处理与渲染，进入 cc_off 状态。 */
+  #enterCcOff() {
+    this.#ccBlocked = true;
+    this.#playerUi.resetTaskFeedback();
+    this.#acquisitionVersion++;
+    this.#acquirer?.cancel();
+    this.#bridge?.clear();
+    this.#processingVersion++;
+    this.#processingId = null;
+    this.#subtitleAbortController?.abort();
+    this.#aiChunkScheduler = null;
+    this.#destroyManager();
+    this.#acquisitionState = {
+      ...this.#acquisitionState,
+      phase: "cc_off",
+      code: null,
+      cooldownUntil: this.#captionCooldownUntil,
+    };
+  }
+
+  /** 用户点击重试：视为手动覆盖 CC 初始状态。 */
+  #retryCaptions() {
+    this.#ccInitialChecked = true;
+    return this.#acquire({ enableCc: this.#ccBlocked, refresh: true });
+  }
+
   #suggestAsrTab() {
     if (
       !youtubeAsrSupported ||
@@ -672,6 +723,8 @@ export class YouTubeCaptionProvider {
     this.#aiChunkScheduler = null;
     this.#processingId = null;
     this.#activeTrackKey = null;
+    // 术语表重载会再次进入这里，因此只置位、不清除
+    if (this.#ccBlocked) this.#ccOffBeforeAsr = true;
     this.#ccBlocked = false;
     this.#destroyManager();
     this.#subtitles = [];
@@ -741,6 +794,30 @@ export class YouTubeCaptionProvider {
         this.#destroyManager();
         this.#subtitles = [];
         this.#progressed = 0;
+        if (this.#ccOffBeforeAsr) {
+          this.#ccOffBeforeAsr = false;
+          // 启动前的快照对应关闭状态，不能用于恢复
+          this.#nativeCaptionSnapshot = null;
+          const cc = this.#boundPlayer?.querySelector(
+            YT_SUBTITLE_BUTTON_SELECTOR
+          );
+          // ASR 期间 CC 仍为关闭：回到 cc_off；若已被打开则照常重新获取
+          if (cc?.getAttribute("aria-pressed") !== "true") {
+            this.#ccBlocked = true;
+            this.#processingId = null;
+            this.#activeTrackKey = null;
+            this.#acquisitionState = {
+              phase: "cc_off",
+              cooldownUntil: this.#captionCooldownUntil,
+            };
+            this.#subtitleListManager?.setBilingualSubtitles([], 0);
+            this.#subtitleListManager?.updateCaptionState?.(
+              this.#acquisitionState
+            );
+            this.#playerUi.updateMenuProps();
+            return;
+          }
+        }
         if (!this.#restoreNativeCaptions()) {
           this.#processingId = null;
           this.#activeTrackKey = null;
@@ -801,6 +878,7 @@ export class YouTubeCaptionProvider {
     }
     this.#playerUi.resetTaskFeedback();
     this.#ccBlocked = false;
+    this.#ccOffBeforeAsr = false;
     if (enableCc) {
       this.#boundPlayer?.querySelector(YT_SUBTITLE_BUTTON_SELECTOR)?.click();
     }
@@ -976,22 +1054,7 @@ export class YouTubeCaptionProvider {
       this.#ccIntentAt &&
       Date.now() - this.#ccIntentAt < 1500
     ) {
-      this.#ccBlocked = true;
-      this.#playerUi.resetTaskFeedback();
-      this.#acquisitionVersion++;
-      this.#acquirer?.cancel();
-      this.#bridge?.clear();
-      this.#processingVersion++;
-      this.#processingId = null;
-      this.#subtitleAbortController?.abort();
-      this.#aiChunkScheduler = null;
-      this.#destroyManager();
-      this.#acquisitionState = {
-        ...this.#acquisitionState,
-        phase: "cc_off",
-        code: null,
-        cooldownUntil: this.#captionCooldownUntil,
-      };
+      this.#enterCcOff();
     }
     this.#ccIntentAt = 0;
     this.#playerUi.updateMenuProps();
@@ -1286,6 +1349,9 @@ export class YouTubeCaptionProvider {
       }
       this.#destroyManager();
     } else {
+      // 手动开启 KISS 翻译开关视为覆盖 CC 初始状态
+      this.#ccInitialChecked = true;
+      this.#ccOffBeforeAsr = false;
       this.#ccBlocked = false;
       this.#acquisitionState = {
         phase: "idle",
@@ -1396,8 +1462,7 @@ export class YouTubeCaptionProvider {
         ? { ...this.#acquisitionState }
         : { phase: "off" },
       translationError: this.#translationError,
-      retryAcquisition: () =>
-        this.#acquire({ enableCc: this.#ccBlocked, refresh: true }),
+      retryAcquisition: () => this.#retryCaptions(),
       retryTranslation: () => {
         this.#translationError = false;
         if (this.#managerInstance && this.#subtitles.length)
@@ -2206,8 +2271,7 @@ export class YouTubeCaptionProvider {
       return;
     this.#subtitleListManager = new YouTubeSubtitleList(videoEl, this.#i18n, {
       asrActions: youtubeAsrSupported ? this.#asrActions() : null,
-      retryCaptions: () =>
-        this.#acquire({ enableCc: this.#ccBlocked, refresh: true }),
+      retryCaptions: () => this.#retryCaptions(),
       onClose: () => {
         this.#subtitleListOverride = false;
         this.#subtitleListManager = null;
