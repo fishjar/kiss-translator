@@ -250,7 +250,8 @@ export class ImageHoverDetector {
   }
 
   #showButtonsForImage(img) {
-    if (!this.#isEligibleImage(img)) return;
+    // 右键打开翻译也会恢复悬停检测，按钮显示仍须遵守站点规则。
+    if (!this.#enabled || !this.#isEligibleImage(img)) return;
     if (this.#activeImage !== img) {
       this.#hideButtons(true);
       const cached = this.#getCachedLayout(img);
