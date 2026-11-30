@@ -1618,6 +1618,50 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(props().acquisition.phase).toBe("cc_off");
   });
 
+  test("CC button mounted without aria-pressed is judged once aria-pressed is set to false", async () => {
+    ccButton().remove();
+    let finish;
+    mockAcquire.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    create();
+    await flushDom();
+    const button = document.createElement("button");
+    button.className = "ytp-subtitles-button";
+    document.querySelector(".ytp-right-controls").appendChild(button);
+    await flushDom();
+    expect(props().acquisition.phase).toBe("loading");
+    mockCancel.mockClear();
+    button.setAttribute("aria-pressed", "false");
+    await flushDom();
+    expect(mockCancel).toHaveBeenCalled();
+    finish(mockResult("video-1"));
+    await flushDom();
+    expect(props().acquisition.phase).toBe("cc_off");
+    expect(mockManagers).toHaveLength(0);
+  });
+
+  test.each([
+    ["disabled", (button) => button.setAttribute("disabled", "")],
+    ["aria-disabled", (button) => button.setAttribute("aria-disabled", "true")],
+    ["hidden", (button) => button.setAttribute("hidden", "")],
+    ["display none", (button) => (button.style.display = "none")],
+  ])(
+    "a CC button that is %s is not treated as CC off",
+    async (_name, apply) => {
+      ccButton().setAttribute("aria-pressed", "false");
+      apply(ccButton());
+      mockAcquire.mockRejectedValue(
+        Object.assign(new Error(), { code: "NO_SUBTITLES" })
+      );
+      create();
+      await flushDom();
+      expect(props().acquisition.phase).toBe("empty");
+    }
+  );
+
   test("YouTube changing CC during track initialization is not treated as a user stop", async () => {
     create();
     await act(async () => flushPromises());

@@ -79,7 +79,14 @@ function sampleTranscriptForContext(
 // 仅 SVG 带 fill-opacity="0.3"（已在 youtube.com 无头浏览器中核对）；
 // 这种“不可用”不代表用户关闭了字幕，不能当作 cc_off。
 function isCcButtonAvailable(button) {
-  return !!button && !button.querySelector('[fill-opacity="0.3"]');
+  return (
+    !!button &&
+    !button.disabled &&
+    button.getAttribute("aria-disabled") !== "true" &&
+    !button.hidden &&
+    button.style?.display !== "none" &&
+    !button.querySelector('[fill-opacity="0.3"]')
+  );
 }
 
 /**
@@ -633,8 +640,11 @@ export class YouTubeCaptionProvider {
       !isCcButtonAvailable(cc)
     )
       return;
+    // aria-pressed 尚未写入时先不锁定，待 #syncYtSubtitleState 在其出现后再判断
+    const pressed = cc.getAttribute("aria-pressed");
+    if (pressed !== "true" && pressed !== "false") return;
     this.#ccInitialChecked = true;
-    if (cc.getAttribute("aria-pressed") !== "false") return;
+    if (pressed !== "false") return;
     this.#enterCcOff();
     this.#playerUi.updateMenuProps();
   }
@@ -794,7 +804,8 @@ export class YouTubeCaptionProvider {
         this.#destroyManager();
         this.#subtitles = [];
         this.#progressed = 0;
-        if (this.#ccOffBeforeAsr) {
+        // 术语表仍在加载时 #ccOffBeforeAsr 尚未置位，此时 #ccBlocked 仍为 true
+        if (this.#ccOffBeforeAsr || this.#ccBlocked) {
           this.#ccOffBeforeAsr = false;
           // 启动前的快照对应关闭状态，不能用于恢复
           this.#nativeCaptionSnapshot = null;
@@ -1040,6 +1051,7 @@ export class YouTubeCaptionProvider {
       this.#lastCc = ytSubtitleBtn.getAttribute("aria-pressed") === "true";
       return;
     }
+    this.#applyInitialCcState(ytSubtitleBtn);
     const on = ytSubtitleBtn.getAttribute("aria-pressed") === "true";
     const wasOn = this.#lastCc;
     this.#lastCc = on;
