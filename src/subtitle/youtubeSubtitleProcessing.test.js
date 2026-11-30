@@ -453,6 +453,42 @@ describe("youtubeSubtitleProcessing", () => {
     expect(chunks[0].map((item) => item.text)).toEqual(["hello", "world."]);
   });
 
+  test("does not end a chunk at a bare closing parenthesis", () => {
+    const chunks = splitEventsIntoChunks(
+      [
+        { text: "Suppose", start: 0, end: 100 },
+        { text: "that", start: 100, end: 200 },
+        { text: "f(x)", start: 200, end: 300 },
+        { text: "=0.", start: 300, end: 400 },
+        { text: "Next", start: 400, end: 500 },
+      ],
+      18
+    );
+
+    expect(chunks.map((chunk) => chunk.map((item) => item.text))).toEqual([
+      ["Suppose", "that", "f(x)", "=0."],
+      ["Next"],
+    ]);
+  });
+
+  test("ends a chunk at sentence punctuation followed by a closing quote", () => {
+    const chunks = splitEventsIntoChunks(
+      [
+        { text: "he", start: 0, end: 100 },
+        { text: "said", start: 100, end: 200 },
+        { text: '"obviously."', start: 200, end: 300 },
+        { text: "But", start: 300, end: 400 },
+        { text: "no", start: 400, end: 500 },
+      ],
+      22
+    );
+
+    expect(chunks.map((chunk) => chunk.map((item) => item.text))).toEqual([
+      ["he", "said", '"obviously."'],
+      ["But", "no"],
+    ]);
+  });
+
   test("treats chunkLength as a hard limit except for one oversized event", () => {
     const chunks = splitEventsIntoChunks(
       [
