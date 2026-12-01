@@ -489,6 +489,26 @@ describe("youtubeSubtitleProcessing", () => {
     ]);
   });
 
+  test.each(["。)", "！）"])(
+    "ends a chunk at CJK sentence punctuation followed by a closing parenthesis (%s)",
+    (ending) => {
+      const lastText = `下次再见吧朋友们${ending}`;
+      const chunks = splitEventsIntoChunks(
+        [
+          { text: "我们今天就讲到这里", start: 0, end: 100 },
+          { text: lastText, start: 100, end: 200 },
+          { text: "好", start: 200, end: 300 },
+        ],
+        20
+      );
+
+      expect(chunks.map((chunk) => chunk.map((item) => item.text))).toEqual([
+        ["我们今天就讲到这里", lastText],
+        ["好"],
+      ]);
+    }
+  );
+
   test("treats chunkLength as a hard limit except for one oversized event", () => {
     const chunks = splitEventsIntoChunks(
       [
