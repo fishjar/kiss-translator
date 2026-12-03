@@ -517,17 +517,35 @@ export function formatSubtitles(
     return subtitles;
   }
 
-  let subtitles = processSubtitles({
-    flatEvents,
-    maxChars: longSentenceThreshold,
-  });
+  // 首轮不限制字符数：若在此处按 longSentenceThreshold 硬截断，
+  // 超长句会在任意词后被切开，下面按连词和词数的二次切分将永远不会触发。
+  // 多个事件组成的超长句，字符上限由二次切分的 maxChars 保证。
+  let subtitles = processSubtitles({ flatEvents });
 
   const result = [];
+  let cursor = 0;
   for (const sub of subtitles) {
+    // 只含空白的事件不改变 trim 后的文本，跳过它们，避免被算进本句。
+    while (cursor < flatEvents.length && !flatEvents[cursor].text?.trim()) {
+      cursor++;
+    }
+    // 首轮句子由 flatEvents 中连续的非空事件按顺序组成，这里按顺序取回，
+    // 避免按时间区间筛选时漏掉零时长事件或重复收录时间重叠的事件。
+    // 文本逐个累加（与 flushBuffer 的 join(" ") 等价），长度够了才比较，避免每次重新拼接。
+    const subEvents = [];
+    let joined = "";
+    while (
+      cursor < flatEvents.length &&
+      !(joined.length >= sub.text.length && joined.trim() === sub.text)
+    ) {
+      const event = flatEvents[cursor++];
+      if (event.text) {
+        joined = subEvents.length ? `${joined} ${event.text}` : event.text;
+        subEvents.push(event);
+      }
+    }
+
     if (sub.text.length > longSentenceThreshold) {
-      const subEvents = flatEvents.filter(
-        (e) => e.start >= sub.start && e.start < sub.end
-      );
       if (subEvents.length > 1) {
         logger
           .child("subtitle")
