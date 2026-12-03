@@ -676,6 +676,29 @@ describe("youtubeSubtitleProcessing", () => {
     ]);
   });
 
+  test("does not emit an empty line for whitespace-only words inside an overlong sentence", () => {
+    const words = [
+      ...Array(15).fill("one"),
+      " ",
+      " ",
+      ..."but the rest continues today".split(" "),
+    ];
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      Array(15).fill("one").join(" "),
+      "but the rest continues today",
+    ]);
+  });
+
   test.each([
     [
       "zh-CN",

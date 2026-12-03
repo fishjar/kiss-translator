@@ -532,16 +532,18 @@ export function formatSubtitles(
     // 首轮句子由 flatEvents 中连续的非空事件按顺序组成，这里按顺序取回，
     // 避免按时间区间筛选时漏掉零时长事件或重复收录时间重叠的事件。
     // 文本逐个累加（与 flushBuffer 的 join(" ") 等价），长度够了才比较，避免每次重新拼接。
+    // 句中只含空白的事件参与文本比对，但不交给二次切分，否则会切出空行。
     const subEvents = [];
     let joined = "";
+    let joinedCount = 0;
     while (
       cursor < flatEvents.length &&
       !(joined.length >= sub.text.length && joined.trim() === sub.text)
     ) {
       const event = flatEvents[cursor++];
       if (event.text) {
-        joined = subEvents.length ? `${joined} ${event.text}` : event.text;
-        subEvents.push(event);
+        joined = joinedCount++ ? `${joined} ${event.text}` : event.text;
+        if (event.text.trim()) subEvents.push(event);
       }
     }
 
