@@ -681,7 +681,10 @@ export function splitEventsIntoChunks(flatEvents, chunkLength = 1000) {
 
     const isLastEvent = i === flatEvents.length - 1;
     if (!isLastEvent && currentChunkTextLength >= preferredBoundaryLength) {
-      const isEndOfSentence = /[.?!…\])]$/.test(event.text);
+      // 只有句末标点（含中日文句末标点，可带闭合引号或括号）才算句末；单独的 ")" 或 "]"（如 f(x)）不算。
+      const isEndOfSentence = /[。！？.?!…][”’"'」』】）》\])]*$/.test(
+        event.text
+      );
       const nextEvent = flatEvents[i + 1];
       const pauseDuration = nextEvent.start - event.end;
       if (isEndOfSentence || pauseDuration > PAUSE_THRESHOLD_MS) {
