@@ -14,7 +14,12 @@ import { decodeHTMLEntities } from "../libs/html.js";
  * @returns {number} - 转换后的总毫秒数数值
  */
 function parseTimestampToMilliseconds(timestamp) {
-  const ts = timestamp.trim();
+  // WebVTT 结束时间戳后面可能附带 cue settings（如 "00:00:02.5 align:start position:10.5%"），
+  // 仅取首个空白分隔的时间 token，避免设置项干扰小数补位或小数点拆分。
+  const ts = timestamp.trim().split(/\s+/)[0] || "";
+  if (!ts) {
+    return 0;
+  }
 
   // 如果时间戳不包含冒号 ":" 且不包含点号 "."，说明它是一个纯毫秒数字符串，直接转换为整型返回
   if (!ts.includes(":") && !ts.includes(".")) {
@@ -91,24 +96,23 @@ function formatMillisecondsToTimestamp(ms) {
 
 /**
  * 解析包含双语字幕的 VTT 文件内容。
- * // REVIEW: CRLF (\r\n) 换行符割裂解析隐患。
- * //    `vttText.split(/\n\n+/)` 在处理 Windows (\r\n) 格式换行符的 VTT 文件时，会由于 `\r` 的残留，
- * //    导致在进行行分割 `cue.split("\n")` 时每一行尾部依然带有 `\r` 符号。
- * //    这可能导致在匹配 `textLines[0]?.trim()` 以及时间戳行匹配时产生不可预知的字符串清洗或比对异常。
- * //    推荐在分割前先将字符串中的所有 `\r\n` 统一规范化为 `\n`。
  *
  * @param {string} vttText - VTT 文件的完整文本内容
  * @returns {Array<Object>} 包含字幕对象的数组，每个对象包含 start, end, text, 和 translation
  */
 export function parseBilingualVtt(vttText) {
-  // 清除可能存在的 UTF-8 BOM 头，并修剪首尾空白字符
-  const cleanText = vttText.replace(/^\uFEFF/, "").trim();
+  // 清除可能存在的 UTF-8 BOM 头，并统一将 CRLF / CR 规范化为 LF，
+  // 避免 Windows 换行符导致块分割失败或行尾残留 \r。
+  const cleanText = vttText
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .trim();
   if (!cleanText) {
     return [];
   }
 
-  // 按照两个或以上换行符对 VTT 块 (Cue Blocks) 进行分割
-  const cues = cleanText.split(/\n\n+/);
+  // 按照空行（含仅包含空格或制表符的空白行）对 VTT 块 (Cue Blocks) 进行分割
+  const cues = cleanText.split(/\n[ \t]*\n+/);
   const result = [];
 
   // 判断首个块是否为 "WEBVTT" 文件头，若是则跳过它，从索引 1 开始解析
