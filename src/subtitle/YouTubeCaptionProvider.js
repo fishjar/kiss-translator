@@ -1551,6 +1551,7 @@ export class YouTubeCaptionProvider {
         segmentationSignature,
         translationSignature,
         complete: false,
+        hasFallback: false,
         generation: this.#captionCacheGeneration,
       };
       if (
@@ -1646,6 +1647,7 @@ export class YouTubeCaptionProvider {
         if (context.segmentationSignature !== segmentationSignature) {
           this.#captionFinalCues.clear();
           context.complete = false;
+          context.hasFallback = false;
         } else if (context.translationSignature !== translationSignature) {
           for (const cue of this.#captionFinalCues.values())
             cue.translation = "";
@@ -1762,8 +1764,20 @@ export class YouTubeCaptionProvider {
   }
 
   // Only finalized source chunks and successful translations enter this map.
-  #recordCaptionChunk({ subtitles, progressed, start, end }) {
+  #recordCaptionChunk({
+    subtitles,
+    progressed,
+    start,
+    end,
+    isFallback = false,
+    fallback = false,
+  }) {
     if (!this.#captionCacheContext) return;
+    if (isFallback || fallback) {
+      // 任意分块降级为规则断句时，禁止在 AI segmentationSignature 下把缓存标记为完整，
+      // 以便短暂故障恢复后重新打开视频仍可重新触发 AI 断句。
+      this.#captionCacheContext.hasFallback = true;
+    }
     const previous = new Map(this.#captionFinalCues);
     const rendered = new Map(
       this.#subtitles.map((cue) => [captionCueKey(cue), cue])
@@ -1797,7 +1811,8 @@ export class YouTubeCaptionProvider {
       )
         this.#subtitles.splice(i, 1);
     }
-    this.#captionCacheContext.complete = progressed === 100;
+    this.#captionCacheContext.complete =
+      progressed === 100 && !this.#captionCacheContext.hasFallback;
     this.#appendProcessedSubtitles(
       (subtitles || []).map((cue) => ({
         ...cue,
@@ -1840,8 +1855,10 @@ export class YouTubeCaptionProvider {
         segmentationSignature,
         translationSignature,
         complete,
-        ...entry
+        ...rest
       } = latest;
+      const entry = { ...rest };
+      delete entry.hasFallback;
       if (this.#captionFinalCues.size)
         entry.bilingual = {
           segmentationSignature,
