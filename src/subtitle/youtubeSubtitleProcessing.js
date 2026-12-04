@@ -448,7 +448,7 @@ export function processSubtitles({
     }
 
     currentBuffer.push(segment);
-    bufferWordCount += segment.text.split(/\s+/).length;
+    bufferWordCount += segment.text.trim().split(/\s+/).filter(Boolean).length;
     bufferLength += segment.text.length + (currentBuffer.length > 1 ? 1 : 0);
   });
 

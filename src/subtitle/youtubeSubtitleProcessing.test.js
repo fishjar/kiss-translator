@@ -739,6 +739,22 @@ describe("youtubeSubtitleProcessing", () => {
     expect(subtitles[0].text.trim().split(/\s+/)).toEqual(words.slice(0, 3));
   });
 
+  test("counts aligned ASR words with leading whitespace as one word each", () => {
+    const flatEvents = Array.from({ length: 20 }, (_, index) => ({
+      text: " one",
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text.trim().split(/\s+/).length)).toEqual([
+      15, 5,
+    ]);
+  });
+
   test("keeps a trailing zero-duration pause word with the previous line", () => {
     const words =
       "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
