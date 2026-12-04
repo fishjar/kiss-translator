@@ -1,4 +1,8 @@
-import { createAssetStore, createTransportBroker } from "./transport";
+import {
+  createAssetStore,
+  createTransportBroker,
+  TRANSCRIBE_REQUEST_BODY_LIMIT,
+} from "./transport";
 import { runDeclarative } from "./declarative";
 import { providerHelpers } from "./sdk";
 import { TextEncoder, TextDecoder } from "util";
@@ -375,3 +379,75 @@ test.each([undefined, "", "private"])(
     }
   }
 );
+
+test("declarative transcribe allows 9 MiB audio upload through broker while non-transcribe enforces 8 MiB", async () => {
+  const fetchImpl = jest.fn(async () => ({
+    ok: true,
+    status: 200,
+    headers: new Map(),
+    text: async () => JSON.stringify({ text: "ok" }),
+  }));
+  const nineMiB = new Uint8Array(9 * 1024 * 1024);
+  const assets = createAssetStore();
+  const audioAsset = assets.put(new Blob([nineMiB], { type: "audio/mp4" }), {
+    filename: "chunk.m4a",
+    mimeType: "audio/mp4",
+  });
+  const transcribeBroker = createTransportBroker(api, {
+    fetchImpl,
+    assets,
+    requestBodyLimit: TRANSCRIBE_REQUEST_BODY_LIMIT,
+  });
+  const snapshot = {
+    apiVersion: 1,
+    rules: {
+      format: "http",
+      handlers: {
+        transcribe: {
+          request: {
+            url: "https://example.invalid/v1/audio/transcriptions",
+            method: "POST",
+            bodyType: "multipart",
+            body: {
+              file: { $ref: "input.audio" },
+              model: { $ref: "config.model" },
+            },
+          },
+          response: { kind: "json", map: { text: { $ref: "response.text" } } },
+        },
+      },
+    },
+  };
+  await expect(
+    runDeclarative(
+      snapshot,
+      "transcribe",
+      { audio: audioAsset },
+      {
+        config: api.pluginConfig,
+        helpers: providerHelpers,
+        secrets: transcribeBroker.secrets,
+        http: transcribeBroker.http,
+        assets,
+      }
+    )
+  ).resolves.toEqual({ text: "ok" });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+  const defaultBroker = createTransportBroker(api, {
+    fetchImpl,
+    assets,
+  });
+  await expect(
+    defaultBroker.http.request({
+      url: "https://example.invalid/v1/upload",
+      method: "POST",
+      bodyType: "multipart",
+      body: { file: audioAsset },
+    })
+  ).rejects.toMatchObject({
+    code: "RESOURCE_BUDGET_EXCEEDED",
+    message: expect.stringContaining("8 MiB"),
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});

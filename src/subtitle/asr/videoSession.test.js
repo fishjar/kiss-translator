@@ -724,6 +724,7 @@ test("same-language cached results do not hide a stopped audio download", async 
     setting: { toLang: "en" },
   });
   await test.session.start();
+  await test.session.postWork;
   expect(test.session.cacheHit).toBe(true);
   test.session.ensureDownload();
   test.download.error = Object.assign(new Error("network"), {
@@ -1918,5 +1919,204 @@ test("remote ASR caps recursive chunk splitting at max split depth", async () =>
   expect((current.endSample - current.startSample) / 16000).toBeGreaterThan(10);
   expect(session.shouldSplitRemoteChunkOnError(timeoutErr, current)).toBe(
     false
+  );
+});
+
+test("remote ASR schedules split sub-chunks in startSample order and pre-splits oversized indexed chunks", async () => {
+  const test = setup({
+    durationMs: 48000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 24,
+    },
+  });
+  const seenRanges = [];
+  test.recognize.mockImplementation(async (_service, chunk) => {
+    const startSec = chunk.startSample / 16000;
+    const endSec = chunk.endSample / 16000;
+    seenRanges.push([startSec, endSec]);
+    if (endSec - startSec > 15) {
+      throw Object.assign(new Error("HTTP 413 Payload Too Large"), {
+        code: "HTTP_ERROR",
+      });
+    }
+    return {
+      startSample: chunk.startSample,
+      endSample: chunk.endSample,
+      silent: false,
+      timingSource: "asr",
+      segments: [{ start: startSec, end: endSec, text: `seg-${startSec}` }],
+    };
+  });
+  await test.session.start();
+  await until(() => test.session.state.phase === "complete");
+  expect(seenRanges).toEqual([
+    [0, 19],
+    [0, 9.5],
+    [9.5, 19],
+    [19, 28.5],
+    [28.5, 38],
+    [38, 48],
+  ]);
+});
+
+test("reopening after partial split-chunk persistence carves out and recognizes the remaining half", async () => {
+  const halfSamples = 9 * 16000;
+  const test = setup({
+    durationMs: 18000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 24,
+    },
+    cached: {
+      chunks: [
+        {
+          startSample: 0,
+          endSample: halfSamples,
+          silent: false,
+          endOfMedia: false,
+          stage: "translated",
+          segments: [{ start: 0, end: 9, text: "first half" }],
+          subtitles: [
+            { start: 0, end: 9000, text: "first half", translation: "前半段" },
+          ],
+        },
+      ],
+      recognition: { complete: false },
+      translation: { complete: false },
+    },
+  });
+  await test.session.start();
+  await until(() => test.session.state.phase === "complete");
+  expect(
+    test.recognize.mock.calls.map(([, chunk]) => [
+      chunk.startSample,
+      chunk.endSample,
+    ])
+  ).toEqual([[halfSamples, 18 * 16000]]);
+});
+
+test("aborting audio signal during resolveAsrPrompt exits immediately without caching empty context", async () => {
+  let resolveFirst;
+  const getAsrContext = jest
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        })
+    )
+    .mockResolvedValueOnce({
+      basePrompt: "Title: Recovered",
+      summary: "Recovered summary",
+    });
+  const test = setup({ getAsrContext });
+  const controller = new AbortController();
+  const pending = test.session.resolveAsrPrompt(
+    { startSample: 0, endSample: 16000 },
+    controller.signal
+  );
+  controller.abort();
+  await expect(pending).rejects.toHaveProperty("name", "AbortError");
+  expect(test.session.asrContextData).toBeNull();
+  expect(test.session.asrContextPromise).toBeNull();
+  resolveFirst?.({ basePrompt: "Stale", summary: "Stale" });
+
+  const nextController = new AbortController();
+  const prompt = await test.session.resolveAsrPrompt(
+    { startSample: 0, endSample: 16000 },
+    nextController.signal
+  );
+  expect(prompt).toBe("Title: Recovered");
+  expect(test.session.asrContextData).toEqual({
+    basePrompt: "Title: Recovered",
+    summary: "Recovered summary",
+  });
+  expect(getAsrContext).toHaveBeenCalledTimes(2);
+});
+
+test("same-language recognition-complete cache hit runs local segmentation and exposes subtitles without downloading audio", async () => {
+  const test = setup({
+    cached: {
+      chunks: [cachedBlock("recognized")],
+      recognition: { complete: true },
+      translation: { complete: false },
+    },
+    setting: { toLang: "en" },
+  });
+  await test.session.start();
+  await test.session.postWork;
+  expect(test.session.cacheHit).toBe(true);
+  expect(test.createDownload).not.toHaveBeenCalled();
+  expect(test.recognize).not.toHaveBeenCalled();
+  expect(test.textProcessor.segment).toHaveBeenCalledTimes(1);
+  expect(test.textProcessor.translate).not.toHaveBeenCalled();
+  expect(test.session.subtitles()).toEqual([
+    expect.objectContaining({
+      text: "hello",
+      translation: "hello",
+    }),
+  ]);
+});
+
+test("translation failure falls back to segmented original text with draft translations cleared", async () => {
+  const test = setup();
+  test.textProcessor.translate.mockImplementationOnce(
+    async (cues, _signal, onUpdate) => {
+      onUpdate?.(
+        cues.map((cue) => ({
+          ...cue,
+          translation: "半句草稿",
+          _isDraftTranslation: true,
+        }))
+      );
+      throw Object.assign(new Error("failed"), { code: "TRANSLATION_FAILED" });
+    }
+  );
+  await test.session.start();
+  await until(
+    () =>
+      test.session.blocks.size === 4 &&
+      !test.session.work &&
+      !test.session.postWork
+  );
+  const failedBlockCues = test.session
+    .subtitles()
+    .filter((cue) => cue.start < 1000);
+  expect(failedBlockCues).toHaveLength(1);
+  expect(failedBlockCues[0]).toMatchObject({
+    text: "speech 0",
+    translation: "",
+  });
+});
+
+test("setTranslationTarget forwards cached ASR context summary to replacement textProcessor", async () => {
+  const replacementProcessor = {
+    segment: jest.fn(async () => []),
+    translate: jest.fn(async (cues) => cues),
+    setLanguage: jest.fn(),
+    setContextSummary: jest.fn(),
+  };
+  const test = setup({
+    cached: { chunks: [cachedBlock()], translation: { complete: true } },
+  });
+  await test.session.start();
+  test.session.asrContextData = {
+    basePrompt: "Title: Demo",
+    summary: "Reused smart summary",
+  };
+  await test.session.setTranslationTarget(
+    {
+      ...test.session.setting,
+      toLang: "ja",
+    },
+    replacementProcessor
+  );
+  expect(replacementProcessor.setContextSummary).toHaveBeenCalledWith(
+    "Reused smart summary"
   );
 });

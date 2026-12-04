@@ -2019,4 +2019,59 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     provider.destroy();
     expect(capturedSignal.aborted).toBe(true);
   });
+
+  test("ASR context extracts deduplicated terms from persisted terminologyTables structure", async () => {
+    loadTerminologySnapshot.mockResolvedValueOnce([
+      {
+        id: "tbl_1",
+        name: "Tech",
+        terms: "Alpha,阿尔法\nBeta,贝塔",
+        aiTerms: "Gamma,伽马\nAlpha,重复",
+        normalMatchMode: "auto",
+      },
+    ]);
+    mockDelayAsr = true;
+    create({
+      asrApiSlug: "asr",
+      termsList: ["tbl_1"],
+    });
+    await flushPromises();
+    props().asrActions.start();
+    await flushPromises();
+
+    const asr = mockAsrControllers[0];
+    const ctx = await asr.options.getAsrContext(new AbortController().signal);
+    expect(ctx.basePrompt).toContain("Terms: Alpha, Beta, Gamma");
+    expect(ctx.basePrompt.match(/Alpha/g)).toHaveLength(1);
+  });
+
+  test("ASR context ignores DOM fallback summary when native captions are unavailable", async () => {
+    mockTrack = null;
+    mockAcquire.mockRejectedValue(
+      Object.assign(new Error("empty"), { code: "NO_SUBTITLES" })
+    );
+    mockDocInfo = {
+      title: "No Captions Video",
+      description: "DOM video description",
+      summary: "DOM video description",
+    };
+    mockDelayAsr = true;
+    create({
+      asrApiSlug: "asr",
+      aiContextSlug: "ai-ctx",
+      transApis: [
+        { apiSlug: "ai-ctx", apiType: "openai", model: "gpt-4o-mini" },
+      ],
+    });
+    await flushPromises();
+    props().asrActions.start();
+    await flushPromises();
+
+    const asr = mockAsrControllers[0];
+    const ctx = await asr.options.getAsrContext(new AbortController().signal);
+    expect(ctx.summary).toBe("");
+    expect(ctx.basePrompt).toContain("Title: No Captions Video");
+    expect(ctx.basePrompt).toContain("Description: DOM video description");
+    expect(ctx.basePrompt).not.toContain("Summary:");
+  });
 });

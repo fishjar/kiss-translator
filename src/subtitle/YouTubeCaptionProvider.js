@@ -10,7 +10,8 @@ import { BilingualSubtitleManager } from "./BilingualSubtitleManager.js";
 import { YouTubeSubtitleList } from "./YouTubeSubtitleList.js";
 import { API_SPE_TYPES } from "../config";
 import { supportsApiCapability } from "../config/serviceSelection";
-import { downloadBlobFile } from "../libs/utils.js";
+import { downloadBlobFile, parseAITerms } from "../libs/utils.js";
+import { parseTerms } from "../libs/terms.js";
 import { newI18n } from "../config";
 import { buildBilingualVtt } from "./vtt.js";
 import { getDocInfo } from "../libs/docInfo.js";
@@ -1778,8 +1779,32 @@ export class YouTubeCaptionProvider {
   }
 
   async #getAsrContext(signal) {
+    const createAbortError = () =>
+      signal?.reason || new DOMException("Cancelled", "AbortError");
+    const raceWithAbort = (promise) => {
+      if (!signal) return promise;
+      if (signal.aborted) return Promise.reject(createAbortError());
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(createAbortError());
+        signal.addEventListener("abort", onAbort, { once: true });
+        Promise.resolve(promise).then(
+          (value) => {
+            signal.removeEventListener("abort", onAbort);
+            resolve(value);
+          },
+          (err) => {
+            signal.removeEventListener("abort", onAbort);
+            reject(err);
+          }
+        );
+      });
+    };
+
     const videoId = this.#videoId;
-    if (!videoId || this.#disposed || signal?.aborted) {
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+    if (!videoId || this.#disposed) {
       return { basePrompt: "", summary: "" };
     }
     if (!this.#docInfo || !Object.keys(this.#docInfo).length) {
@@ -1789,7 +1814,7 @@ export class YouTubeCaptionProvider {
     const hasAiContext = Boolean(aiContextSlug && aiContextSlug !== "-");
     if (hasAiContext && !this.#captionContextEnriched) {
       if (this.#captionContextPromise) {
-        await this.#captionContextPromise.catch(() => {});
+        await raceWithAbort(this.#captionContextPromise.catch(() => {}));
       } else {
         let flatEvents =
           this.#flatEvents.length > 0
@@ -1800,7 +1825,9 @@ export class YouTubeCaptionProvider {
               : null;
         if (!flatEvents && this.#acquirer && !signal?.aborted) {
           try {
-            const acquired = await this.#acquirer.acquire(videoId);
+            const acquired = await raceWithAbort(
+              this.#acquirer.acquire(videoId)
+            );
             if (
               !signal?.aborted &&
               !this.#disposed &&
@@ -1812,7 +1839,8 @@ export class YouTubeCaptionProvider {
               }
               flatEvents = prepareTimedTextEvents(acquired.events).flatEvents;
             }
-          } catch {
+          } catch (err) {
+            if (signal?.aborted || err?.name === "AbortError") throw err;
             // No YouTube caption track available; fall back to title/description/terms.
           }
         }
@@ -1829,18 +1857,23 @@ export class YouTubeCaptionProvider {
               processingVersion
             );
           }
-          await this.#captionContextPromise.catch(() => {});
+          await raceWithAbort(this.#captionContextPromise.catch(() => {}));
         }
       }
     }
-    if (signal?.aborted || this.#disposed || videoId !== this.#videoId) {
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+    if (this.#disposed || videoId !== this.#videoId) {
       return { basePrompt: "", summary: "" };
     }
     const parts = [];
     const title = (this.#docInfo?.title || document.title || "").trim();
     if (title) parts.push(`Title: ${title}`);
+    // 仅在真正通过 AI 完成智能上下文增强后才返回 summary；
+    // 无原生字幕视频下 docInfo.summary 仅为 DOM 兜底简介，不能传给 textProcessor.setContextSummary 误跳过 ASR 总结。
     const summary =
-      typeof this.#docInfo?.summary === "string"
+      this.#captionContextEnriched && typeof this.#docInfo?.summary === "string"
         ? this.#docInfo.summary.trim()
         : "";
     if (summary) {
@@ -1857,23 +1890,46 @@ export class YouTubeCaptionProvider {
     const tables = this.#setting.terminologyTables;
     if (tables && typeof tables === "object") {
       const seen = new Set();
-      for (const table of Object.values(tables)) {
+      let totalChars = 0;
+      const MAX_TERMS = 100;
+      const MAX_TERM_CHARS = 1000;
+      const addTerm = (rawTerm) => {
+        const term = String(rawTerm || "").trim();
+        if (!term || seen.has(term)) return false;
+        const nextChars = totalChars + term.length + (terms.length ? 2 : 0);
+        if (terms.length >= MAX_TERMS || nextChars > MAX_TERM_CHARS) {
+          return true;
+        }
+        seen.add(term);
+        terms.push(term);
+        totalChars = nextChars;
+        return false;
+      };
+      const tableList = Array.isArray(tables) ? tables : Object.values(tables);
+      outer: for (const table of tableList) {
+        if (!table || typeof table !== "object") continue;
+        // 真实术语表快照结构：{ id, name, terms: string, aiTerms: string, normalMatchMode }
+        if (typeof table.terms === "string" && table.terms.trim()) {
+          const parsed = parseTerms(table.terms, { fullDiagnostics: false });
+          for (const entry of parsed.originalOrder || parsed.terms || []) {
+            if (addTerm(entry?.key)) break outer;
+          }
+        }
+        if (typeof table.aiTerms === "string" && table.aiTerms.trim()) {
+          for (const src of Object.keys(parseAITerms(table.aiTerms))) {
+            if (addTerm(src)) break outer;
+          }
+        }
+        // 兼容旧测试或数组/entries 形态
         const entries = Array.isArray(table)
           ? table
           : Array.isArray(table?.entries)
             ? table.entries
             : [];
         for (const entry of entries) {
-          const term = String(
-            entry?.source ?? entry?.src ?? entry?.term ?? ""
-          ).trim();
-          if (term && !seen.has(term)) {
-            seen.add(term);
-            terms.push(term);
-            if (terms.length >= 100) break;
-          }
+          const term = entry?.source ?? entry?.src ?? entry?.term ?? "";
+          if (addTerm(term)) break outer;
         }
-        if (terms.length >= 100) break;
       }
     }
     if (terms.length) {

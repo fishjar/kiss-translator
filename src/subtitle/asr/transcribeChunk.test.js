@@ -591,3 +591,32 @@ test("does not retry without prompt on authentication errors", async () => {
   ).rejects.toBe(authError);
   expect(invokeService).toHaveBeenCalledTimes(1);
 });
+
+test("does not retry without prompt on HTTP 500 or unrelated 400 errors", async () => {
+  const prepareAudio = async () => ({
+    blob: new Blob(["aac"], { type: "audio/mp4" }),
+    startMs: 10000,
+    endMs: 12000,
+  });
+  for (const error of [
+    Object.assign(new Error("HTTP 500 Internal Server Error"), {
+      code: "HTTP_ERROR",
+    }),
+    Object.assign(new Error("HTTP 400: model not found"), {
+      code: "HTTP_ERROR",
+    }),
+  ]) {
+    invokeService.mockClear();
+    invokeService.mockReturnValue({
+      cancel: jest.fn(),
+      result: Promise.reject(error),
+    });
+    await expect(
+      transcribeAudioChunk(service, chunk, {
+        prepareAudio,
+        context: "Title: Demo",
+      })
+    ).rejects.toBe(error);
+    expect(invokeService).toHaveBeenCalledTimes(1);
+  }
+});

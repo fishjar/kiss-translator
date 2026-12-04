@@ -402,3 +402,48 @@ test("audio-block translation enriches context without invoking segmentation", a
   expect(apiTranslate.mock.calls[0][0].docInfo.summary).toBe("video context");
   expect(aiSegment).not.toHaveBeenCalled();
 });
+
+test("streaming partial translations stay marked as drafts and are re-translated on retry after failure", async () => {
+  apiTranslate
+    .mockImplementationOnce(async ({ onStreamChunk }) => {
+      onStreamChunk?.({ text: "半句草稿" });
+      throw Object.assign(new Error("stream interrupted"), {
+        code: "NETWORK_ERROR",
+      });
+    })
+    .mockResolvedValueOnce({ trText: ["完整译文"] });
+
+  const processor = createAsrTextProcessor(
+    {
+      ...setting,
+      apiSetting: { apiType: "OpenAI", apiSlug: "openai" },
+    },
+    identity
+  );
+  const snapshots = [];
+  const onUpdate = jest.fn((cues) => {
+    snapshots.push(cues.map((cue) => ({ ...cue })));
+  });
+  const signal = new AbortController().signal;
+
+  await expect(
+    processor.translate(
+      [{ start: 0, end: 1000, text: "Hello world", translation: "" }],
+      signal,
+      onUpdate
+    )
+  ).rejects.toThrow("stream interrupted");
+
+  expect(snapshots).toHaveLength(1);
+  expect(snapshots[0][0]).toMatchObject({
+    translation: "半句草稿",
+    _isDraftTranslation: true,
+  });
+
+  const retried = await processor.translate(snapshots[0], signal);
+  expect(apiTranslate).toHaveBeenCalledTimes(2);
+  expect(retried[0]).toMatchObject({
+    translation: "完整译文",
+    _isDraftTranslation: false,
+  });
+});

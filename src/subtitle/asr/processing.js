@@ -316,6 +316,7 @@ export function createAsrTextProcessor(setting, identity) {
 
       const currentFromLang = fromLang;
       const currentDocInfo = docInfo;
+      let batchFailed = false;
       const translateCue = async (cue) => {
         const result = await apiTranslate({
           text: cue.text,
@@ -329,12 +330,19 @@ export function createAsrTextProcessor(setting, identity) {
           translateVariants: setting.translateVariants ?? true,
           signal,
           onStreamChunk: ({ text: partialText }) => {
-            if (signal.aborted || typeof partialText !== "string") return;
+            if (
+              signal.aborted ||
+              batchFailed ||
+              typeof partialText !== "string"
+            )
+              return;
             const trimmed = partialText.trim();
             if (!trimmed) return;
             cue.translation = setting.parseLatex
               ? parseMathInText(decodeHTMLEntities(trimmed))
               : decodeHTMLEntities(trimmed);
+            // 流式增量仅作为草稿展示，未完整成功前保持 _isDraftTranslation，确保失败重试时会重新翻译。
+            cue._isDraftTranslation = true;
             onUpdate(output);
           },
         });
@@ -350,7 +358,9 @@ export function createAsrTextProcessor(setting, identity) {
           ? parseMathInText(decodeHTMLEntities(text))
           : decodeHTMLEntities(text);
         cue._isDraftTranslation = false;
-        onUpdate(output);
+        if (!batchFailed) {
+          onUpdate(output);
+        }
       };
 
       const groupSize = translationService.useBatchFetch
@@ -361,7 +371,12 @@ export function createAsrTextProcessor(setting, identity) {
         if (signal.aborted)
           throw signal.reason || new DOMException("Cancelled", "AbortError");
         const group = pendingCues.slice(i, i + groupSize);
-        await Promise.all(group.map(translateCue));
+        const settled = await Promise.allSettled(group.map(translateCue));
+        const rejected = settled.find((item) => item.status === "rejected");
+        if (rejected) {
+          batchFailed = true;
+          throw rejected.reason;
+        }
       }
       return output;
     },

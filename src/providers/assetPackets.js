@@ -166,7 +166,7 @@ export async function encodeAssets(store, ids) {
   if (entries.length > 8)
     throw providerError("INPUT_LIMIT_EXCEEDED", "Assets exceed 8 files.");
   if (entries.reduce((total, [, blob]) => total + blob.size, 0) > MAX_BYTES)
-    throw providerError("INPUT_LIMIT_EXCEEDED", "Assets exceed 8 MiB.");
+    throw providerError("INPUT_LIMIT_EXCEEDED", "Assets exceed 16 MiB.");
   const packets = [];
   for (const [assetId, blob] of entries) {
     const bytes = new Uint8Array(await blob.arrayBuffer());

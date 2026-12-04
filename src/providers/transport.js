@@ -13,6 +13,9 @@ import {
 } from "./audioAsset";
 
 const RESPONSE_LIMIT = 8 * 1024 * 1024;
+const DEFAULT_REQUEST_BODY_LIMIT = 8 * 1024 * 1024;
+// 仅对音频转写上传放宽请求体上限至 16 MiB，保持其他能力与响应体 8 MiB 预算不变。
+export const TRANSCRIBE_REQUEST_BODY_LIMIT = 16 * 1024 * 1024;
 
 /** A task-owned store. Asset IDs never grant access outside this invocation. */
 export function createAssetStore() {
@@ -54,7 +57,15 @@ export function createAssetStore() {
 
 export function createTransportBroker(
   instance,
-  { signal, assets, fetchImpl = globalThis.fetch, diagnostic: context }
+  {
+    signal,
+    assets,
+    fetchImpl = globalThis.fetch,
+    diagnostic: context,
+    requestBodyLimit = context?.method === "transcribe"
+      ? TRANSCRIBE_REQUEST_BODY_LIMIT
+      : DEFAULT_REQUEST_BODY_LIMIT,
+  }
 ) {
   const { secrets } = projectInstanceConfig(instance);
   const fields = new Set(
@@ -208,10 +219,10 @@ export function createTransportBroker(
         : typeof body === "string"
           ? new Blob([body]).size
           : body?.size || 0;
-    if (bodySize > RESPONSE_LIMIT)
+    if (bodySize > requestBodyLimit)
       throw providerError(
         "RESOURCE_BUDGET_EXCEEDED",
-        "Request body exceeds 8 MiB."
+        `Request body exceeds ${Math.round(requestBodyLimit / (1024 * 1024))} MiB.`
       );
     if (
       request.bodyType === "json" &&
