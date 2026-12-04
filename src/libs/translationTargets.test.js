@@ -206,3 +206,21 @@ test("skips entire ignored subtrees without consulting their descendants", () =>
   expect(skip.mock.calls.map(([node]) => node.tagName)).toEqual(["P", "SPAN"]);
   expect(document.querySelector("b").textContent).toBe("SECRET");
 });
+
+test("hasBlockLayout with a shared cache avoids quadratic layout reads on deep inline trees", () => {
+  const depth = 40;
+  document.body.innerHTML = `${"<span>".repeat(depth)}Deep inline text${"</span>".repeat(depth)}`;
+  const root = document.body.firstElementChild;
+  const readLayout = jest.fn(getNodeLayout);
+  const blockCache = new WeakMap();
+
+  let current = root;
+  while (current) {
+    expect(hasBlockLayout(current, null, null, readLayout, blockCache)).toBe(
+      false
+    );
+    current = current.firstElementChild;
+  }
+
+  expect(readLayout).toHaveBeenCalledTimes(depth);
+});
