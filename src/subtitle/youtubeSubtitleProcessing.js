@@ -314,6 +314,7 @@ export function isQualityPoor(
  * @param {object} [param0={}] 参数对象。
  * @param {Array<object>} param0.flatEvents 展平后的字幕事件流。
  * @param {boolean} [param0.usePause=false] 是否启用弱暂停和逻辑连词辅助断行。
+ * @param {boolean} [param0.usePauseWords=true] 是否按英文连词断行，仅在 usePause 时生效。
  * @param {number} [param0.timeout=1000] 单词间静音间隔断行阈值，单位毫秒。
  * @param {number} [param0.maxWords=15] 单行最大单词数。
  * @param {number} [param0.maxDurationMs=10000] 单行最大持续时间，单位毫秒。
@@ -322,6 +323,7 @@ export function isQualityPoor(
 export function processSubtitles({
   flatEvents,
   usePause = false,
+  usePauseWords = true,
   timeout = 1000,
   maxWords = 15,
   maxDurationMs = 10000,
@@ -401,7 +403,7 @@ export function processSubtitles({
     bufferLength = 0;
   };
 
-  flatEvents.forEach((segment) => {
+  flatEvents.forEach((segment, index) => {
     if (!segment.text) return;
 
     const lastSegment = currentBuffer[currentBuffer.length - 1];
@@ -417,19 +419,29 @@ export function processSubtitles({
       const isWordLimitExceeded =
         (usePause || isPauseOfSentence) && bufferWordCount >= maxWords;
       const startsWithSign = /^[[(♪]/.test(segment.text);
+      // 语音识别的对齐词可能带前导空格（如 " but"），仅匹配时去掉，不改原文。
       const startsWithPauseWord =
         usePause &&
-        groupedPauseWords["1"].has(segment.text.toLowerCase().split(" ")[0]) &&
+        usePauseWords &&
+        groupedPauseWords["1"].has(
+          segment.text.trimStart().toLowerCase().split(/\s+/)[0]
+        ) &&
         currentBuffer.length > 1;
+      // 二次切分时句末零时长的词并入上一行，避免产生 start === end 的字幕。
+      const isTrailingZeroDuration =
+        usePause &&
+        index === flatEvents.length - 1 &&
+        segment.end <= segment.start;
 
       if (
-        isEndOfSentence ||
-        isTimeout ||
-        isDurationExceeded ||
-        isLengthExceeded ||
-        isWordLimitExceeded ||
-        startsWithSign ||
-        startsWithPauseWord
+        !isTrailingZeroDuration &&
+        (isEndOfSentence ||
+          isTimeout ||
+          isDurationExceeded ||
+          isLengthExceeded ||
+          isWordLimitExceeded ||
+          startsWithSign ||
+          startsWithPauseWord)
       ) {
         flushBuffer();
       }
@@ -558,6 +570,8 @@ export function formatSubtitles(
         const reProcessed = processSubtitles({
           flatEvents: subEvents,
           usePause: true,
+          // 连词词库只有英文，其他空格分隔语言只按词数和字符数切分。
+          usePauseWords: !lang || lang.toLowerCase().startsWith("en"),
           maxChars: longSentenceThreshold,
         });
         result.push(...reProcessed);
