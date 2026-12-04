@@ -527,8 +527,126 @@ Cover these aspects:
 
 Output plain text only. No markdown, no formatting, no headers.`;
 
+export const SHARED_VIDEO_USER_PREFIX =
+  "Title: {{title}}\nDescription: {{description}}\n\nTranscript:\n{{transcript}}";
+
+export function buildCombinedContextSummaryPrompt(videoSummaryPrompt = {}) {
+  const summarySystem = String(videoSummaryPrompt?.systemPrompt || "").trim();
+  const rawUser = String(videoSummaryPrompt?.userPrompt || "").trim();
+  const systemHasTranscript = summarySystem.includes("{{transcript}}");
+  const isStandardUserPrefix =
+    (!rawUser && !systemHasTranscript) ||
+    rawUser === SHARED_VIDEO_USER_PREFIX ||
+    (rawUser.includes("{{transcript}}") &&
+      rawUser
+        .replace(
+          /Title:\s*\{\{title\}\}|Description:\s*\{\{description\}\}|Transcript:\s*\{\{transcript\}\}/g,
+          ""
+        )
+        .trim() === "");
+
+  let userPrompt = SHARED_VIDEO_USER_PREFIX;
+  if (!rawUser && systemHasTranscript) {
+    // 自定义 systemPrompt 已承载 {{transcript}} 且 userPrompt 留空时，不重复拼接完整字幕前缀；
+    // 若系统模板也缺少标题或简介占位符，仅补充轻量元数据头供 Task 1 上下文分析使用。
+    const missingMetaLines = [];
+    if (!summarySystem.includes("{{title}}")) {
+      missingMetaLines.push("Title: {{title}}");
+    }
+    if (!summarySystem.includes("{{description}}")) {
+      missingMetaLines.push("Description: {{description}}");
+    }
+    userPrompt = missingMetaLines.join("\n");
+  } else if (!isStandardUserPrefix) {
+    if (rawUser.includes("{{transcript}}")) {
+      // 自定义用户模板已包含 {{transcript}} 时直接复用为主体，避免与 SHARED_VIDEO_USER_PREFIX 叠加导致字幕原稿重复展开；
+      // 若缺少 {{title}} 或 {{description}}（且 systemPrompt 中也未包含），则前置轻量标题/简介头保障 Task 1 上下文完整。
+      const missingMetaLines = [];
+      if (
+        !rawUser.includes("{{title}}") &&
+        !summarySystem.includes("{{title}}")
+      ) {
+        missingMetaLines.push("Title: {{title}}");
+      }
+      if (
+        !rawUser.includes("{{description}}") &&
+        !summarySystem.includes("{{description}}")
+      ) {
+        missingMetaLines.push("Description: {{description}}");
+      }
+      userPrompt = missingMetaLines.length
+        ? `${missingMetaLines.join("\n")}\n\n${rawUser}`
+        : rawUser;
+    } else {
+      userPrompt = `${SHARED_VIDEO_USER_PREFIX}\n\nAdditional instructions for <summary>:\n${rawUser}`;
+    }
+  }
+
+  const systemPrompt = `Complete two separate tasks using the provided video title, description, and transcript.
+
+Output EXACTLY two XML blocks and nothing else outside them:
+<context>
+...
+</context>
+<summary>
+...
+</summary>
+
+Task 1 (<context> block):
+${summarizeSystemPrompt}
+
+Task 2 (<summary> block):
+${summarySystem || "Summarize the video clearly in {{to}} using Markdown."}`;
+
+  return {
+    systemPrompt,
+    userPrompt,
+  };
+}
+
+export function stripThinkBlocks(raw = "") {
+  let text = String(raw || "");
+  const leadingClosedThink = /^\s*<think>[\s\S]*?<\/think>/i;
+  while (leadingClosedThink.test(text)) {
+    text = text.replace(leadingClosedThink, "");
+  }
+  // 仅当输出头部仍处于未闭合的 <think> 推理块中时返回空串，避免正文提及字面量 <think> 截断后续内容。
+  if (/^\s*<think>/i.test(text)) {
+    return "";
+  }
+  return text.trim();
+}
+
+export function extractClosedContextBlock(raw = "") {
+  const cleaned = stripThinkBlocks(raw);
+  if (!cleaned) return "";
+  const match = cleaned.match(/<context>([\s\S]*?)<\/context>/i);
+  return (match?.[1] || "").trim();
+}
+
+export function parseCombinedContextSummaryResponse(raw = "") {
+  const text = stripThinkBlocks(raw);
+  if (!text) return { context: "", summary: "" };
+  const contextMatch = text.match(/<context>([\s\S]*?)<\/context>/i);
+  // 从闭合 </context> 之后的切片中贪婪匹配至最后一个 </summary>，
+  // 避免 <context> 正文提及 <summary> 或总结内嵌 <details><summary>...</summary></details> 导致截断。
+  const afterContext = contextMatch
+    ? text.slice(contextMatch.index + contextMatch[0].length)
+    : text;
+  const summaryMatch = afterContext.match(/<summary>([\s\S]*)<\/summary>/i);
+  if (contextMatch || summaryMatch) {
+    return {
+      context: (contextMatch?.[1] || "").trim(),
+      summary: (summaryMatch?.[1] || "").trim(),
+    };
+  }
+  return {
+    context: text,
+    summary: "",
+  };
+}
+
 export const defaultContextSummaryPrompt = Object.freeze({
   systemPrompt: summarizeSystemPrompt,
-  userPrompt:
-    "Title: {{title}}\nDescription: {{description}}\n\nTranscript:\n{{transcript}}",
+  userPrompt: SHARED_VIDEO_USER_PREFIX,
 });

@@ -5,11 +5,19 @@ import {
   loadTerminologySnapshot,
   TERMINOLOGY_INDEX,
 } from "../libs/terminologyStorage";
-import { apiSubtitle, apiSummarizeContext } from "../apis/index.js";
+import {
+  apiSubtitle,
+  apiSummarizeContext,
+  apiSummarizeContextAndVideo,
+} from "../apis/index.js";
 import { BilingualSubtitleManager } from "./BilingualSubtitleManager.js";
 import { YouTubeSubtitleList } from "./YouTubeSubtitleList.js";
 import { API_SPE_TYPES } from "../config";
-import { supportsApiCapability } from "../config/serviceSelection";
+import { DEFAULT_SUMMARY_PROMPT } from "../config/prompt.js";
+import {
+  supportsApiCapability,
+  supportsCombinedContextSummaryStream,
+} from "../config/serviceSelection";
 import { downloadBlobFile } from "../libs/utils.js";
 import { newI18n } from "../config";
 import { buildBilingualVtt } from "./vtt.js";
@@ -157,6 +165,9 @@ export class YouTubeCaptionProvider {
   #aiChunkScheduler = null;
   // 当前字幕断句/分块处理的取消控制器，用于视频或字幕轨切换时中止旧流式请求
   #subtitleAbortController = null;
+  // 上下文分析与合并视频总结专用取消控制器，与分块字幕重译（#subtitleAbortController）解耦，
+  // 避免切换翻译接口/断句/术语表时误杀后台正在生成的 <summary> 流。
+  #contextAbortController = null;
 
   // 控制双语字幕渲染、显示和位置计算的管理器实例
   #managerInstance = null;
@@ -440,6 +451,7 @@ export class YouTubeCaptionProvider {
     this.#acquisitionVersion++;
     this.#acquirer?.cancel();
     this.#subtitleAbortController?.abort();
+    this.#abortContextController();
     this.#processingVersion++;
     this.#destroyManager({ destroyList: true });
     this.#playerUi.removeToggleButton();
@@ -492,6 +504,7 @@ export class YouTubeCaptionProvider {
       this.#acquirer.cancel();
       this.#acquisitionVersion++;
       this.#subtitleAbortController?.abort();
+      this.#abortContextController();
       this.#processingVersion++;
       this.#processingId = null;
       this.#destroyManager();
@@ -580,6 +593,7 @@ export class YouTubeCaptionProvider {
           this.#acquirer.cancel();
           this.#acquisitionVersion++;
           this.#subtitleAbortController?.abort();
+          this.#abortContextController();
           this.#processingVersion++;
           this.#processingId = null;
           this.#destroyManager();
@@ -655,6 +669,7 @@ export class YouTubeCaptionProvider {
     this.#acquirer?.cancel();
     this.#processingVersion++;
     this.#subtitleAbortController?.abort();
+    this.#abortContextController();
     this.#aiChunkScheduler = null;
     this.#processingId = null;
     this.#activeTrackKey = null;
@@ -689,6 +704,7 @@ export class YouTubeCaptionProvider {
     const processingVersion = (this.#processingVersion += 1);
     this.#subtitleAbortController?.abort();
     this.#subtitleAbortController = new AbortController();
+    this.#abortContextController();
     this.#captionContextPromise = null;
     this.#captionContextEnriched = false;
     this.#startManager();
@@ -970,6 +986,7 @@ export class YouTubeCaptionProvider {
       this.#processingVersion++;
       this.#processingId = null;
       this.#subtitleAbortController?.abort();
+      this.#abortContextController();
       this.#aiChunkScheduler = null;
       this.#destroyManager();
       this.#acquisitionState = {
@@ -1258,6 +1275,7 @@ export class YouTubeCaptionProvider {
       this.#playerUi.resetTaskFeedback();
       this.#acquisitionVersion++;
       this.#acquirer?.cancel();
+      this.#abortContextController();
       this.#bridge?.clear();
       this.#acquisitionState = { ...this.#acquisitionState, phase: "off" };
       if (this.#flatEvents.length) {
@@ -1467,6 +1485,7 @@ export class YouTubeCaptionProvider {
     this.#processingId = trackKey;
     this.#subtitleAbortController?.abort();
     this.#subtitleAbortController = new AbortController();
+    this.#abortContextController();
     this.#aiChunkScheduler = null;
 
     if (this.#flatEvents.length) {
@@ -1981,9 +2000,32 @@ export class YouTubeCaptionProvider {
     });
   }
 
+  #abortContextController() {
+    this.#contextAbortController?.abort();
+    this.#contextAbortController = null;
+  }
+
+  #shouldCombineContextAndVideoSummary(contextApiSetting) {
+    const {
+      combineContextAndVideoSummary = false,
+      aiContextSlug,
+      summaryApiSlug,
+    } = this.#setting;
+    return Boolean(
+      combineContextAndVideoSummary &&
+        aiContextSlug &&
+        aiContextSlug !== "-" &&
+        summaryApiSlug &&
+        summaryApiSlug !== "-" &&
+        aiContextSlug === summaryApiSlug &&
+        supportsCombinedContextSummaryStream(contextApiSetting)
+    );
+  }
+
   /**
    * 异步调用 AI 总结 API，提取视频的专有名词、主要大意及语境背景。
    * 提取的信息会保存在 docInfo.summary 中，为之后的翻译步骤提供上下文提示。
+   * 开启合并单次请求时，会在同一次流式调用中同时生成并缓存侧栏视频总结。
    *
    * @private
    * @param {Array<object>} flatEvents 展平后的原始字幕单词节点流。
@@ -1991,7 +2033,15 @@ export class YouTubeCaptionProvider {
    * @returns {Promise<void>}
    */
   async #enrichDocInfoWithAI(flatEvents, processingVersion) {
-    const { aiContextSlug, transApis } = this.#setting;
+    const {
+      aiContextSlug,
+      summaryApiSlug,
+      summaryPromptSlug = "default_video_summary",
+      transApis = [],
+      prompts = [],
+      toLang,
+      to,
+    } = this.#setting;
 
     if (!aiContextSlug || aiContextSlug === "-") return;
     if (this.#isStaleProcessing(processingVersion)) return;
@@ -2013,21 +2063,84 @@ export class YouTubeCaptionProvider {
 
     if (fullTranscript.length < 200) return;
 
+    // 超长视频上下文会抽样截断，跳过合并以避免把抽样版总结当成完整原稿缓存给侧栏。
+    const isSampled = fullTranscript.length > AI_CONTEXT_TRANSCRIPT_MAX_LENGTH;
+    const combineSummary =
+      !isSampled &&
+      this.#shouldCombineContextAndVideoSummary(contextApiSetting);
     const transcript = sampleTranscriptForContext(fullTranscript);
 
     const videoId = this.#videoId;
     const docInfo = this.#docInfo;
+    const title = docInfo.title || document.title;
+    const description = this.#fullDescription || docInfo.description || "";
 
     try {
       this.#playerUi.showNotification(this.#i18n("ai_context_analyzing"));
 
-      const summary = await apiSummarizeContext({
-        videoId,
-        title: docInfo.title,
-        description: this.#fullDescription || docInfo.description,
-        transcript,
-        apiSetting: contextApiSetting,
-      });
+      let summary = "";
+      if (combineSummary) {
+        const videoSummaryApiSetting =
+          transApis.find((api) => api.apiSlug === summaryApiSlug) ||
+          contextApiSetting;
+        const summaryPrompt =
+          prompts.find((p) => p.slug === summaryPromptSlug) ||
+          DEFAULT_SUMMARY_PROMPT;
+        let resolveContextReady;
+        const contextReadyPromise = new Promise((resolve) => {
+          resolveContextReady = resolve;
+        });
+        const applyContext = (ctx) => {
+          if (
+            ctx &&
+            videoId === this.#videoId &&
+            !this.#isStaleProcessing(processingVersion)
+          ) {
+            docInfo.summary = ctx;
+            this.#captionContextEnriched = true;
+          }
+          resolveContextReady(ctx || "");
+        };
+        this.#abortContextController();
+        const contextAbortController = new AbortController();
+        this.#contextAbortController = contextAbortController;
+        const combinedPromise = apiSummarizeContextAndVideo({
+          videoId,
+          title,
+          description,
+          transcript,
+          summaryTranscript: fullTranscript,
+          apiSetting: contextApiSetting,
+          videoSummaryApiSetting,
+          summaryPrompt,
+          to: toLang || to || "zh-CN",
+          signal: contextAbortController.signal,
+          onContextReady: (ctx) => {
+            // 流式收到完整 </context> 后立即放行翻译，不再等待后面的 <summary> 生成完毕。
+            applyContext(ctx);
+          },
+        });
+        void combinedPromise
+          .then((combined) => {
+            applyContext(combined?.context || "");
+          })
+          .catch((err) => {
+            resolveContextReady("");
+            if (err?.name === "AbortError") return;
+            logger
+              .child("subtitle")
+              .warn("Youtube Provider: AI context enrichment failed", err);
+          });
+        summary = await contextReadyPromise;
+      } else {
+        summary = await apiSummarizeContext({
+          videoId,
+          title,
+          description,
+          transcript,
+          apiSetting: contextApiSetting,
+        });
+      }
 
       if (
         summary &&
@@ -2038,6 +2151,7 @@ export class YouTubeCaptionProvider {
         this.#captionContextEnriched = true;
       }
     } catch (err) {
+      if (err?.name === "AbortError") return;
       logger
         .child("subtitle")
         .warn("Youtube Provider: AI context enrichment failed", err);
@@ -2064,6 +2178,7 @@ export class YouTubeCaptionProvider {
     this.#processingId = null;
     this.#subtitleAbortController?.abort();
     this.#subtitleAbortController = new AbortController();
+    this.#abortContextController();
     this.#aiChunkScheduler = null;
     this.#destroyManager();
     clearMsgHistory(this.#setting.apiSlug);
