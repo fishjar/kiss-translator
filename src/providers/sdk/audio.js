@@ -2,6 +2,7 @@ import { buildChatRequest } from "./openai";
 import { toIso6391, languages } from "./languages";
 import { providerError } from "../capabilities";
 import { alignedAsrWords } from "../asrWords";
+import { extractHttpErrorSummary } from "../httpError";
 
 const url = (baseUrl, path) =>
   buildChatRequest({ baseUrl, model: "unused", messages: [] }).url.replace(
@@ -14,11 +15,13 @@ export function buildTranscriptionRequest({
   model,
   audio,
   language,
+  context,
   requireTimestamps = false,
   auth,
 }) {
   if (!model || !audio?.assetId)
     throw providerError("INVALID_INPUT", "Model and audio asset are required.");
+  const prompt = typeof context === "string" ? context.trim() : "";
   return {
     url: url(baseUrl, "audio/transcriptions"),
     method: "POST",
@@ -31,13 +34,27 @@ export function buildTranscriptionRequest({
       response_format: requireTimestamps ? "verbose_json" : "json",
       ...(requireTimestamps && { "timestamp_granularities[]": "segment" }),
       ...(language && language !== "auto" && { language: toIso6391(language) }),
+      ...(prompt && { prompt }),
     },
   };
 }
 
 export function parseTranscription(response) {
-  if (response.status < 200 || response.status >= 300)
-    throw providerError("HTTP_ERROR", `HTTP ${response.status}`);
+  if (response.status < 200 || response.status >= 300) {
+    const details =
+      response.status >= 400 && response.status < 500
+        ? extractHttpErrorSummary(response.body)
+        : "";
+    const error = providerError(
+      "HTTP_ERROR",
+      details
+        ? `HTTP ${response.status}: ${details}`
+        : `HTTP ${response.status}`
+    );
+    error.status = response.status;
+    if (details) error.details = details;
+    throw error;
+  }
   let data = response.body;
   if (typeof data === "string") {
     try {

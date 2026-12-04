@@ -808,6 +808,29 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
       global.MutationObserver = NativeObserver;
     }
   });
+  test("ASR opens the sidebar when showList is enabled and first cues arrive", async () => {
+    mockDelayAsr = true;
+    mockAcquire.mockReturnValue(new Promise(() => {}));
+    create({ asrApiSlug: "asr", showList: "on" });
+    await act(async () => flushPromises());
+    props().asrActions.start();
+    const asr = mockAsrControllers[0];
+    expect(asr.start).toHaveBeenCalledTimes(1);
+    expect(YouTubeSubtitleList).not.toHaveBeenCalled();
+    asr.options.onSubtitles(
+      [{ start: 0, end: 1000, text: "audio", translation: "语音" }],
+      { recognition: { percent: 10 } }
+    );
+    expect(YouTubeSubtitleList).toHaveBeenCalledTimes(1);
+    expect(props().subtitleListVisible).toBe(true);
+    YouTubeSubtitleList.mock.calls[0][2].onClose();
+    expect(props().subtitleListVisible).toBe(false);
+    asr.options.onSubtitles(
+      [{ start: 0, end: 1000, text: "audio", translation: "语音" }],
+      { recognition: { percent: 20 } }
+    );
+    expect(YouTubeSubtitleList).toHaveBeenCalledTimes(1);
+  });
   test("ASR start does not open the sidebar, and the list switch can reopen it during recognition", async () => {
     mockDelayAsr = true;
     create({ asrApiSlug: "asr", showList: "off" });
@@ -1135,15 +1158,15 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     }
   );
 
-  test("configured ASR does not open a list during caption loading or when manually started cues arrive", async () => {
+  test("configured ASR does not open a list during caption loading, and opens when manually started cues arrive", async () => {
     mockAcquire.mockReturnValue(new Promise(() => {}));
     create({ showList: "on", asrApiSlug: "asr" });
     await flushPromises();
     expect(YouTubeSubtitleList).not.toHaveBeenCalled();
     props().asrActions.start();
     expect(mockManagers.at(-1).formattedSubtitles[0].text).toBe("audio");
-    expect(YouTubeSubtitleList).not.toHaveBeenCalled();
-    expect(props().subtitleListVisible).toBe(false);
+    expect(YouTubeSubtitleList).toHaveBeenCalledTimes(1);
+    expect(props().subtitleListVisible).toBe(true);
   });
 
   test("manual empty list reopens immediately after translation resumes without ASR support", async () => {
@@ -1916,5 +1939,277 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(sentTranscript).toContain(middleMarker);
     expect(sentTranscript).toContain(tailMarker);
     expect(sentTranscript).toContain("\n...\n");
+  });
+
+  test("starting ASR keeps in-flight smart context running and reuses it without duplicate requests", async () => {
+    const longTranscript = Array.from(
+      { length: 40 },
+      (_, i) => `Synthetic line ${i} discussing NebulaCore architecture.`
+    ).join(" ");
+    prepareTimedTextEvents.mockReturnValue({
+      events: [{ text: longTranscript }],
+      flatEvents: [{ start: 0, end: 5000, text: longTranscript }],
+    });
+
+    let resolveSummary;
+    apiSummarizeContext.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSummary = resolve;
+        })
+    );
+
+    mockDelayAsr = true;
+    create({
+      asrApiSlug: "asr",
+      aiContextSlug: "ai-ctx",
+      transApis: [
+        { apiSlug: "ai-ctx", apiType: "openai", model: "gpt-4o-mini" },
+      ],
+    });
+    await flushPromises();
+    await flushPromises();
+    expect(apiSummarizeContext).toHaveBeenCalledTimes(1);
+
+    props().asrActions.start();
+    await flushPromises();
+
+    expect(apiSummarizeContext).toHaveBeenCalledTimes(1);
+
+    const asr = mockAsrControllers[0];
+    const ctxPromise = asr.options.getAsrContext(new AbortController().signal);
+    resolveSummary("NebulaCore glossary and topic summary");
+    const ctx = await ctxPromise;
+    expect(ctx.summary).toBe("NebulaCore glossary and topic summary");
+    expect(ctx.basePrompt).toContain("NebulaCore glossary and topic summary");
+    expect(apiSummarizeContext).toHaveBeenCalledTimes(1);
+  });
+
+  test("passes AbortSignal to apiSummarizeContext and aborts it on destroy", async () => {
+    const longTranscript = Array.from(
+      { length: 40 },
+      (_, i) => `Synthetic line ${i} discussing NebulaCore architecture.`
+    ).join(" ");
+    prepareTimedTextEvents.mockReturnValue({
+      events: [{ text: longTranscript }],
+      flatEvents: [{ start: 0, end: 5000, text: longTranscript }],
+    });
+
+    let capturedSignal;
+    apiSummarizeContext.mockImplementationOnce(
+      ({ signal }) =>
+        new Promise(() => {
+          capturedSignal = signal;
+        })
+    );
+
+    const provider = create({
+      aiContextSlug: "ai-ctx",
+      transApis: [
+        { apiSlug: "ai-ctx", apiType: "openai", model: "gpt-4o-mini" },
+      ],
+    });
+    await flushPromises();
+    await flushPromises();
+
+    expect(apiSummarizeContext).toHaveBeenCalledTimes(1);
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal.aborted).toBe(false);
+
+    provider.destroy();
+    expect(capturedSignal.aborted).toBe(true);
+  });
+
+  test("ASR context extracts deduplicated terms from persisted terminologyTables structure", async () => {
+    loadTerminologySnapshot.mockResolvedValueOnce([
+      {
+        id: "tbl_1",
+        name: "Tech",
+        terms: "Alpha,阿尔法\nBeta,贝塔",
+        aiTerms: "Gamma,伽马\nAlpha,重复",
+        normalMatchMode: "auto",
+      },
+    ]);
+    mockDelayAsr = true;
+    create({
+      asrApiSlug: "asr",
+      termsList: ["tbl_1"],
+    });
+    await flushPromises();
+    props().asrActions.start();
+    await flushPromises();
+
+    const asr = mockAsrControllers[0];
+    const ctx = await asr.options.getAsrContext(new AbortController().signal);
+    expect(ctx.basePrompt).toContain("Terms: Alpha, Beta, Gamma");
+    expect(ctx.basePrompt.match(/Alpha/g)).toHaveLength(1);
+  });
+
+  test("ASR context ignores DOM fallback summary when native captions are unavailable", async () => {
+    mockTrack = null;
+    mockAcquire.mockRejectedValue(
+      Object.assign(new Error("empty"), { code: "NO_SUBTITLES" })
+    );
+    mockDocInfo = {
+      title: "No Captions Video",
+      description: "DOM video description",
+      summary: "DOM video description",
+    };
+    mockDelayAsr = true;
+    create({
+      asrApiSlug: "asr",
+      aiContextSlug: "ai-ctx",
+      transApis: [
+        { apiSlug: "ai-ctx", apiType: "openai", model: "gpt-4o-mini" },
+      ],
+    });
+    await flushPromises();
+    props().asrActions.start();
+    await flushPromises();
+
+    const asr = mockAsrControllers[0];
+    const ctx = await asr.options.getAsrContext(new AbortController().signal);
+    expect(ctx.summary).toBe("");
+    expect(ctx.basePrompt).toContain("Title: No Captions Video");
+    expect(ctx.basePrompt).toContain("Description: DOM video description");
+    expect(ctx.basePrompt).not.toContain("Summary:");
+  });
+
+  test("switching aiContextSlug during active ASR resets cached context and re-summarizes with the new model", async () => {
+    const longTranscript = Array.from(
+      { length: 40 },
+      (_, i) => `Transcript line ${i} about distributed consensus.`
+    ).join(" ");
+    prepareTimedTextEvents.mockReturnValue({
+      events: [{ text: longTranscript }],
+      flatEvents: [{ start: 0, end: 5000, text: longTranscript }],
+    });
+    apiSummarizeContext
+      .mockResolvedValueOnce("Summary from model A")
+      .mockResolvedValueOnce("Summary from model B");
+
+    mockDelayAsr = true;
+    const provider = create({
+      asrApiSlug: "asr",
+      aiContextSlug: "ai-ctx-a",
+      transApis: [
+        { apiSlug: "ai-ctx-a", apiType: "openai", model: "model-a" },
+        { apiSlug: "ai-ctx-b", apiType: "openai", model: "model-b" },
+      ],
+    });
+    await flushPromises();
+    await flushPromises();
+    props().asrActions.start();
+    await flushPromises();
+
+    const asr = mockAsrControllers[0];
+    const ctxA = await asr.options.getAsrContext(new AbortController().signal);
+    expect(ctxA.summary).toBe("Summary from model A");
+    expect(apiSummarizeContext).toHaveBeenCalledTimes(1);
+
+    provider.updateSetting({ name: "aiContextSlug", value: "ai-ctx-b" });
+    expect(asr.restart).toHaveBeenCalledTimes(1);
+
+    const ctxB = await asr.options.getAsrContext(new AbortController().signal);
+    expect(ctxB.summary).toBe("Summary from model B");
+    expect(ctxB.basePrompt).toContain("Summary from model B");
+    expect(ctxB.basePrompt).not.toContain("Summary from model A");
+    expect(apiSummarizeContext).toHaveBeenCalledTimes(2);
+    expect(apiSummarizeContext.mock.calls[1][0].apiSetting.apiSlug).toBe(
+      "ai-ctx-b"
+    );
+  });
+
+  test("disabling aiContextSlug during active ASR clears old summary instead of injecting stale context", async () => {
+    const longTranscript = Array.from(
+      { length: 40 },
+      (_, i) => `Transcript line ${i} about compilers.`
+    ).join(" ");
+    prepareTimedTextEvents.mockReturnValue({
+      events: [{ text: longTranscript }],
+      flatEvents: [{ start: 0, end: 5000, text: longTranscript }],
+    });
+    apiSummarizeContext.mockResolvedValueOnce("Summary from model A");
+
+    mockDelayAsr = true;
+    const provider = create({
+      asrApiSlug: "asr",
+      aiContextSlug: "ai-ctx-a",
+      transApis: [{ apiSlug: "ai-ctx-a", apiType: "openai", model: "model-a" }],
+    });
+    await flushPromises();
+    await flushPromises();
+    props().asrActions.start();
+    await flushPromises();
+
+    const asr = mockAsrControllers[0];
+    const ctxA = await asr.options.getAsrContext(new AbortController().signal);
+    expect(ctxA.summary).toBe("Summary from model A");
+
+    provider.updateSetting({ name: "aiContextSlug", value: "-" });
+    expect(asr.restart).toHaveBeenCalledTimes(1);
+
+    const ctxOff = await asr.options.getAsrContext(
+      new AbortController().signal
+    );
+    expect(ctxOff.summary).toBe("");
+    expect(ctxOff.basePrompt).not.toContain("Summary from model A");
+    expect(ctxOff.basePrompt).not.toContain("Context:\n");
+  });
+
+  test("active ASR ignores acquirer onState updates and preserves flatEvents snapshot before first translated cue", async () => {
+    // 1) 无原生字幕视频下，ASR 启动后 #getAsrContext() 调用 acquirer.acquire() 不应把原生抓取状态改回 loading
+    mockTrack = null;
+    mockAcquire.mockRejectedValue(
+      Object.assign(new Error("empty"), { code: "NO_SUBTITLES" })
+    );
+    mockDelayAsr = true;
+    const provider1 = create({
+      asrApiSlug: "asr",
+      aiContextSlug: "ai-ctx",
+      transApis: [{ apiSlug: "ai-ctx", apiType: "openai", model: "m" }],
+    });
+    await flushPromises();
+    const ui1 = mockUiInstances[mockUiInstances.length - 1];
+    ui1.updateCaptionFeedback.mockClear();
+    mockAcquire.mockClear();
+
+    props().asrActions.start();
+    await flushPromises();
+
+    expect(ui1.updateCaptionFeedback).not.toHaveBeenCalled();
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    provider1.destroy();
+
+    // 2) 原生字幕已拿到 flatEvents 但尚未产出 subtitles 时切入 ASR，应保留 flatEvents 快照避免重复调用 acquire
+    const longTranscript = Array.from(
+      { length: 40 },
+      (_, i) => `Pending translation line ${i}.`
+    ).join(" ");
+    mockTrack = { languageCode: "en", vssId: "a.en", kind: "asr" };
+    mockAcquire.mockResolvedValue(mockResult("video-1"));
+    prepareTimedTextEvents.mockReturnValue({
+      events: [{ text: longTranscript }],
+      flatEvents: [{ start: 0, end: 5000, text: longTranscript }],
+    });
+    apiSubtitle.mockImplementation(() => new Promise(() => {}));
+    apiSummarizeContext.mockResolvedValueOnce("Snapshot context summary");
+
+    create({
+      asrApiSlug: "asr",
+      aiContextSlug: "ai-ctx",
+      transApis: [{ apiSlug: "ai-ctx", apiType: "openai", model: "m" }],
+    });
+    await flushPromises();
+    await flushPromises();
+    mockAcquire.mockClear();
+
+    props().asrActions.start();
+    await flushPromises();
+
+    const asr = mockAsrControllers[mockAsrControllers.length - 1];
+    const ctx = await asr.options.getAsrContext(new AbortController().signal);
+    expect(ctx.summary).toBe("Snapshot context summary");
+    expect(mockAcquire).not.toHaveBeenCalled();
   });
 });
