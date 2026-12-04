@@ -880,6 +880,20 @@ describe("SettingsSelect", () => {
       expect(combobox).not.toBeNull();
       expect(combobox.getAttribute("aria-haspopup")).toBe("listbox");
       expect(combobox.getAttribute("aria-label")).toBe("Service");
+      expect(combobox.getAttribute("aria-expanded")).toBe("false");
+
+      act(() => {
+        combobox.dispatchEvent(
+          new MouseEvent("mousedown", { bubbles: true, button: 0 })
+        );
+      });
+      const listbox = document.querySelector('[role="listbox"]');
+      expect(listbox).not.toBeNull();
+      // 真打开后 aria-expanded 同步翻转，aria-controls 指向在场浮层 id。
+      expect(combobox.getAttribute("aria-expanded")).toBe("true");
+      const controls = combobox.getAttribute("aria-controls");
+      expect(controls).toBeTruthy();
+      expect(document.getElementById(controls)).toBe(listbox);
     } finally {
       act(() => root.unmount());
       container.remove();

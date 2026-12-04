@@ -1,6 +1,7 @@
 /* eslint-disable testing-library/no-unnecessary-act, testing-library/no-container */
 import { act, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Simulate } from "react-dom/test-utils";
 import MenuItem from "@mui/material/MenuItem";
 import PopupMenu from "./PopupMenu";
 
@@ -616,6 +617,89 @@ describe("Popup menu placement", () => {
       modal.remove();
     }
   });
+
+  test("closes on Tab from a focused item without cancelling default focus move", () => {
+    // 焦点在弹层内项上按 Tab：捕获层接管关闭语义并阻断 MUI handleListKeyDown
+    // 的 preventDefault，默认焦点转移不被取消
+    const onClose = jest.fn();
+    render({ direction: "down", onClose }, [
+      <MenuItem key="style-one">Style one</MenuItem>,
+    ]);
+    const item = container.querySelector(".MuiMenuItem-root");
+    const event = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    act(() => {
+      item.dispatchEvent(event);
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith(expect.anything(), "tabKeyDown");
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  test("closes on Shift+Tab from a focused item without cancelling default focus move", () => {
+    const onClose = jest.fn();
+    render({ direction: "down", onClose }, [
+      <MenuItem key="style-one">Style one</MenuItem>,
+    ]);
+    const item = container.querySelector(".MuiMenuItem-root");
+    const event = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    act(() => {
+      item.dispatchEvent(event);
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith(expect.anything(), "tabKeyDown");
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  test("does not hijack Ctrl+Tab or Meta+Tab from a focused item", () => {
+    // 带修饰键的 Tab 属浏览器级操作（切标签），不得关菜单：捕获层须放行
+    const onClose = jest.fn();
+    render({ direction: "down", onClose }, [
+      <MenuItem key="style-one">Style one</MenuItem>,
+    ]);
+    const item = container.querySelector(".MuiMenuItem-root");
+    for (const mod of [
+      { ctrlKey: true },
+      { metaKey: true },
+      { altKey: true },
+    ]) {
+      onClose.mockClear();
+      const event = new KeyboardEvent("keydown", {
+        key: "Tab",
+        ...mod,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      act(() => {
+        item.dispatchEvent(event);
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(event.defaultPrevented).toBe(false);
+    }
+  });
+
+  test("passes a backdrop dismiss through to onClose as backdropClick", () => {
+    // 遮罩关闭原因须原样透传给调用方，供宿主按 reason 分流回焦。
+    const onClose = jest.fn();
+    render({ direction: "down", onClose });
+    const backdrop = container.querySelector(".MuiBackdrop-root");
+    expect(backdrop).not.toBeNull();
+    act(() => {
+      Simulate.click(backdrop);
+    });
+    expect(onClose).toHaveBeenCalledWith(expect.anything(), "backdropClick");
+  });
 });
 
 describe("Popup menu keyboard navigation and focus-scroll sync (shadow host)", () => {
@@ -926,5 +1010,146 @@ describe("Popup menu keyboard navigation and focus-scroll sync (shadow host)", (
       );
     });
     expect(onClose).toHaveBeenCalledWith(expect.anything(), "escapeKeyDown");
+  });
+});
+
+describe("PopupMenu focus contract locks", () => {
+  // 轻量夹具：.kt-m3-root 内锚点 + 渲染靶点（与生产入口同构，无 shadow）。
+  function mountMenuFixture() {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const m3Root = document.createElement("div");
+    m3Root.className = "kt-m3-root";
+    host.appendChild(m3Root);
+    const anchorEl = document.createElement("button");
+    anchorEl.textContent = "Style";
+    m3Root.appendChild(anchorEl);
+    const renderTarget = document.createElement("div");
+    m3Root.appendChild(renderTarget);
+    const root = createRoot(renderTarget);
+    const render = (children) =>
+      act(() =>
+        root.render(
+          <PopupMenu
+            anchorEl={anchorEl}
+            open
+            onClose={jest.fn()}
+            className="kt-popup-style-menu"
+            estimatedHeight={250}
+          >
+            {children}
+          </PopupMenu>
+        )
+      );
+    return { host, root, render, anchorEl };
+  }
+
+  // rAF 间 Flush：focusFirstItem 由 requestAnimationFrame(placementReady)
+  // 触发，间谍截获回调后统一在 act 内执行并清空，防跨用例串扰。
+  async function flushFocusFrames(rafSpy) {
+    await act(async () => {
+      rafSpy.mock.calls.forEach((call) => call[0](16));
+      rafSpy.mockClear();
+    });
+  }
+
+  test("hands focus to the selected item and never to the ul container", async () => {
+    // 焦点交接唯一所有权归 scriptFocus（focusFirstItem）：打开后焦点落
+    // Mui-selected 项；三键同给（autoFocus=false + disableAutoFocus +
+    // disableAutoFocusItem）下 MenuList 容器零聚焦腿——ul.focus 恒不调用。
+    const rafSpy = jest.spyOn(window, "requestAnimationFrame");
+    const ulFocusSpy = jest
+      .spyOn(HTMLUListElement.prototype, "focus")
+      .mockImplementation(() => {});
+    const { host, root, render } = mountMenuFixture();
+    try {
+      // 选中项不是唯一项：否则「聚焦选中项」与「聚焦首项」不可区分
+      render(
+        <>
+          <MenuItem>Other item</MenuItem>
+          <MenuItem selected>Selected item</MenuItem>
+        </>
+      );
+      await flushFocusFrames(rafSpy);
+      const paper = document.querySelector(".kt-popup-style-menu");
+      const selected = paper.querySelector(".MuiMenuItem-root.Mui-selected");
+      expect(selected).not.toBeNull();
+      expect(paper.querySelectorAll(".MuiMenuItem-root")).toHaveLength(2);
+      expect(document.activeElement).toBe(selected);
+      expect(document.activeElement).not.toBe(paper.querySelector("ul"));
+      expect(ulFocusSpy).not.toHaveBeenCalled();
+    } finally {
+      ulFocusSpy.mockRestore();
+      rafSpy.mockRestore();
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  test("leaves focus untouched when no focusable item exists (no container fallback)", async () => {
+    // 容器零焦点（宁缺勿错）：全部项不可聚焦时 focusFirstItem 不聚焦任何
+    // 目标——严禁回退聚焦 [role="menu"] / ul 容器本体。
+    const rafSpy = jest.spyOn(window, "requestAnimationFrame");
+    const { host, root, render, anchorEl } = mountMenuFixture();
+    try {
+      // 先建立触发器焦点基线：否则「不动焦点」在 activeElement=body 时
+      // 恒真，无法证明菜单没有把焦点从真实触发源处抢走
+      anchorEl.focus();
+      expect(document.activeElement).toBe(anchorEl);
+      render(<MenuItem disabled>Disabled item</MenuItem>);
+      await flushFocusFrames(rafSpy);
+      const paper = document.querySelector(".kt-popup-style-menu");
+      expect(document.activeElement).not.toBe(paper.querySelector("ul"));
+      expect(document.activeElement).toBe(anchorEl);
+      expect(paper.contains(document.activeElement)).toBe(false);
+    } finally {
+      rafSpy.mockRestore();
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  test("isShadowMenu resolves true for shadow-mounted menus", () => {
+    // isShadowMenu 判据的挂载拓扑前提锁：anchor 在 shadow root 内的
+    // .kt-m3-root 中时，菜单最终挂载进 ShadowRoot（而非 document.body），
+    // 容器根 getRootNode()=ShadowRoot、.host 存在。本用例只验证拓扑前提
+    // 本身，不覆盖 disableEnforceFocus 的行为面（后者由三键 prop 与
+    // FocusTrap 行为锁另行覆盖）。
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: "open" });
+    const m3Root = document.createElement("div");
+    m3Root.className = "kt-m3-root";
+    shadow.appendChild(m3Root);
+    const shadowAnchor = document.createElement("button");
+    shadowAnchor.textContent = "Shadow";
+    m3Root.appendChild(shadowAnchor);
+    const shadowRenderTarget = document.createElement("div");
+    m3Root.appendChild(shadowRenderTarget);
+    const shadowRootInstance = createRoot(shadowRenderTarget);
+
+    try {
+      act(() =>
+        shadowRootInstance.render(
+          <PopupMenu
+            anchorEl={shadowAnchor}
+            open
+            onClose={jest.fn()}
+            className="kt-popup-style-menu"
+            estimatedHeight={250}
+          >
+            <MenuItem selected>Shadow item</MenuItem>
+          </PopupMenu>
+        )
+      );
+      // 菜单应挂载到 shadow root 内的 .kt-m3-root（而非 document.body）
+      const paper = m3Root.querySelector(".kt-popup-style-menu");
+      expect(paper).not.toBeNull();
+      // 验证 paper 在 shadow root 内（getRootNode() 返回 ShadowRoot）
+      expect(paper.getRootNode()).toBe(shadow);
+    } finally {
+      act(() => shadowRootInstance.unmount());
+      host.remove();
+    }
   });
 });

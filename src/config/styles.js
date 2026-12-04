@@ -50,3 +50,10 @@ export const DEFAULT_CUSTOM_STYLES = [
     styleCode: `color: #209CEE;`, // 自定义样式的 CSS 原生规则字符串
   },
 ];
+
+// 样式来源标记：区分内置样式与用户自定义样式，供资源能力闸（仅自定义样式参与
+// url()/image-set() 清洗）与来源补齐判定使用。置于零依赖叶子模块，使只需标记
+// 常量的消费方（文件译文渲染、共享预览、来源补齐）无需引入 hooks/CustomStyles
+// 的 Setting→Storage 重依赖链——该链会把扩展服务拖进独立站点构建图。
+export const STYLE_SOURCE_BUILTIN = "builtin";
+export const STYLE_SOURCE_CUSTOM = "custom";

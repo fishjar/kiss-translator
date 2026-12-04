@@ -17,7 +17,7 @@ import { CssBaseline, ThemeProvider, createTheme } from "@mui/material";
 import { getFileClient } from "../../fileTranslation/client";
 import { DEFAULT_FILE_TRANSLATE_SETTING } from "../../config/setting";
 import { I18N, UI_LANGS } from "../../config/i18n";
-import { OPT_STYLE_ALL } from "../../config/styles";
+import { OPT_STYLE_ALL, STYLE_SOURCE_CUSTOM } from "../../config/styles";
 import { builtinStylesMap } from "../../libs/style";
 import { useHomepageSettings } from "../../homepage/useHomepageSettings";
 import { FOCUS_SILENT_CSS, resolveM3Colors } from "../../styles/m3";
@@ -28,6 +28,17 @@ import {
 } from "../../hooks/focusModality";
 
 const Context = createContext(null);
+
+// 文件译文自定义样式汇点：后端 getContext 的 styles[] 只 pick 三字段
+// （styleSlug/styleName/styleCode），来源标记在此补齐，使既有资源能力闸
+// （textStyleCode 的 source===custom 判定）对用户自定义样式生效。内置项由
+// 本域自带列表提供，不经此函数、保持无来源标记。
+export function markCustomStyleSources(styles = []) {
+  return styles.map((style) => ({
+    ...style,
+    source: STYLE_SOURCE_CUSTOM,
+  }));
+}
 
 // 本域自建主题的 secondary 档：MuiMenuItem 选中态底/文字唯一来源。
 // 浅档沿用域内定型值；暗档补齐 M3 暗色 secondaryContainer 族（m3.js 暗色
@@ -404,7 +415,7 @@ export function FileTranslationProvider({ children }) {
         styleName: i18n(styleSlug),
         styleCode: builtinStylesMap[styleSlug] || "",
       })),
-      ...context.styles,
+      ...markCustomStyleSources(context.styles),
     ],
     [context.styles, i18n]
   );

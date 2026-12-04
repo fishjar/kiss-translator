@@ -34,10 +34,12 @@ const OPTIONS_THEME = {
         MenuProps: {
           slots: { root: DropdownRoot },
           autoFocus: false,
+          disableAutoFocus: true,
           disableAutoFocusItem: true,
           disableScrollLock: true,
           TransitionComponent: Fade,
           transitionDuration: { enter: 90, exit: 0 },
+          MenuListProps: { className: "kt-settings-select__menu" },
           PaperProps: {
             sx: (theme) => ({
               ...dropdownPaper({ theme }),
