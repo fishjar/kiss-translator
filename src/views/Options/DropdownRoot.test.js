@@ -6,6 +6,7 @@ import TextField from "@mui/material/TextField";
 import MenuItem from "@mui/material/MenuItem";
 import OptionsTheme from "./OptionsTheme";
 import DropdownRoot from "./DropdownRoot";
+import { SettingsSelect } from "./SettingsCard";
 import ReusableAutocomplete from "./ReusableAutocomplete";
 import { notePointerInteraction } from "../../hooks/focusModality";
 
@@ -73,6 +74,62 @@ function mountSelect({ multiple = false, open = true } = {}) {
 
 const listbox = () => document.querySelector('[role="listbox"]');
 const dispatch = (target, event) => act(() => target.dispatchEvent(event));
+
+test.each(["ArrowDown", " "])(
+  "commits the next settings option after opening with %s",
+  (key) => {
+    const changed = jest.fn();
+    function Harness() {
+      const [value, setValue] = useState("a");
+      return (
+        <OptionsTheme>
+          <SettingsSelect
+            label="Mode"
+            value={value}
+            options={[
+              ["a", "First"],
+              ["b", "Second"],
+            ]}
+            onChange={(next) => {
+              changed(next);
+              setValue(next);
+            }}
+          />
+        </OptionsTheme>
+      );
+    }
+    act(() => root.render(<Harness />));
+    const trigger = container.querySelector('[role="combobox"]');
+    trigger.parentElement.getBoundingClientRect = () => ({
+      top: 100,
+      bottom: 148,
+      left: 100,
+      right: 360,
+      width: 260,
+      height: 48,
+    });
+    const press = (k) =>
+      dispatch(
+        document.activeElement,
+        new KeyboardEvent("keydown", {
+          key: k,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    act(() => trigger.focus());
+    press(key);
+    const [a, b] = listbox().querySelectorAll('[role="option"]');
+    expect(document.activeElement).toBe(a);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(b);
+    press("Enter");
+    expect(changed).toHaveBeenCalledWith("b");
+    expect(listbox()).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  }
+);
 
 test("keeps the page accessible and dismisses on the first unconsumed wheel gesture", () => {
   const trigger = mountSelect();

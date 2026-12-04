@@ -280,7 +280,7 @@ describe("popup menus", () => {
     expect(source).toContain("NARROW_SEGMENT_CHECKMARK_EXEMPTION");
   });
 
-  test("menu geometry follows the spec: gap 12, chip 32, switch 52x32 with press states", () => {
+  test("menu geometry follows the spec: gap 12, option 48, switch 52x32 with press states", () => {
     expect(
       getRuleBodies(".kt-popup-pattern-option.MuiMenuItem-root")[0]
     ).toContain("gap: 12px");
@@ -298,10 +298,24 @@ describe("popup menus", () => {
     expect(
       getRuleBodies(".kt-popup-language-menu .MuiMenuItem-root")[0]
     ).toContain("gap: 12px");
-    expect(getRuleBodies(".kt-popup-style-grid")[0]).toContain(
-      "grid-auto-rows: 32px"
+    // 全属性匹配：裸子串会被 min-height/max-height: 48px 穿透而假通过
+    expect(getRuleBodies(".kt-popup-style-option")[0]).toMatch(
+      /(?:^|;)\s*height:\s*48px\s*(?:;|$)/
     );
-    expect(getRuleBodies(".kt-popup-style-chip")[0]).toContain("height: 32px");
+    expect(getRuleBodies(".kt-popup-style-option")[0]).toContain(
+      "padding: 0 16px"
+    );
+    expect(getRuleBodies(".kt-popup-style-option")[0]).toContain(
+      "border-radius: 4px"
+    );
+    const styleMenuRule = getRuleBodies(
+      ".kt-popup-style-menu.MuiPaper-root"
+    )[0];
+    expect(styleMenuRule).toContain("min-width: 112px");
+    expect(styleMenuRule).toContain(
+      "max-width: min(280px, calc(100vw - 24px))"
+    );
+    expect(styleMenuRule).toContain("width: max-content");
     const switchRule = getRuleBodies(".kt-popup-switch")[0];
     expect(switchRule).toContain("width: 52px");
     expect(switchRule).toContain("height: 32px");
@@ -365,6 +379,63 @@ describe("segmented track tokens", () => {
     expect(
       getRuleBodies('.kt-popup-display-mode button[aria-checked="true"]')[0]
     ).toContain("color: var(--kt-onsecc)");
+  });
+});
+
+describe("popup style option keyboard ring", () => {
+  test("paints the listbox option ring with a system outline in forced-colors mode", () => {
+    // forced-colors 域 UA 丢弃 box-shadow 内嵌环：listbox 选项键盘环须以
+    // 系统色 outline 兜底，且该块源码序晚于默认 :focus-visible（同特异度
+    // 靠源码顺序压过 outline:none）。与 .kt-popup-global-feature 块同范式。
+    const forcedColorBodies = getCssAtRuleBodies(
+      POPUP_STYLES,
+      "@media (forced-colors: active)"
+    );
+    expect(
+      forcedColorBodies.some((body) =>
+        /\.kt-popup-style-option:focus-visible\s*\{[^}]*outline:\s*3px solid;[^}]*outline-offset:\s*-3px;[^}]*box-shadow:\s*none;/.test(
+          body
+        )
+      )
+    ).toBe(true);
+    // 定位含 override 的规则本身再比位置：lastIndexOf 会命中后续无关的
+    // forced-colors 块，使「override 晚于默认环」的比较失真
+    const overrideIdx = POPUP_STYLES.search(
+      /\.kt-popup-style-option:focus-visible\s*\{[^}]*outline:\s*3px solid;[^}]*outline-offset:\s*-3px;[^}]*box-shadow:\s*none;/
+    );
+    expect(overrideIdx).toBeGreaterThan(-1);
+    expect(overrideIdx).toBeGreaterThan(
+      POPUP_STYLES.indexOf(
+        ".kt-popup-style-option:focus-visible { outline: none;"
+      )
+    );
+  });
+
+  test("keeps the selected option identifiable in forced-colors mode", () => {
+    // forced-colors 域背景色被系统色接管：选中态仅靠 --kt-secc 底色不可辨，
+    // 失去焦点后无任何独立信号——以系统色 outline 作选中独立标记；排在
+    // :focus-visible 键盘环之前，聚焦态规则特异度更高，选中+聚焦仍呈现
+    // 键盘环（与 aria-selected 行的 ContentFab 菜单选中标记同口径）
+    const forcedColorBodies = getCssAtRuleBodies(
+      POPUP_STYLES,
+      "@media (forced-colors: active)"
+    );
+    expect(
+      forcedColorBodies.some((body) =>
+        /\.kt-popup-style-option--selected\s*\{[^}]*outline:\s*2px solid Highlight;[^}]*outline-offset:\s*-2px;/.test(
+          body
+        )
+      )
+    ).toBe(true);
+    const selectedMarkerIdx = POPUP_STYLES.indexOf(
+      ".kt-popup-style-option--selected { outline: 2px solid Highlight"
+    );
+    const focusRingIdx = POPUP_STYLES.indexOf(
+      ".kt-popup-style-option:focus-visible { outline: 3px solid"
+    );
+    expect(selectedMarkerIdx).toBeGreaterThan(-1);
+    expect(focusRingIdx).toBeGreaterThan(-1);
+    expect(selectedMarkerIdx).toBeLessThan(focusRingIdx);
   });
 });
 

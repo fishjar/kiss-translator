@@ -1,5 +1,6 @@
 import { keyframes } from "@emotion/css";
 import createEmotion from "@emotion/css/create-instance";
+import { sanitizeCssResources } from "./cssResourcePolicy";
 import {
   OPT_STYLE_NONE,
   OPT_STYLE_LINE,
@@ -216,7 +217,13 @@ export const genTextClass = (customStyles = []) => {
   const { css } = getTextEmotion();
   const styles = genBuiltinStyles(textKeyframes);
   customStyles.forEach((style) => {
-    styles[style.styleSlug] = style.styleCode;
+    // 自定义译文样式只排版与装饰、不加载资源：含 url()/image-set() 资源引用
+    // 的声明在注入前剔除，保留相邻合法声明。Emotion 文档样式与供 Shadow DOM
+    // 的样式文本消费同一份已清洗结果，绝不先把原稿写入样式表再删除，也不
+    // 就地改写存储记录。内置样式经工程审计、无外部资源引用，不在此清洗。
+    // 非字符串 styleCode 按无样式跳过，杜绝对象被 Emotion 序列化为资源声明。
+    if (typeof style.styleCode !== "string") return;
+    styles[style.styleSlug] = sanitizeCssResources(style.styleCode);
   });
 
   const textClass = {};

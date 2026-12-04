@@ -63,9 +63,8 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogContentText from "@mui/material/DialogContentText";
 import DialogActions from "@mui/material/DialogActions";
 import DOMPurify from "dompurify";
-import { css } from "@emotion/css";
 import { useFileTranslation } from "./State";
-import { builtinStylesMap } from "../../libs/style";
+import { getTextStyleClass, getRawStyleCode } from "./textStyleCode";
 import {
   DEFAULT_FILE_TRANSLATE_SETTING,
   PROMPT_CATEGORY_VLM,
@@ -154,26 +153,6 @@ function getFileMode(file) {
   return null;
 }
 const PdfWorkspace = lazy(() => import("./PdfWorkspace"));
-
-function getTextStyleClass(styleSlug, allTextStyles) {
-  if (!styleSlug || styleSlug === "style_none") return "";
-  const found = allTextStyles?.find((s) => s.styleSlug === styleSlug);
-  const rawCode = found?.styleCode || builtinStylesMap[styleSlug] || "";
-  if (!rawCode) return "";
-  try {
-    return css`
-      ${rawCode}
-    `;
-  } catch {
-    return "";
-  }
-}
-
-function getRawStyleCode(styleSlug, allTextStyles) {
-  if (!styleSlug || styleSlug === "style_none") return "";
-  const found = allTextStyles?.find((s) => s.styleSlug === styleSlug);
-  return found?.styleCode || builtinStylesMap[styleSlug] || "";
-}
 
 /**
  * 提取当前 EPUB 各章节实际导出正文与状态的快照，用于导出结果精确缓存与失效比对
