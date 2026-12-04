@@ -579,6 +579,11 @@ export default function SubtitleSetting() {
     (api) => api.apiSlug === summaryApiSlug
   );
   const isBuiltinSummary = activeSummaryApi?.apiType === OPT_TRANS_BUILTINAI;
+  // 与运行时 #shouldCombineContextAndVideoSummary 保持一致：需启用上下文、同服务且非 Chrome 内置 AI。
+  const isSameContextAndSummaryApi =
+    hasAiContext && aiContextSlug === summaryApiSlug;
+  const canCombineContextAndVideoSummary =
+    isSameContextAndSummaryApi && !isBuiltinSummary;
   const isBuiltinSummarizerSupported = useMemo(() => {
     return (
       typeof globalThis.Summarizer !== "undefined" ||
@@ -1296,15 +1301,28 @@ export default function SubtitleSetting() {
                         "combine_context_and_video_summary_requires_context",
                         "需先在下方「详细控制」中开启「增强智能上下文」才能激活此功能"
                       )
-                    : i18n(
-                        "combine_context_and_video_summary_hint",
-                        "在智能上下文分析时通过单次请求同时输出翻译上下文与视频总结，省去重复输入与思考开销，打开侧栏即可直接查看；手动点击重新生成仍走独立请求"
-                      )
+                    : isBuiltinSummary
+                      ? i18n(
+                          "combine_context_and_video_summary_unsupported_builtin",
+                          "Chrome 内置 AI 暂不支持与智能上下文合并单次请求"
+                        )
+                      : !isSameContextAndSummaryApi
+                        ? i18n(
+                            "combine_context_and_video_summary_requires_same_api",
+                            "需将「视频总结」与「增强智能上下文」设为同一接口服务才能开启合并"
+                          )
+                        : i18n(
+                            "combine_context_and_video_summary_hint",
+                            "在智能上下文分析时通过单次请求同时输出翻译上下文与视频总结，省去重复输入与思考开销，打开侧栏即可直接查看；手动点击重新生成仍走独立请求"
+                          )
                 }
               >
                 <SettingsSwitch
-                  checked={combineContextAndVideoSummary}
-                  disabled={!hasAiContext}
+                  checked={Boolean(
+                    combineContextAndVideoSummary &&
+                      canCombineContextAndVideoSummary
+                  )}
+                  disabled={!canCombineContextAndVideoSummary}
                   label={i18n(
                     "combine_context_and_video_summary",
                     "与智能上下文合并单次请求"

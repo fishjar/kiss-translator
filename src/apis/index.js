@@ -1259,6 +1259,39 @@ export const apiSummarizeContext = async ({
   return "";
 };
 
+// 追踪后台合并流式请求正在生成的视频总结 Promise，避免侧栏自动加载（force: false）重复发起同类请求。
+const inflightVideoSummaryPromises = new Map();
+
+function createAbortError() {
+  if (typeof DOMException === "function") {
+    return new DOMException("The operation was aborted.", "AbortError");
+  }
+  const err = new Error("The operation was aborted.");
+  err.name = "AbortError";
+  return err;
+}
+
+function awaitWithAbortSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(createAbortError());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(createAbortError());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve(promise).then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 /**
  * 单次请求同时生成翻译上下文简报（context）与侧栏视频总结（summary），
  * 并将两份结果分别写入各自缓存，避免重复发送长字幕和双份思考开销。
@@ -1329,21 +1362,75 @@ export const apiSummarizeContextAndVideo = async ({
     return { context: cachedContext, summary: cachedVideoSummary };
   }
 
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
+  let resolveInflightSummary;
+  const inflightSummaryPromise = new Promise((resolve) => {
+    resolveInflightSummary = resolve;
+  });
+  inflightVideoSummaryPromises.set(videoCacheInput, inflightSummaryPromise);
+  const finishInflightSummary = (summaryText = "") => {
+    if (
+      inflightVideoSummaryPromises.get(videoCacheInput) ===
+      inflightSummaryPromise
+    ) {
+      inflightVideoSummaryPromises.delete(videoCacheInput);
+    }
+    resolveInflightSummary(summaryText || "");
+  };
+
+  // cachedContext 已命中而 cachedVideoSummary 未命中时，先放行翻译并直接走独立视频总结请求，
+  // 既省去重复生成 <context> 的开销，也确保不会因 contextDispatched 阻止非流式回退。
+  if (cachedContext) {
+    onContextReady?.(cachedContext);
+    try {
+      const summary = await handleSummarize({
+        title,
+        description,
+        transcript: summaryTranscript,
+        apiSetting: summaryTargetApi,
+        prompt: resolvedSummaryPrompt,
+        to,
+        signal,
+      });
+      if (summary) {
+        putHttpCachePolyfill(videoCacheInput, null, summary);
+      }
+      finishInflightSummary(summary || "");
+      return {
+        context: cachedContext,
+        summary: summary || "",
+      };
+    } catch (err) {
+      finishInflightSummary("");
+      if (!signal?.aborted && err?.name !== "AbortError") {
+        logger
+          .child("index")
+          .warn("video summary generation failed with cached context", err);
+        return {
+          context: cachedContext,
+          summary: "",
+        };
+      }
+      throw err;
+    }
+  }
+
   let contextDispatched = false;
+  let streamedContextDispatched = false;
   let dispatchedContext = "";
-  const emitContextReady = (ctx) => {
+  const emitContextReady = (ctx, { fromStream = false } = {}) => {
     if (contextDispatched || !ctx) return;
     contextDispatched = true;
+    if (fromStream) {
+      streamedContextDispatched = true;
+    }
     dispatchedContext = ctx;
     putHttpCachePolyfill(contextCacheInput, null, ctx);
     onContextReady?.(ctx);
   };
-
-  if (cachedContext) {
-    contextDispatched = true;
-    dispatchedContext = cachedContext;
-    onContextReady?.(cachedContext);
-  }
 
   const combinedPrompt = buildCombinedContextSummaryPrompt(
     resolvedSummaryPrompt
@@ -1358,16 +1445,18 @@ export const apiSummarizeContextAndVideo = async ({
       prompt: combinedPrompt,
       to,
       signal,
-      shouldFallbackOnStreamError: () => !contextDispatched,
+      // 仅当本次流式请求已产出并放行 </context> 后才禁用非流式回退，避免首包失败无法回退。
+      shouldFallbackOnStreamError: () => !streamedContextDispatched,
       onStreamChunk: (partialText) => {
         if (contextDispatched) return;
         const streamedContext = extractClosedContextBlock(partialText);
         if (streamedContext) {
-          emitContextReady(streamedContext);
+          emitContextReady(streamedContext, { fromStream: true });
         }
       },
     });
   } catch (err) {
+    finishInflightSummary("");
     if (contextDispatched && !signal?.aborted && err?.name !== "AbortError") {
       logger
         .child("index")
@@ -1390,10 +1479,12 @@ export const apiSummarizeContextAndVideo = async ({
   if (summary) {
     putHttpCachePolyfill(videoCacheInput, null, summary);
   }
+  const finalSummary = summary || cachedVideoSummary || "";
+  finishInflightSummary(finalSummary);
 
   return {
     context: context || cachedContext || "",
-    summary: summary || cachedVideoSummary || "",
+    summary: finalSummary,
   };
 };
 
@@ -1480,6 +1571,17 @@ export const apiSummarizeVideo = async ({
     const cache = await getHttpCachePolyfill(cacheInput);
     if (cache) {
       return cache;
+    }
+
+    const inflight = inflightVideoSummaryPromises.get(cacheInput);
+    if (inflight) {
+      const inflightSummary = await awaitWithAbortSignal(inflight, signal);
+      if (inflightSummary) {
+        return inflightSummary;
+      }
+      if (signal?.aborted) {
+        throw createAbortError();
+      }
     }
   }
 

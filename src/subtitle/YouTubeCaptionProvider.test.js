@@ -2012,4 +2012,27 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(apiSummarizeContextAndVideo).not.toHaveBeenCalled();
     expect(apiSummarizeContext).toHaveBeenCalledTimes(1);
   });
+
+  test("skips combining and falls back to standalone apiSummarizeContext when transcript exceeds sampling limit", async () => {
+    const oversizedTranscript = "word ".repeat(14000);
+    expect(oversizedTranscript.length).toBeGreaterThan(60000);
+    prepareTimedTextEvents.mockReturnValue({
+      events: [{ text: oversizedTranscript }],
+      flatEvents: [{ start: 0, end: 3600000, text: oversizedTranscript }],
+    });
+    apiSummarizeContext.mockResolvedValueOnce("Sampled context only");
+
+    create({
+      aiContextSlug: "ai",
+      summaryApiSlug: "ai",
+      combineContextAndVideoSummary: true,
+      toLang: "zh-CN",
+      transApis: [{ apiSlug: "ai", apiType: "openai", apiName: "AI" }],
+    });
+    await flushPromises();
+    await flushPromises();
+
+    expect(apiSummarizeContextAndVideo).not.toHaveBeenCalled();
+    expect(apiSummarizeContext).toHaveBeenCalledTimes(1);
+  });
 });

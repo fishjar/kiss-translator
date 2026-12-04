@@ -2037,8 +2037,6 @@ export class YouTubeCaptionProvider {
     )
       return;
 
-    const combineSummary =
-      this.#shouldCombineContextAndVideoSummary(contextApiSetting);
     const fullTranscript = flatEvents
       .map((e) => e.text)
       .filter(Boolean)
@@ -2046,6 +2044,11 @@ export class YouTubeCaptionProvider {
 
     if (fullTranscript.length < 200) return;
 
+    // 超长视频上下文会抽样截断，跳过合并以避免把抽样版总结当成完整原稿缓存给侧栏。
+    const isSampled = fullTranscript.length > AI_CONTEXT_TRANSCRIPT_MAX_LENGTH;
+    const combineSummary =
+      !isSampled &&
+      this.#shouldCombineContextAndVideoSummary(contextApiSetting);
     const transcript = sampleTranscriptForContext(fullTranscript);
 
     const videoId = this.#videoId;

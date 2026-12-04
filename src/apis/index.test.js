@@ -1521,15 +1521,17 @@ describe("apiSummarizeVideo and getVideoSummarySignature cache identity", () => 
       summary: "Real summary",
     });
 
-    // 2. cachedContext 命中但 cachedVideoSummary 未命中时，应立即触发 onContextReady 放行翻译。
+    // 2. cachedContext 命中但 cachedVideoSummary 未命中时，应立即触发 onContextReady 放行翻译并走独立视频总结请求（可正常回退非流式）。
     getHttpCachePolyfill
       .mockResolvedValueOnce("Cached context")
       .mockResolvedValueOnce(undefined);
     const onCachedContextReady = jest.fn();
-    handleSummarize.mockImplementationOnce(async () => {
+    handleSummarize.mockImplementationOnce(async (opts) => {
       expect(onCachedContextReady).toHaveBeenCalledTimes(1);
       expect(onCachedContextReady).toHaveBeenCalledWith("Cached context");
-      return "<context>New context</context><summary>Fresh summary</summary>";
+      expect(opts.prompt.systemPrompt).not.toContain("<context>");
+      expect(opts.shouldFallbackOnStreamError).toBeUndefined();
+      return "Fresh summary";
     });
     const partialCacheRes = await apiSummarizeContextAndVideo({
       videoId: "vid-partial-cache",
@@ -1541,7 +1543,10 @@ describe("apiSummarizeVideo and getVideoSummarySignature cache identity", () => 
       to: "zh-CN",
       onContextReady: onCachedContextReady,
     });
-    expect(partialCacheRes.summary).toBe("Fresh summary");
+    expect(partialCacheRes).toEqual({
+      context: "Cached context",
+      summary: "Fresh summary",
+    });
 
     // 3. </context> 已闭合后在 <summary> 阶段断流：允许回退判定返回 false，不写残缺总结缓存，返回完整 context。
     getHttpCachePolyfill.mockResolvedValue(undefined);
@@ -1576,6 +1581,91 @@ describe("apiSummarizeVideo and getVideoSummarySignature cache identity", () => 
     });
     expect(putHttpCachePolyfill).toHaveBeenCalledTimes(1);
     expect(putHttpCachePolyfill.mock.calls[0][2]).toBe("Completed context");
+  });
+
+  test("custom summary template appending instructions does not duplicate {{transcript}}, and sidebar reuses in-flight combined summary", async () => {
+    getHttpCachePolyfill.mockResolvedValue(undefined);
+    handleSummarize.mockClear();
+
+    // 1. 自定义模板在默认模板末尾追加指令时，最终 userPrompt 只应包含一份 {{transcript}}。
+    const customPrompt = {
+      ...DEFAULT_SUMMARY_PROMPT,
+      userPrompt: `${DEFAULT_SUMMARY_PROMPT.userPrompt}\n\n请额外列出行动项。`,
+    };
+    handleSummarize.mockResolvedValueOnce(
+      "<context>Ctx</context><summary>Action items</summary>"
+    );
+    await apiSummarizeContextAndVideo({
+      videoId: "vid-custom-tpl",
+      title: "Title",
+      description: "Desc",
+      transcript: "UNIQUE_TRANSCRIPT_BODY",
+      apiSetting: { apiType: "OpenAI", apiSlug: "summary" },
+      summaryPrompt: customPrompt,
+      to: "zh-CN",
+    });
+    const sentUserPrompt =
+      handleSummarize.mock.calls.at(-1)[0].prompt.userPrompt;
+    expect(sentUserPrompt.match(/\{\{transcript\}\}/g)).toHaveLength(1);
+    expect(sentUserPrompt).toContain("请额外列出行动项。");
+
+    // 2. 合并总结尚在后台流式生成时，侧栏自动加载（force: false）应复用在途 Promise，不发起第二次请求；
+    //    而手动重新生成（force: true）应保持独立请求。
+    handleSummarize.mockClear();
+    let resolveCombinedStream;
+    handleSummarize.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCombinedStream = resolve;
+        })
+    );
+
+    const sharedParams = {
+      videoId: "vid-inflight",
+      title: "Inflight Title",
+      description: "Inflight Desc",
+      transcript: "Inflight Transcript",
+      apiSetting: { apiType: "OpenAI", apiSlug: "summary" },
+      to: "zh-CN",
+    };
+
+    const combinedTask = apiSummarizeContextAndVideo({
+      ...sharedParams,
+      summaryPrompt: DEFAULT_SUMMARY_PROMPT,
+    });
+    // 等待签名计算并注册到在途表。
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const sidebarAutoTask = apiSummarizeVideo({
+      ...sharedParams,
+      prompt: DEFAULT_SUMMARY_PROMPT,
+      force: false,
+    });
+
+    // force: true 仍应独立发起请求。
+    handleSummarize.mockResolvedValueOnce("Forced fresh summary");
+    const forcedResult = await apiSummarizeVideo({
+      ...sharedParams,
+      prompt: DEFAULT_SUMMARY_PROMPT,
+      force: true,
+    });
+    expect(forcedResult).toBe("Forced fresh summary");
+    // 合计只有 1 次后台合并请求 + 1 次 force: true 独立请求。
+    expect(handleSummarize).toHaveBeenCalledTimes(2);
+
+    resolveCombinedStream(
+      "<context>Inflight ctx</context><summary>Inflight markdown summary</summary>"
+    );
+    const [combinedRes, sidebarRes] = await Promise.all([
+      combinedTask,
+      sidebarAutoTask,
+    ]);
+    expect(combinedRes.summary).toBe("Inflight markdown summary");
+    expect(sidebarRes).toBe("Inflight markdown summary");
+    expect(handleSummarize).toHaveBeenCalledTimes(2);
   });
   test("getVideoSummarySignature differentiates transcript, title, prompt, and language changes", async () => {
     const baseParams = {

@@ -543,7 +543,13 @@ export function buildCombinedContextSummaryPrompt(videoSummaryPrompt = {}) {
           ""
         )
         .trim() === "");
-  const extraUser = isStandardUserPrefix ? "" : rawUser;
+  let userPrompt = SHARED_VIDEO_USER_PREFIX;
+  if (!isStandardUserPrefix) {
+    // 自定义用户模板已包含 {{transcript}} 时直接复用为主体，避免与 SHARED_VIDEO_USER_PREFIX 叠加导致字幕原稿重复展开。
+    userPrompt = rawUser.includes("{{transcript}}")
+      ? rawUser
+      : `${SHARED_VIDEO_USER_PREFIX}\n\nAdditional instructions for <summary>:\n${rawUser}`;
+  }
 
   const systemPrompt = `Complete two separate tasks using the provided video title, description, and transcript.
 
@@ -563,9 +569,7 @@ ${summarySystem || "Summarize the video clearly in {{to}} using Markdown."}`;
 
   return {
     systemPrompt,
-    userPrompt: extraUser
-      ? `${SHARED_VIDEO_USER_PREFIX}\n\nAdditional instructions for <summary>:\n${extraUser}`
-      : SHARED_VIDEO_USER_PREFIX,
+    userPrompt,
   };
 }
 
