@@ -314,6 +314,7 @@ export function isQualityPoor(
  * @param {object} [param0={}] 参数对象。
  * @param {Array<object>} param0.flatEvents 展平后的字幕事件流。
  * @param {boolean} [param0.usePause=false] 是否启用弱暂停和逻辑连词辅助断行。
+ * @param {boolean} [param0.usePauseWords=true] 是否按英文连词断行，仅在 usePause 时生效。
  * @param {number} [param0.timeout=1000] 单词间静音间隔断行阈值，单位毫秒。
  * @param {number} [param0.maxWords=15] 单行最大单词数。
  * @param {number} [param0.maxDurationMs=10000] 单行最大持续时间，单位毫秒。
@@ -322,6 +323,7 @@ export function isQualityPoor(
 export function processSubtitles({
   flatEvents,
   usePause = false,
+  usePauseWords = true,
   timeout = 1000,
   maxWords = 15,
   maxDurationMs = 10000,
@@ -401,7 +403,7 @@ export function processSubtitles({
     bufferLength = 0;
   };
 
-  flatEvents.forEach((segment) => {
+  flatEvents.forEach((segment, index) => {
     if (!segment.text) return;
 
     const lastSegment = currentBuffer[currentBuffer.length - 1];
@@ -417,26 +419,36 @@ export function processSubtitles({
       const isWordLimitExceeded =
         (usePause || isPauseOfSentence) && bufferWordCount >= maxWords;
       const startsWithSign = /^[[(♪]/.test(segment.text);
+      // 语音识别的对齐词可能带前导空格（如 " but"），仅匹配时去掉，不改原文。
       const startsWithPauseWord =
         usePause &&
-        groupedPauseWords["1"].has(segment.text.toLowerCase().split(" ")[0]) &&
+        usePauseWords &&
+        groupedPauseWords["1"].has(
+          segment.text.trimStart().toLowerCase().split(/\s+/)[0]
+        ) &&
         currentBuffer.length > 1;
+      // 二次切分时句末零时长的词并入上一行，避免产生 start === end 的字幕。
+      const isTrailingZeroDuration =
+        usePause &&
+        index === flatEvents.length - 1 &&
+        segment.end <= segment.start;
 
       if (
-        isEndOfSentence ||
-        isTimeout ||
-        isDurationExceeded ||
-        isLengthExceeded ||
-        isWordLimitExceeded ||
-        startsWithSign ||
-        startsWithPauseWord
+        !isTrailingZeroDuration &&
+        (isEndOfSentence ||
+          isTimeout ||
+          isDurationExceeded ||
+          isLengthExceeded ||
+          isWordLimitExceeded ||
+          startsWithSign ||
+          startsWithPauseWord)
       ) {
         flushBuffer();
       }
     }
 
     currentBuffer.push(segment);
-    bufferWordCount += segment.text.split(/\s+/).length;
+    bufferWordCount += segment.text.trim().split(/\s+/).filter(Boolean).length;
     bufferLength += segment.text.length + (currentBuffer.length > 1 ? 1 : 0);
   });
 
@@ -517,17 +529,37 @@ export function formatSubtitles(
     return subtitles;
   }
 
-  let subtitles = processSubtitles({
-    flatEvents,
-    maxChars: longSentenceThreshold,
-  });
+  // 首轮不限制字符数：若在此处按 longSentenceThreshold 硬截断，
+  // 超长句会在任意词后被切开，下面按连词和词数的二次切分将永远不会触发。
+  // 多个事件组成的超长句，字符上限由二次切分的 maxChars 保证。
+  let subtitles = processSubtitles({ flatEvents });
 
   const result = [];
+  let cursor = 0;
   for (const sub of subtitles) {
+    // 只含空白的事件不改变 trim 后的文本，跳过它们，避免被算进本句。
+    while (cursor < flatEvents.length && !flatEvents[cursor].text?.trim()) {
+      cursor++;
+    }
+    // 首轮句子由 flatEvents 中连续的非空事件按顺序组成，这里按顺序取回，
+    // 避免按时间区间筛选时漏掉零时长事件或重复收录时间重叠的事件。
+    // 文本逐个累加（与 flushBuffer 的 join(" ") 等价），长度够了才比较，避免每次重新拼接。
+    // 句中只含空白的事件参与文本比对，但不交给二次切分，否则会切出空行。
+    const subEvents = [];
+    let joined = "";
+    let joinedCount = 0;
+    while (
+      cursor < flatEvents.length &&
+      !(joined.length >= sub.text.length && joined.trim() === sub.text)
+    ) {
+      const event = flatEvents[cursor++];
+      if (event.text) {
+        joined = joinedCount++ ? `${joined} ${event.text}` : event.text;
+        if (event.text.trim()) subEvents.push(event);
+      }
+    }
+
     if (sub.text.length > longSentenceThreshold) {
-      const subEvents = flatEvents.filter(
-        (e) => e.start >= sub.start && e.start < sub.end
-      );
       if (subEvents.length > 1) {
         logger
           .child("subtitle")
@@ -538,6 +570,8 @@ export function formatSubtitles(
         const reProcessed = processSubtitles({
           flatEvents: subEvents,
           usePause: true,
+          // 连词词库只有英文，其他空格分隔语言只按词数和字符数切分。
+          usePauseWords: !lang || lang.toLowerCase().startsWith("en"),
           maxChars: longSentenceThreshold,
         });
         result.push(...reProcessed);

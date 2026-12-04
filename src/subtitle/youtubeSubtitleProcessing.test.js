@@ -581,6 +581,201 @@ describe("youtubeSubtitleProcessing", () => {
     expect(subtitles[0].text).toContain("First,");
   });
 
+  test("splits overlong unpunctuated speech at pause words instead of a hard character cut", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      "well yeah obviously",
+      "but I don't want you to be one of those people the problem is that",
+      "symbolic logic",
+    ]);
+    expect(subtitles.every((s) => s.text.length <= 85)).toBe(true);
+  });
+
+  test("keeps zero-duration words when reprocessing an overlong sentence", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+    // 语音识别的对齐词可能没有时长，句末词的开始时间会等于整句的结束时间。
+    flatEvents.push({ text: "today", start: 6300, end: 6300 });
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text).join(" ")).toBe(
+      [...words, "today"].join(" ")
+    );
+  });
+
+  test("does not emit an empty line for leading whitespace-only words before an overlong sentence", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    const flatEvents = [" ", " ", ...words].map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      "well yeah obviously",
+      "but I don't want you to be one of those people the problem is that",
+      "symbolic logic",
+    ]);
+  });
+
+  test("does not emit an empty line for a whitespace-only word before an overlong sentence", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    // 语音识别的对齐词可能只含空白，它不应被算进下一句并在二次切分后变成空行。
+    const flatEvents = [
+      { text: "Hi", start: 0, end: 300 },
+      { text: " ", start: 300, end: 400 },
+      ...words.map((text, index) => ({
+        text,
+        start: 5000 + index * 300,
+        end: 5300 + index * 300,
+      })),
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      "Hi",
+      "well yeah obviously",
+      "but I don't want you to be one of those people the problem is that",
+      "symbolic logic",
+    ]);
+  });
+
+  test("does not emit an empty line for whitespace-only words inside an overlong sentence", () => {
+    const words = [
+      ...Array(15).fill("one"),
+      " ",
+      " ",
+      ..."but the rest continues today".split(" "),
+    ];
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      Array(15).fill("one").join(" "),
+      "but the rest continues today",
+    ]);
+  });
+
+  test("does not split non-English overlong sentences at English pause words", () => {
+    const words =
+      "das ist so schön und ich möchte noch lange hier bleiben".split(" ");
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "de", {
+      longSentenceThreshold: 40,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      "das ist so schön und ich möchte noch",
+      "lange hier bleiben",
+    ]);
+  });
+
+  test("matches pause words in aligned ASR words with leading whitespace", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    // 语音识别的对齐词常带前导空格，例如 " but"。
+    const flatEvents = words.map((text, index) => ({
+      text: ` ${text}`,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 100,
+    });
+
+    expect(subtitles[1].text.trimStart().startsWith("but ")).toBe(true);
+    expect(subtitles[1].start).toBe(flatEvents[3].start);
+    expect(subtitles[0].text.trim().split(/\s+/)).toEqual(words.slice(0, 3));
+  });
+
+  test("counts aligned ASR words with leading whitespace as one word each", () => {
+    const flatEvents = Array.from({ length: 20 }, (_, index) => ({
+      text: " one",
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text.trim().split(/\s+/).length)).toEqual([
+      15, 5,
+    ]);
+  });
+
+  test("keeps a trailing zero-duration pause word with the previous line", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+    // 句末零时长的连词不能单独成行，否则会产生 start === end 的字幕。
+    flatEvents.push({ text: "and", start: 6300, end: 6300 });
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles[subtitles.length - 1].text).toBe("symbolic logic and");
+    expect(subtitles.every((s) => s.end > s.start)).toBe(true);
+  });
+
   test.each([
     [
       "zh-CN",
