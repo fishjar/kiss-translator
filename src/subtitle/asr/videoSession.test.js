@@ -1962,6 +1962,83 @@ test("remote ASR schedules split sub-chunks in startSample order and pre-splits 
   ]);
 });
 
+test("remote ASR pre-splitting oversized 600s chunks does not cascade chunkDurationSeconds or consume splitDepth", async () => {
+  const test = setup({
+    durationMs: 1800000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 600,
+    },
+  });
+  const session = test.session;
+  const s0 = 0;
+  const s1 = Math.round(599.2 * 16000);
+  const s2 = s1 + Math.round(599.8 * 16000);
+  const s3 = s2 + Math.round(599.6 * 16000);
+  session.chunkIndex.set(s0, { startSample: s0, endSample: s1, silent: false });
+  session.chunkIndex.set(s1, { startSample: s1, endSample: s2, silent: false });
+  session.chunkIndex.set(s2, {
+    startSample: s2,
+    endSample: s3,
+    silent: false,
+    endOfMedia: true,
+  });
+  session.indexComplete = true;
+  session.chunkDurationSeconds = 600;
+  session.ensureIndex = jest.fn();
+  session.waitUntilRunning = jest.fn(async () => {});
+  session.check = jest.fn();
+
+  const dispatched = [];
+  let failedOnce = false;
+  session.decodeRange = jest.fn(async (range) => {
+    dispatched.push({
+      startSec: range.startSample / 16000,
+      durationSec: (range.endSample - range.startSample) / 16000,
+      splitDepth: range.splitDepth ?? 0,
+    });
+    if (!failedOnce && range.startSample === s0) {
+      failedOnce = true;
+      session.splitChunkInIndex(range);
+      return;
+    }
+    session.blocks.set(range.startSample, {
+      startSample: range.startSample,
+      endSample: range.endSample,
+      stage: "recognized",
+    });
+  });
+
+  await session.runRecognition();
+
+  // 错误切分一次将 599.2s 降为 299s 后，后续预切分不应继续压低 chunkDurationSeconds
+  expect(session.chunkDurationSeconds).toBe(299);
+  const chunk1SubChunks = dispatched.filter(
+    (item) => item.startSec >= 599.2 && item.startSec < 599.2 + 599.8
+  );
+  const chunk2SubChunks = dispatched.filter(
+    (item) => item.startSec >= 599.2 + 599.8
+  );
+  expect(chunk1SubChunks).toHaveLength(4);
+  expect(chunk2SubChunks).toHaveLength(4);
+  for (const sub of [...chunk1SubChunks, ...chunk2SubChunks]) {
+    expect(sub.durationSec).toBeGreaterThan(140);
+    expect(sub.durationSec).toBeLessThanOrEqual(299);
+    // 预切分不消耗错误切分深度，子块仍保留完整错误拆块配额
+    expect(sub.splitDepth).toBe(0);
+  }
+  const timeoutErr = Object.assign(new Error("Request timed out"), {
+    code: "TIMEOUT",
+  });
+  const firstChunk1Sub = session.chunkIndex.get(s1);
+  expect(firstChunk1Sub.splitDepth).toBe(0);
+  expect(
+    session.shouldSplitRemoteChunkOnError(timeoutErr, firstChunk1Sub)
+  ).toBe(true);
+});
+
 test("reopening after partial split-chunk persistence carves out and recognizes the remaining half", async () => {
   const halfSamples = 9 * 16000;
   const test = setup({

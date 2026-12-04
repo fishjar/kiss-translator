@@ -338,6 +338,9 @@ export class YouTubeCaptionProvider {
       void this.#acquire();
     });
     this.#acquirer = new YouTubeCaptionAcquirer(this.#bridge, (patch) => {
+      // ASR 激活期间 #getAsrContext() 可能静默拉取原生字幕以提炼上下文，
+      // 此时不得污染 #acquisitionState 或弹出原生字幕加载提示。
+      if (this.#asr?.active) return;
       this.#acquisitionState = { ...this.#acquisitionState, ...patch };
       this.#captionCooldownUntil = Math.max(
         this.#captionCooldownUntil,
@@ -639,7 +642,7 @@ export class YouTubeCaptionProvider {
         );
       return;
     }
-    if (this.#subtitles.length && this.#flatEvents.length) {
+    if (this.#subtitles.length || this.#flatEvents.length) {
       this.#nativeCaptionSnapshot = {
         videoId: this.#videoId,
         subtitles: this.#subtitles.map((cue) =>
@@ -679,10 +682,10 @@ export class YouTubeCaptionProvider {
     if (!this.#contextAbortController) {
       this.#contextAbortController = new AbortController();
     }
+    this.#asr.start();
     void this.#getAsrContext(this.#contextAbortController.signal).catch(
       () => {}
     );
-    this.#asr.start();
   }
 
   #restoreNativeCaptions() {
@@ -1231,6 +1234,14 @@ export class YouTubeCaptionProvider {
       this.#asr?.active &&
       ["forceSubtitleRetranslate", "aiContextSlug"].includes(name)
     ) {
+      if (name === "aiContextSlug") {
+        // 切换或关闭智能上下文时重置已缓存的上下文状态，避免重启 ASR 后继续沿用旧总结。
+        this.#docInfo = getDocInfo();
+        this.#captionContextPromise = null;
+        this.#captionContextEnriched = false;
+        this.#contextAbortController?.abort();
+        this.#contextAbortController = null;
+      }
       void this.#asr.restart();
       return;
     }
@@ -1824,6 +1835,10 @@ export class YouTubeCaptionProvider {
               ? this.#nativeCaptionSnapshot.flatEvents
               : null;
         if (!flatEvents && this.#acquirer && !signal?.aborted) {
+          const onAbortAcquire = () => {
+            this.#acquirer?.cancel();
+          };
+          signal?.addEventListener?.("abort", onAbortAcquire, { once: true });
           try {
             const acquired = await raceWithAbort(
               this.#acquirer.acquire(videoId)
@@ -1842,6 +1857,8 @@ export class YouTubeCaptionProvider {
           } catch (err) {
             if (signal?.aborted || err?.name === "AbortError") throw err;
             // No YouTube caption track available; fall back to title/description/terms.
+          } finally {
+            signal?.removeEventListener?.("abort", onAbortAcquire);
           }
         }
         if (
@@ -1873,7 +1890,9 @@ export class YouTubeCaptionProvider {
     // 仅在真正通过 AI 完成智能上下文增强后才返回 summary；
     // 无原生字幕视频下 docInfo.summary 仅为 DOM 兜底简介，不能传给 textProcessor.setContextSummary 误跳过 ASR 总结。
     const summary =
-      this.#captionContextEnriched && typeof this.#docInfo?.summary === "string"
+      hasAiContext &&
+      this.#captionContextEnriched &&
+      typeof this.#docInfo?.summary === "string"
         ? this.#docInfo.summary.trim()
         : "";
     if (summary) {

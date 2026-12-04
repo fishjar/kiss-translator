@@ -33,7 +33,7 @@ function shouldRetryWithoutPrompt(error, signal) {
   if (signal?.aborted || error?.name === "AbortError") return false;
   if (NON_PROMPT_ERROR_CODES.has(error?.code)) return false;
   const status = Number(error?.status || error?.statusCode);
-  const msg = String(error?.message || "");
+  const msg = [error?.message, error?.details].filter(Boolean).join(" ");
   // 仅在 400/422 且错误信息明确指向 prompt/context/参数不支持时才剥离重试，
   // 避免 HTTP 500 或网络瞬断触发整段音频重传并永久关闭后续上下文注入。
   const isClientParamStatus =

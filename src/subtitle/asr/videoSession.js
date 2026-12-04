@@ -259,7 +259,7 @@ export class AsrVideoSession {
       ].includes(code)
     )
       return false;
-    const msg = String(cause?.message || "");
+    const msg = [cause?.message, cause?.details].filter(Boolean).join(" ");
     if (/\b(401|402|403|404|429)\b/.test(msg)) return false;
     if (
       [
@@ -277,14 +277,20 @@ export class AsrVideoSession {
     }
     return false;
   }
-  splitChunkInIndex(chunk) {
+  splitChunkInIndex(
+    chunk,
+    { shrinkDuration = true, incrementSplitDepth = true } = {}
+  ) {
     const frameSamples = 320;
     const span = chunk.endSample - chunk.startSample;
     const half = Math.floor(span / 2 / frameSamples) * frameSamples;
     if (half < ASR_SAMPLE_RATE || span - half < ASR_SAMPLE_RATE) return false;
     const mid = chunk.startSample + half;
     const existing = this.chunkIndex.get(chunk.startSample);
-    const nextSplitDepth = (existing?.splitDepth ?? chunk.splitDepth ?? 0) + 1;
+    const currentSplitDepth = existing?.splitDepth ?? chunk.splitDepth ?? 0;
+    const nextSplitDepth = incrementSplitDepth
+      ? currentSplitDepth + 1
+      : currentSplitDepth;
     const endOfMedia = Boolean(existing?.endOfMedia);
     const silent = Boolean(chunk.silent ?? existing?.silent);
     this.chunkIndex.delete(chunk.startSample);
@@ -302,9 +308,11 @@ export class AsrVideoSession {
       ...(endOfMedia && { endOfMedia: true }),
     });
     this.blocks.delete(chunk.startSample);
-    const nextMaxSeconds = Math.max(10, Math.floor(half / ASR_SAMPLE_RATE));
-    if (this.chunkDurationSeconds > nextMaxSeconds) {
-      this.chunkDurationSeconds = nextMaxSeconds;
+    if (shrinkDuration) {
+      const nextMaxSeconds = Math.max(10, Math.floor(half / ASR_SAMPLE_RATE));
+      if (this.chunkDurationSeconds > nextMaxSeconds) {
+        this.chunkDurationSeconds = nextMaxSeconds;
+      }
     }
     this.onTask({
       id: `block-${chunk.startSample}`,
@@ -1252,12 +1260,16 @@ export class AsrVideoSession {
         await this.waitForMedia(this.audioController.signal);
         continue;
       }
-      // 远端拆块缩减了 chunkDurationSeconds 后，对已索引的超限块在提交前按新上限预拆。
+      // 远端拆块缩减了 chunkDurationSeconds 后，对已索引的超限块在提交前按新上限预拆；
+      // 预拆不改写 chunkDurationSeconds，也不消耗错误切分深度 splitDepth，避免无错级联缩水至 10s。
       if (
         !isLocalAsrService(this.asrService) &&
         chunk.endSample - chunk.startSample >
           this.chunkDurationSeconds * ASR_SAMPLE_RATE &&
-        this.splitChunkInIndex(chunk)
+        this.splitChunkInIndex(chunk, {
+          shrinkDuration: false,
+          incrementSplitDepth: false,
+        })
       ) {
         continue;
       }

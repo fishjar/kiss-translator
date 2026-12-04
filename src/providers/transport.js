@@ -7,6 +7,10 @@ import { createNDJSONParser } from "./sdk/segments";
 import { getFetchPool } from "../libs/pool";
 import { startHttpDiagnostic } from "../libs/diagnostics/http";
 import {
+  HTTP_ERROR_BODY_READ_LIMIT,
+  extractHttpErrorSummary,
+} from "./httpError";
+import {
   audioAsset,
   audioAssetSize,
   validateResponseAudio,
@@ -241,6 +245,39 @@ export function createTransportBroker(
       },
     ];
   };
+  const readErrorText = async (res) => {
+    try {
+      const reader = res.body?.getReader?.();
+      if (reader) {
+        const decoder = new TextDecoder();
+        let text = "";
+        try {
+          while (text.length < HTTP_ERROR_BODY_READ_LIMIT) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            text += decoder.decode(
+              value.subarray(0, HTTP_ERROR_BODY_READ_LIMIT - text.length),
+              { stream: true }
+            );
+          }
+          text += decoder.decode();
+        } finally {
+          void reader.cancel().catch(() => {});
+          reader.releaseLock();
+        }
+        return text;
+      }
+      if (typeof res.text === "function") {
+        const text = await res.text();
+        return typeof text === "string"
+          ? text.slice(0, HTTP_ERROR_BODY_READ_LIMIT)
+          : "";
+      }
+    } catch {
+      /* 错误响应体读取失败时仍保留 HTTP 状态码。 */
+    }
+    return "";
+  };
   const diagnostics = new WeakMap();
   const response = async (request) => {
     const [url, init] = prepare(request);
@@ -254,12 +291,24 @@ export function createTransportBroker(
       diagnostics.set(res, diagnostic);
       check();
       if (!res.ok) {
-        await diagnostic.errorBody(res);
-        // Do not include headers, URL query or response body that may echo secrets.
-        throw providerError(
+        let details = "";
+        if (res.status >= 400 && res.status < 500) {
+          const rawBody = await readErrorText(res);
+          if (rawBody) diagnostic.body(rawBody);
+          details = extractHttpErrorSummary(rawBody, Object.values(secrets));
+        } else {
+          await diagnostic.errorBody(res);
+        }
+        // 仅附带经 scrub 脱敏且截断后的 4xx 错误摘要，不暴露响应头、URL 参数或敏感凭据。
+        const error = providerError(
           "HTTP_ERROR",
-          `Provider returned HTTP ${res.status}`
+          details
+            ? `Provider returned HTTP ${res.status}: ${details}`
+            : `Provider returned HTTP ${res.status}`
         );
+        error.status = res.status;
+        if (details) error.details = details;
+        throw error;
       }
       return res;
     } catch (error) {

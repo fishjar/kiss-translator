@@ -447,3 +447,60 @@ test("streaming partial translations stay marked as drafts and are re-translated
     _isDraftTranslation: false,
   });
 });
+
+test("concurrent batch failure blocks late sibling onStreamChunk and completion onUpdate", async () => {
+  apiTranslate.mockReset();
+  let releaseCue2;
+  let cue2StreamChunk;
+  const cue2Gate = new Promise((resolve) => {
+    releaseCue2 = resolve;
+  });
+
+  apiTranslate.mockImplementation(({ text, onStreamChunk }) => {
+    if (text === "Cue 1") {
+      return Promise.reject(
+        Object.assign(new Error("cue 1 failed early"), {
+          code: "NETWORK_ERROR",
+        })
+      );
+    }
+    cue2StreamChunk = onStreamChunk;
+    return cue2Gate.then(() => {
+      // 在 cue 1 已失败后触发迟到的流式回调与最终完成
+      cue2StreamChunk?.({ text: "迟到草稿" });
+      return { trText: ["迟到终稿"] };
+    });
+  });
+
+  const processor = createAsrTextProcessor(
+    {
+      ...setting,
+      apiSetting: {
+        apiType: "OpenAI",
+        apiSlug: "openai",
+        useBatchFetch: true,
+        batchSize: 2,
+      },
+    },
+    identity
+  );
+  const onUpdate = jest.fn();
+  const signal = new AbortController().signal;
+
+  const translatePromise = processor.translate(
+    [
+      { start: 0, end: 1000, text: "Cue 1", translation: "" },
+      { start: 1000, end: 2000, text: "Cue 2", translation: "" },
+    ],
+    signal,
+    onUpdate
+  );
+
+  // 等待微任务让 cue 1 完成 reject 并触发 catch 中的 batchFailed = true
+  await Promise.resolve();
+  await Promise.resolve();
+  releaseCue2();
+
+  await expect(translatePromise).rejects.toThrow("cue 1 failed early");
+  expect(onUpdate).not.toHaveBeenCalled();
+});

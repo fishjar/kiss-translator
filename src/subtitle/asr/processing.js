@@ -318,48 +318,54 @@ export function createAsrTextProcessor(setting, identity) {
       const currentDocInfo = docInfo;
       let batchFailed = false;
       const translateCue = async (cue) => {
-        const result = await apiTranslate({
-          text: cue.text,
-          scene: setting,
-          onTerminologyWarning: setting.onTerminologyWarning,
-          terminologyTables: setting.terminologyTables,
-          fromLang: currentFromLang,
-          toLang: setting.toLang,
-          apiSetting: translationService,
-          docInfo: currentDocInfo,
-          translateVariants: setting.translateVariants ?? true,
-          signal,
-          onStreamChunk: ({ text: partialText }) => {
-            if (
-              signal.aborted ||
-              batchFailed ||
-              typeof partialText !== "string"
-            )
-              return;
-            const trimmed = partialText.trim();
-            if (!trimmed) return;
-            cue.translation = setting.parseLatex
-              ? parseMathInText(decodeHTMLEntities(trimmed))
-              : decodeHTMLEntities(trimmed);
-            // 流式增量仅作为草稿展示，未完整成功前保持 _isDraftTranslation，确保失败重试时会重新翻译。
-            cue._isDraftTranslation = true;
+        try {
+          const result = await apiTranslate({
+            text: cue.text,
+            scene: setting,
+            onTerminologyWarning: setting.onTerminologyWarning,
+            terminologyTables: setting.terminologyTables,
+            fromLang: currentFromLang,
+            toLang: setting.toLang,
+            apiSetting: translationService,
+            docInfo: currentDocInfo,
+            translateVariants: setting.translateVariants ?? true,
+            signal,
+            onStreamChunk: ({ text: partialText }) => {
+              if (
+                signal.aborted ||
+                batchFailed ||
+                typeof partialText !== "string"
+              )
+                return;
+              const trimmed = partialText.trim();
+              if (!trimmed) return;
+              cue.translation = setting.parseLatex
+                ? parseMathInText(decodeHTMLEntities(trimmed))
+                : decodeHTMLEntities(trimmed);
+              // 流式增量仅作为草稿展示，未完整成功前保持 _isDraftTranslation，确保失败重试时会重新翻译。
+              cue._isDraftTranslation = true;
+              onUpdate(output);
+            },
+          });
+          let text = Array.isArray(result?.trText)
+            ? result.trText[0]
+            : result?.trText;
+          if (typeof text !== "string" || !text.trim()) {
+            text = cue.text || "";
+          }
+          if (signal.aborted)
+            throw signal.reason || new DOMException("Cancelled", "AbortError");
+          cue.translation = setting.parseLatex
+            ? parseMathInText(decodeHTMLEntities(text))
+            : decodeHTMLEntities(text);
+          cue._isDraftTranslation = false;
+          if (!batchFailed) {
             onUpdate(output);
-          },
-        });
-        let text = Array.isArray(result?.trText)
-          ? result.trText[0]
-          : result?.trText;
-        if (typeof text !== "string" || !text.trim()) {
-          text = cue.text || "";
-        }
-        if (signal.aborted)
-          throw signal.reason || new DOMException("Cancelled", "AbortError");
-        cue.translation = setting.parseLatex
-          ? parseMathInText(decodeHTMLEntities(text))
-          : decodeHTMLEntities(text);
-        cue._isDraftTranslation = false;
-        if (!batchFailed) {
-          onUpdate(output);
+          }
+        } catch (err) {
+          // 首个并发子任务失败时立即标记，阻断同组在途兄弟请求继续通过 onStreamChunk/onUpdate 推送半成品状态。
+          batchFailed = true;
+          throw err;
         }
       };
 

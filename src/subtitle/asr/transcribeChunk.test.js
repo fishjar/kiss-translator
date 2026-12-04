@@ -1,6 +1,10 @@
 import { transcribeAudioChunk as transcribe } from "./transcribeChunk";
 import { invokeService } from "../../providers/serviceRuntime";
 import { invokeBridgedService } from "../../providers/bridgeInvocation";
+import {
+  createAssetStore,
+  createTransportBroker,
+} from "../../providers/transport";
 
 jest.mock("../../providers/serviceRuntime", () => ({
   invokeService: jest.fn(),
@@ -617,6 +621,103 @@ test("does not retry without prompt on HTTP 500 or unrelated 400 errors", async 
         context: "Title: Demo",
       })
     ).rejects.toBe(error);
+    expect(invokeService).toHaveBeenCalledTimes(1);
+  }
+});
+
+test("integration through createTransportBroker retries prompt-unsupported HTTP 400 but not HTTP 500 or unrelated 400", async () => {
+  const prepareAudio = async () => ({
+    blob: new Blob(["aac"], { type: "audio/mp4" }),
+    startMs: 10000,
+    endMs: 12000,
+  });
+  const instance = {
+    apiSlug: "broker-asr",
+    pluginConfig: {
+      apiKey: "secret-key",
+      baseUrl: "https://example.invalid/v1",
+    },
+    provider: {
+      settings: [{ key: "apiKey", type: "password" }],
+      permissions: { endpointFields: ["baseUrl"] },
+    },
+  };
+  const wireBroker = (fetchImpl) => {
+    invokeService.mockClear();
+    invokeService.mockImplementation((_svc, _cap, input) => ({
+      cancel: jest.fn(),
+      result: (async () => {
+        const broker = createTransportBroker(instance, {
+          fetchImpl,
+          assets: createAssetStore(),
+        });
+        const res = await broker.http.request({
+          url: "https://example.invalid/v1/audio/transcriptions",
+          method: "POST",
+          bodyType: "json",
+          body: { ...(input.context && { prompt: input.context }) },
+        });
+        return JSON.parse(res.body);
+      })(),
+    }));
+  };
+
+  // 1) HTTP 400 明确提示 prompt 不支持 -> 剥离 prompt 重试并成功
+  const promptUnsupportedFetch = jest
+    .fn()
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      headers: new Map([["content-type", "application/json"]]),
+      text: async () =>
+        JSON.stringify({
+          error: { message: "Unknown parameter: prompt", param: "prompt" },
+        }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Map([["content-type", "application/json"]]),
+      text: async () =>
+        JSON.stringify({
+          text: "Recovered without prompt",
+          segments: [{ start: 0, end: 2, text: "Recovered without prompt" }],
+        }),
+    });
+  wireBroker(promptUnsupportedFetch);
+  const res = await transcribeAudioChunk(service, chunk, {
+    prepareAudio,
+    context: "Title: Demo",
+  });
+  expect(invokeService).toHaveBeenCalledTimes(2);
+  expect(res.promptUnsupported).toBe(true);
+  expect(res.segments[0].text).toBe("Recovered without prompt");
+
+  // 2) HTTP 500 与无关 400 -> 不应触发剥离 prompt 重试
+  for (const response of [
+    {
+      ok: false,
+      status: 500,
+      headers: new Map([["content-type", "application/json"]]),
+      text: async () =>
+        JSON.stringify({ error: { message: "prompt backend crash" } }),
+    },
+    {
+      ok: false,
+      status: 400,
+      headers: new Map([["content-type", "application/json"]]),
+      text: async () =>
+        JSON.stringify({ error: { message: "Invalid audio format" } }),
+    },
+  ]) {
+    const fetchImpl = jest.fn().mockResolvedValueOnce(response);
+    wireBroker(fetchImpl);
+    await expect(
+      transcribeAudioChunk(service, chunk, {
+        prepareAudio,
+        context: "Title: Demo",
+      })
+    ).rejects.toMatchObject({ code: "HTTP_ERROR", status: response.status });
     expect(invokeService).toHaveBeenCalledTimes(1);
   }
 });

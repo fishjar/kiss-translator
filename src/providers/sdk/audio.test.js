@@ -112,3 +112,40 @@ test("timestamp requests explicitly select verbose JSON; ordinary requests retai
       .body.prompt
   ).toBe("Terms: NebulaCore");
 });
+
+test("parseTranscription preserves sanitized 4xx error summary and omits 5xx body", () => {
+  let err400;
+  try {
+    parseTranscription({
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: "Unsupported parameter: prompt (Bearer sk-secret-123)",
+          param: "prompt",
+        },
+      }),
+    });
+  } catch (err) {
+    err400 = err;
+  }
+  expect(err400).toMatchObject({ code: "HTTP_ERROR", status: 400 });
+  expect(err400.details).toContain("Unsupported parameter: prompt");
+  expect(err400.details).not.toContain("sk-secret-123");
+  expect(err400.message).toContain("HTTP 400:");
+
+  let err500;
+  try {
+    parseTranscription({
+      status: 500,
+      body: JSON.stringify({ error: { message: "prompt backend crash" } }),
+    });
+  } catch (err) {
+    err500 = err;
+  }
+  expect(err500).toMatchObject({
+    code: "HTTP_ERROR",
+    status: 500,
+    message: "HTTP 500",
+  });
+  expect(err500.details).toBeUndefined();
+});

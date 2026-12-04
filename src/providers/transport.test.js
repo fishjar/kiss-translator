@@ -451,3 +451,64 @@ test("declarative transcribe allows 9 MiB audio upload through broker while non-
   });
   expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
+
+test("HTTP 4xx attaches a short scrubbed error summary while 5xx omits body", async () => {
+  const longReason = "x".repeat(400);
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      headers: new Map([["content-type", "application/json"]]),
+      text: async () =>
+        JSON.stringify({
+          error: {
+            message: `Unknown parameter prompt for key private Bearer secret-tok ${longReason}`,
+            param: "prompt",
+          },
+        }),
+    })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      headers: new Map([["content-type", "application/json"]]),
+      text: async () =>
+        JSON.stringify({ error: { message: "internal failure" } }),
+    });
+  const broker = createTransportBroker(api, {
+    fetchImpl,
+    assets: createAssetStore(),
+  });
+  let err400;
+  try {
+    await broker.http.request({
+      url: "https://example.invalid/v1/audio/transcriptions",
+      method: "POST",
+    });
+  } catch (err) {
+    err400 = err;
+  }
+  expect(err400).toMatchObject({ code: "HTTP_ERROR", status: 400 });
+  expect(err400.details).toContain("Unknown parameter prompt");
+  expect(err400.details).toContain("[redacted]");
+  expect(err400.details).not.toContain("private");
+  expect(err400.details).not.toContain("secret-tok");
+  expect(err400.details.length).toBeLessThanOrEqual(256);
+  expect(err400.message).toContain("Provider returned HTTP 400:");
+
+  let err500;
+  try {
+    await broker.http.request({
+      url: "https://example.invalid/v1/audio/transcriptions",
+      method: "POST",
+    });
+  } catch (err) {
+    err500 = err;
+  }
+  expect(err500).toMatchObject({
+    code: "HTTP_ERROR",
+    status: 500,
+    message: "Provider returned HTTP 500",
+  });
+  expect(err500.details).toBeUndefined();
+});
