@@ -1,4 +1,10 @@
-import { resolveSummaryPrompt } from "../config";
+import {
+  resolveSummaryPrompt,
+  buildCombinedContextSummaryPrompt,
+  stripThinkBlocks,
+  extractClosedContextBlock,
+  parseCombinedContextSummaryResponse,
+} from "../config";
 jest.mock("query-string", () => ({
   stringify: (obj) => new URLSearchParams(obj).toString(),
 }));
@@ -1666,6 +1672,189 @@ describe("apiSummarizeVideo and getVideoSummarySignature cache identity", () => 
     expect(combinedRes.summary).toBe("Inflight markdown summary");
     expect(sidebarRes).toBe("Inflight markdown summary");
     expect(handleSummarize).toHaveBeenCalledTimes(2);
+  });
+
+  test("stripThinkBlocks and parseCombinedContextSummaryResponse preserve literal <think> in body and nested <details><summary>", () => {
+    // 1. 仅剥离输出头部的 <think> 推理块，正文内出现的字面量 <think> 不截断后续内容。
+    expect(
+      stripThinkBlocks("<think>reasoning...</think>\n<context>ok</context>")
+    ).toBe("<context>ok</context>");
+    expect(stripThinkBlocks("  <think>still thinking")).toBe("");
+    const withLiteralThink =
+      "<think>hidden draft</think>\n<context>Discusses DeepSeek-R1 <think> token behavior.</context>\n<summary>## 概述\n- 模型使用 `<think>` 标记思考过程。</summary>";
+    expect(extractClosedContextBlock(withLiteralThink)).toBe(
+      "Discusses DeepSeek-R1 <think> token behavior."
+    );
+    expect(parseCombinedContextSummaryResponse(withLiteralThink)).toEqual({
+      context: "Discusses DeepSeek-R1 <think> token behavior.",
+      summary: "## 概述\n- 模型使用 `<think>` 标记思考过程。",
+    });
+
+    // 2. <context> 提及 <summary> 标签且 <summary> 内嵌 <details><summary>...</summary></details> 时不被提前截断。
+    const withNestedSummary =
+      "<context>Explains HTML <summary>tag</summary> semantics.</context>\n<summary>## 核心要点\n<details><summary>展开详情</summary>\n详细内容\n</details>\n- 结语</summary>";
+    expect(parseCombinedContextSummaryResponse(withNestedSummary)).toEqual({
+      context: "Explains HTML <summary>tag</summary> semantics.",
+      summary:
+        "## 核心要点\n<details><summary>展开详情</summary>\n详细内容\n</details>\n- 结语",
+    });
+  });
+
+  test("buildCombinedContextSummaryPrompt avoids duplicating {{transcript}} in systemPrompt and preserves title/description metadata", () => {
+    // 1. 自定义 systemPrompt 已含 {{transcript}} 且 userPrompt 留空时，不重复拼接完整字幕前缀。
+    const sysWithAll = buildCombinedContextSummaryPrompt({
+      systemPrompt:
+        "Summarize in {{to}}.\nTitle: {{title}}\nDescription: {{description}}\n{{transcript}}",
+      userPrompt: "",
+    });
+    expect(sysWithAll.userPrompt).toBe("");
+    expect(
+      `${sysWithAll.systemPrompt}\n${sysWithAll.userPrompt}`.match(
+        /\{\{transcript\}\}/g
+      )
+    ).toHaveLength(1);
+
+    // 1b. systemPrompt 含 {{transcript}} 但省略标题/简介时，userPrompt 仅补轻量元数据头且不重复 {{transcript}}。
+    const sysOnlyTranscript = buildCombinedContextSummaryPrompt({
+      systemPrompt: "Summarize:\n{{transcript}}",
+      userPrompt: "",
+    });
+    expect(sysOnlyTranscript.userPrompt).toBe(
+      "Title: {{title}}\nDescription: {{description}}"
+    );
+    expect(sysOnlyTranscript.userPrompt).not.toContain("{{transcript}}");
+
+    // 2. 自定义 userPrompt 含 {{transcript}} 但省略 {{title}}/{{description}} 时，前置轻量元数据头且不重复 {{transcript}}。
+    const userOnlyTranscript = buildCombinedContextSummaryPrompt({
+      systemPrompt: "Summarize in {{to}}",
+      userPrompt: "请基于以下原稿总结：\n{{transcript}}",
+    });
+    expect(userOnlyTranscript.userPrompt).toBe(
+      "Title: {{title}}\nDescription: {{description}}\n\n请基于以下原稿总结：\n{{transcript}}"
+    );
+    expect(
+      userOnlyTranscript.userPrompt.match(/\{\{transcript\}\}/g)
+    ).toHaveLength(1);
+  });
+
+  test("apiSummarizeContextAndVideo short-circuits when video summary cache hits and awaits cache write before resolving inflight summary", async () => {
+    // 1. cachedVideoSummary 命中而 cachedContext 未命中时，仅执行轻量上下文请求且不覆盖视频总结缓存。
+    getHttpCachePolyfill
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce("Cached video summary");
+    putHttpCachePolyfill.mockClear();
+    handleSummarize.mockClear();
+    handleSummarize.mockResolvedValueOnce("Lightweight fresh context");
+    const onContextReady = jest.fn();
+
+    const reverseHit = await apiSummarizeContextAndVideo({
+      videoId: "vid-reverse-cache",
+      title: "Title",
+      description: "Desc",
+      transcript: "Transcript",
+      apiSetting: { apiType: "OpenAI", apiSlug: "summary" },
+      summaryPrompt: DEFAULT_SUMMARY_PROMPT,
+      to: "zh-CN",
+      onContextReady,
+    });
+    expect(reverseHit).toEqual({
+      context: "Lightweight fresh context",
+      summary: "Cached video summary",
+    });
+    expect(onContextReady).toHaveBeenCalledWith("Lightweight fresh context");
+    expect(handleSummarize).toHaveBeenCalledTimes(1);
+    expect(handleSummarize.mock.calls[0][0].prompt.systemPrompt).not.toContain(
+      "<summary>"
+    );
+    expect(putHttpCachePolyfill).toHaveBeenCalledTimes(1);
+    expect(putHttpCachePolyfill.mock.calls[0][2]).toBe(
+      "Lightweight fresh context"
+    );
+
+    // 2. 等待 putHttpCachePolyfill 落盘完成后才结算在途 Promise，且缓存写入异常不会导致总结失败。
+    getHttpCachePolyfill.mockReset();
+    getHttpCachePolyfill.mockResolvedValue(undefined);
+    putHttpCachePolyfill.mockReset();
+    handleSummarize.mockClear();
+
+    let resolveCacheWrite;
+    let cacheWriteFinished = false;
+    putHttpCachePolyfill.mockImplementation((input) => {
+      if (String(input).includes("type=video_summary")) {
+        return new Promise((resolve) => {
+          resolveCacheWrite = () => {
+            cacheWriteFinished = true;
+            resolve();
+          };
+        });
+      }
+      return Promise.resolve();
+    });
+
+    let resolveStream;
+    handleSummarize.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStream = resolve;
+        })
+    );
+
+    const raceParams = {
+      videoId: "vid-cache-race",
+      title: "Race Title",
+      description: "Race Desc",
+      transcript: "Race Transcript",
+      apiSetting: { apiType: "OpenAI", apiSlug: "summary" },
+      to: "zh-CN",
+    };
+    const combinedTask = apiSummarizeContextAndVideo({
+      ...raceParams,
+      summaryPrompt: DEFAULT_SUMMARY_PROMPT,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    let sidebarSettled = false;
+    const sidebarTask = apiSummarizeVideo({
+      ...raceParams,
+      prompt: DEFAULT_SUMMARY_PROMPT,
+      force: false,
+    }).then((val) => {
+      sidebarSettled = true;
+      return val;
+    });
+
+    resolveStream("<context>Ctx</context><summary>Race summary</summary>");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // 缓存尚未落盘前，在途 Promise 尚未释放，侧栏仍在等待。
+    expect(cacheWriteFinished).toBe(false);
+    expect(sidebarSettled).toBe(false);
+
+    resolveCacheWrite();
+    const [combinedRes, sidebarRes] = await Promise.all([
+      combinedTask,
+      sidebarTask,
+    ]);
+    expect(cacheWriteFinished).toBe(true);
+    expect(combinedRes.summary).toBe("Race summary");
+    expect(sidebarRes).toBe("Race summary");
+
+    // 缓存写入抛错时安全吞掉并仍返回正常总结。
+    putHttpCachePolyfill.mockRejectedValueOnce(new Error("cache quota error"));
+    putHttpCachePolyfill.mockRejectedValueOnce(new Error("cache quota error"));
+    handleSummarize.mockResolvedValueOnce(
+      "<context>Ctx2</context><summary>Resilient summary</summary>"
+    );
+    const resilient = await apiSummarizeContextAndVideo({
+      ...raceParams,
+      videoId: "vid-cache-fail",
+      summaryPrompt: DEFAULT_SUMMARY_PROMPT,
+    });
+    expect(resilient).toEqual({
+      context: "Ctx2",
+      summary: "Resilient summary",
+    });
+    putHttpCachePolyfill.mockReset();
   });
   test("getVideoSummarySignature differentiates transcript, title, prompt, and language changes", async () => {
     const baseParams = {

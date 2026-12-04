@@ -3630,6 +3630,15 @@ export const I18N = {
     tr: `Chrome Yerleşik AI, AI bağlamı ile tek istekte birleştirmeyi desteklemez`,
     vi: `AI tích hợp của Chrome chưa hỗ trợ gộp với ngữ cảnh AI trong một yêu cầu`,
   },
+  combine_context_and_video_summary_requires_stream: {
+    zh: `需使用支持流式输出且未关闭流式的接口服务，避免阻塞首屏字幕`,
+    en: `Requires an API service that supports streaming with streaming enabled to avoid delaying first-screen subtitles`,
+    zh_TW: `需使用支援串流輸出且未關閉串流的介面服務，避免阻塞首屏字幕`,
+    ja: `初回の字幕表示を遅延させないため、ストリーミング出力に対応し有効化された API サービスが必要です`,
+    ko: `첫 화면 자막 지연을 방지하기 위해 스트리밍을 지원하고 스트리밍이 활성화된 API 서비스가 필요합니다`,
+    tr: `İlk ekran altyazılarını geciktirmemek için akış destekli ve akışı etkinleştirilmiş bir API hizmeti gerekir`,
+    vi: `Cần dịch vụ API hỗ trợ truyền phát trực tuyến và đã bật chế độ truyền phát để tránh làm trễ phụ đề đầu tiên`,
+  },
   video_summary_service_helper: {
     zh: `启用后可在 YouTube 侧栏一键对视频字幕原稿生成结构化要点总结`,
     en: `Generate structured bullet-point summaries of the video transcript in the YouTube sidebar`,

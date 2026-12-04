@@ -1874,7 +1874,7 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
 
     create({
       aiContextSlug: "ai",
-      transApis: [{ apiSlug: "ai", apiType: "openai", apiName: "AI" }],
+      transApis: [{ apiSlug: "ai", apiType: "OpenAI", apiName: "AI" }],
     });
     await flushPromises();
     await flushPromises();
@@ -1909,7 +1909,7 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
 
     create({
       aiContextSlug: "ai",
-      transApis: [{ apiSlug: "ai", apiType: "openai", apiName: "AI" }],
+      transApis: [{ apiSlug: "ai", apiType: "OpenAI", apiName: "AI" }],
     });
     await flushPromises();
     await flushPromises();
@@ -1949,7 +1949,7 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
       summaryApiSlug: "ai",
       combineContextAndVideoSummary: true,
       toLang: "zh-CN",
-      transApis: [{ apiSlug: "ai", apiType: "openai", apiName: "AI" }],
+      transApis: [{ apiSlug: "ai", apiType: "OpenAI", apiName: "AI" }],
     });
     await flushPromises();
     await flushPromises();
@@ -2027,7 +2027,7 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
       summaryApiSlug: "ai",
       combineContextAndVideoSummary: true,
       toLang: "zh-CN",
-      transApis: [{ apiSlug: "ai", apiType: "openai", apiName: "AI" }],
+      transApis: [{ apiSlug: "ai", apiType: "OpenAI", apiName: "AI" }],
     });
     await flushPromises();
     await flushPromises();
@@ -2035,4 +2035,120 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(apiSummarizeContextAndVideo).not.toHaveBeenCalled();
     expect(apiSummarizeContext).toHaveBeenCalledTimes(1);
   });
+
+  test("does not abort in-flight combined summary stream when apiSlug or termsList changes after onContextReady, but aborts on aiContextSlug change or destroy", async () => {
+    const longTranscript = Array.from(
+      { length: 200 },
+      (_, i) => `segment${i}`
+    ).join(" ");
+    prepareTimedTextEvents.mockReturnValue({
+      events: [{ text: longTranscript }],
+      flatEvents: [{ start: 0, end: 60000, text: longTranscript }],
+    });
+
+    let triggerContextReady;
+    let capturedSignal;
+    let resolveCombined;
+    apiSummarizeContextAndVideo.mockImplementationOnce(
+      ({ onContextReady, signal }) => {
+        triggerContextReady = onContextReady;
+        capturedSignal = signal;
+        return new Promise((resolve) => {
+          resolveCombined = resolve;
+        });
+      }
+    );
+
+    const provider = create({
+      apiSlug: "trans-a",
+      aiContextSlug: "ai",
+      summaryApiSlug: "ai",
+      combineContextAndVideoSummary: true,
+      toLang: "zh-CN",
+      transApis: [
+        { apiSlug: "trans-a", apiType: "OpenAI", apiName: "Trans A" },
+        { apiSlug: "trans-b", apiType: "OpenAI", apiName: "Trans B" },
+        { apiSlug: "ai", apiType: "OpenAI", apiName: "AI" },
+      ],
+    });
+    await flushPromises();
+    await flushPromises();
+
+    expect(apiSummarizeContextAndVideo).toHaveBeenCalledTimes(1);
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal.aborted).toBe(false);
+
+    // 放行上下文后，后台 <summary> 仍在流式生成中。
+    triggerContextReady("Streamed context");
+    await flushPromises();
+    await flushPromises();
+
+    // 切换字幕翻译接口 apiSlug 与修改 termsList 不应中断后台合并总结流。
+    provider.updateSetting({ name: "apiSlug", value: "trans-b" });
+    await flushPromises();
+    await flushPromises();
+    expect(capturedSignal.aborted).toBe(false);
+
+    provider.updateSetting({ name: "termsList", value: ["tbl_1"] });
+    await flushPromises();
+    expect(capturedSignal.aborted).toBe(false);
+
+    // 销毁 provider 时应正确中止后台合并总结流。
+    provider.destroy();
+    expect(capturedSignal.aborted).toBe(true);
+
+    resolveCombined({ context: "Streamed context", summary: "" });
+    await flushPromises();
+  });
+
+  test.each([
+    {
+      label: "LocalAI",
+      api: {
+        apiSlug: "ai",
+        apiType: "LocalAI",
+        apiName: "LocalAI",
+        modelRef: "qwen2.5-0.5b",
+      },
+    },
+    {
+      label: "Custom",
+      api: { apiSlug: "ai", apiType: "Custom", apiName: "Custom" },
+    },
+    {
+      label: "useStream=false",
+      api: {
+        apiSlug: "ai",
+        apiType: "OpenAI",
+        apiName: "OpenAI No Stream",
+        useStream: false,
+      },
+    },
+  ])(
+    "skips combining and falls back to standalone apiSummarizeContext for non-streaming service ($label)",
+    async ({ api }) => {
+      const longTranscript = Array.from(
+        { length: 100 },
+        (_, i) => `segment${i}`
+      ).join(" ");
+      prepareTimedTextEvents.mockReturnValue({
+        events: [{ text: longTranscript }],
+        flatEvents: [{ start: 0, end: 60000, text: longTranscript }],
+      });
+      apiSummarizeContext.mockResolvedValueOnce("Standalone context");
+
+      create({
+        aiContextSlug: "ai",
+        summaryApiSlug: "ai",
+        combineContextAndVideoSummary: true,
+        toLang: "zh-CN",
+        transApis: [api],
+      });
+      await flushPromises();
+      await flushPromises();
+
+      expect(apiSummarizeContextAndVideo).not.toHaveBeenCalled();
+      expect(apiSummarizeContext).toHaveBeenCalledTimes(1);
+    }
+  );
 });

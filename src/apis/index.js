@@ -1366,6 +1366,14 @@ export const apiSummarizeContextAndVideo = async ({
     throw createAbortError();
   }
 
+  const safePutHttpCache = async (input, init, data) => {
+    try {
+      await putHttpCachePolyfill(input, init, data);
+    } catch (err) {
+      logger.child("index").warn("putHttpCachePolyfill failed", err);
+    }
+  };
+
   let resolveInflightSummary;
   const inflightSummaryPromise = new Promise((resolve) => {
     resolveInflightSummary = resolve;
@@ -1396,7 +1404,8 @@ export const apiSummarizeContextAndVideo = async ({
         signal,
       });
       if (summary) {
-        putHttpCachePolyfill(videoCacheInput, null, summary);
+        // 先等待缓存落盘再清理在途表，避免侧栏在落盘窗口内同时未命中缓存与在途表。
+        await safePutHttpCache(videoCacheInput, null, summary);
       }
       finishInflightSummary(summary || "");
       return {
@@ -1418,6 +1427,28 @@ export const apiSummarizeContextAndVideo = async ({
     }
   }
 
+  // cachedVideoSummary 已命中而 cachedContext 未命中时，立即结算在途总结 Promise，
+  // 仅执行轻量上下文分析，避免重跑双任务合并提示词并覆盖已有视频总结缓存。
+  if (cachedVideoSummary) {
+    finishInflightSummary(cachedVideoSummary);
+    const context = await handleSummarize({
+      title,
+      description,
+      transcript,
+      apiSetting,
+      prompt: defaultContextSummaryPrompt,
+      signal,
+    });
+    if (context) {
+      await safePutHttpCache(contextCacheInput, null, context);
+      onContextReady?.(context);
+    }
+    return {
+      context: context || "",
+      summary: cachedVideoSummary,
+    };
+  }
+
   let contextDispatched = false;
   let streamedContextDispatched = false;
   let dispatchedContext = "";
@@ -1428,7 +1459,7 @@ export const apiSummarizeContextAndVideo = async ({
       streamedContextDispatched = true;
     }
     dispatchedContext = ctx;
-    putHttpCachePolyfill(contextCacheInput, null, ctx);
+    void safePutHttpCache(contextCacheInput, null, ctx);
     onContextReady?.(ctx);
   };
 
@@ -1477,7 +1508,8 @@ export const apiSummarizeContextAndVideo = async ({
     emitContextReady(context);
   }
   if (summary) {
-    putHttpCachePolyfill(videoCacheInput, null, summary);
+    // 先等待缓存落盘再清理在途表，避免侧栏在落盘窗口内同时未命中缓存与在途表。
+    await safePutHttpCache(videoCacheInput, null, summary);
   }
   const finalSummary = summary || cachedVideoSummary || "";
   finishInflightSummary(finalSummary);
