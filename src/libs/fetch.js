@@ -28,13 +28,14 @@ export { fetchGM, fetchPatcher, fetchHandle, fnPolyfill, fetchStreamNative };
  * @param {boolean} [options.usePool] 是否进入全局请求池。
  * @param {number} [options.fetchInterval] 请求池启动间隔。
  * @param {number} [options.fetchLimit] 请求池并发限制。
+ * @param {number} [options.maxRetries] 请求池最大重试次数；未传时使用请求池默认配置。
  * @param {AbortSignal} [options.signal] 外部取消信号，会传递到底层 fetch。
  * @returns {Promise<*>} 解析后的完整响应数据。
  */
 export const fetchData = async (
   input,
   init,
-  { useCache, usePool, fetchInterval, fetchLimit, ...opts } = {}
+  { useCache, usePool, fetchInterval, fetchLimit, maxRetries, ...opts } = {}
 ) => {
   if (!input?.trim()) {
     throw new Error("URL is empty");
@@ -57,6 +58,7 @@ export const fetchData = async (
     return usePool
       ? getFetchPool(fetchInterval, fetchLimit).push(run, undefined, {
           signal: opts.signal,
+          ...(maxRetries !== undefined && { maxRetries }),
         })
       : run();
   }
@@ -65,7 +67,10 @@ export const fetchData = async (
     return fetchPool.push(
       fnPolyfill,
       { fn: fetchHandle, input, init, opts },
-      { signal: opts.signal }
+      {
+        signal: opts.signal,
+        ...(maxRetries !== undefined && { maxRetries }),
+      }
     );
   }
 
@@ -82,13 +87,14 @@ export const fetchData = async (
  * @param {boolean} [options.usePool] 是否进入全局请求池。
  * @param {number} [options.fetchInterval] 请求池启动间隔。
  * @param {number} [options.fetchLimit] 请求池并发限制。
+ * @param {number} [options.maxRetries] 请求池最大重试次数；未传时使用请求池默认配置。
  * @param {AbortSignal} [options.signal] 外部取消信号，会传递到流式读取链路。
  * @yields {string} SSE data 字段内容。
  */
 export async function* fetchStream(
   input,
   init,
-  { useCache, usePool, fetchInterval, fetchLimit, ...opts } = {}
+  { useCache, usePool, fetchInterval, fetchLimit, maxRetries, ...opts } = {}
 ) {
   if (!input?.trim()) {
     throw new Error("URL is empty");
@@ -125,7 +131,10 @@ export async function* fetchStream(
           return null;
         },
         undefined,
-        { signal: opts.signal }
+        {
+          signal: opts.signal,
+          ...(maxRetries !== undefined && { maxRetries }),
+        }
       )
       .catch((error) => {
         // Clearing the pool can reject this task before its producer starts.

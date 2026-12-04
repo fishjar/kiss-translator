@@ -77,7 +77,8 @@ function finalizeAiCues(
   segmentEvents,
   fromLang,
   formatSubtitles,
-  onFallback
+  onFallback,
+  onRuleFallback
 ) {
   const sorted = [...(cues || [])].sort((a, b) => a.start - b.start);
   const hasInvalidTimeline = sorted.some((cue, index) => {
@@ -106,6 +107,7 @@ function finalizeAiCues(
     logger
       .child("subtitle")
       .warn("Youtube Provider: AI result validation failed, falling back");
+    onRuleFallback?.();
     onFallback?.({ reason: "failed" });
     return formatSubtitles(segmentEvents, fromLang).sort(
       (a, b) => a.start - b.start
@@ -167,9 +169,17 @@ export function selectPreviousSubtitlesContext(
 
 const DEFAULT_AI_SEGMENT_RETRIES = 1;
 const DEFAULT_AI_SEGMENT_RETRY_DELAY_MS = 600;
-const NON_RETRYABLE_HTTP_STATUSES = new Set([400, 401, 402, 403, 404]);
+const NON_RETRYABLE_HTTP_STATUSES = new Set([400, 401, 402, 403, 404, 422]);
 const NON_RETRYABLE_ERROR_CODES = new Set([
   "CAPABILITY_DISABLED",
+  "SECRET_UNAVAILABLE",
+  "NETWORK_DENIED",
+  "INVALID_CONFIG",
+  "INVALID_REQUEST",
+  "INVALID_INPUT",
+  "TASK_UNSUPPORTED",
+  "STREAM_UNSUPPORTED",
+  "RESOURCE_BUDGET_EXCEEDED",
   "BAD_REQUEST",
   "UNAUTHORIZED",
   "PAYMENT_REQUIRED",
@@ -205,9 +215,26 @@ function extractHttpStatus(err) {
     }
   }
   const match = message.match(
-    /\b(?:http|status(?:\s+code)?)["']?\s*[:\s]+(400|401|402|403|404)\b/i
+    /\b(?:http|status(?:\s+code)?)["']?\s*[:\s]+(400|401|402|403|404|422)\b/i
   );
   return match ? Number(match[1]) : null;
+}
+
+/**
+ * 判断错误是否属于主动取消（外部 signal 中止、插件桥 REQUEST_CANCELLED、或用户清空请求池）。
+ * 主动取消既不触发重试，也不弹出降级失败/超时提示。
+ */
+function isCancellationError(err, signal) {
+  if (signal?.aborted) return true;
+  if (!err) return false;
+  const code = String(err.code || "").toUpperCase();
+  if (code === "REQUEST_CANCELLED") return true;
+  const message = String(err.message || "");
+  if (/task pool was cleared/i.test(message)) return true;
+  // 仅在没有外部 signal 且收到 AbortError 时视为取消；
+  // 存在外部 signal 且未被中止时，底层 fetch 抛出的 AbortError 通常是内部 httpTimeout 超时。
+  if (err.name === "AbortError" && !signal) return true;
+  return false;
 }
 
 function waitForRetry(ms, signal) {
@@ -226,7 +253,7 @@ function waitForRetry(ms, signal) {
 }
 
 function shouldRetryAiSegmentError(err, signal) {
-  if (signal?.aborted) return false;
+  if (isCancellationError(err, signal)) return false;
   if (!err) return true;
   const code = String(err.code || "").toUpperCase();
   if (NON_RETRYABLE_ERROR_CODES.has(code)) {
@@ -244,16 +271,11 @@ function shouldRetryAiSegmentError(err, signal) {
   ) {
     return false;
   }
-  // 仅在没有外部 signal 且收到 AbortError 时视为取消；
-  // 存在外部 signal 且未被中止时，底层 fetch 抛出的 AbortError 通常是内部 httpTimeout 超时，应允许重试。
-  if (err.name === "AbortError" && !signal) {
-    return false;
-  }
   return true;
 }
 
 function isTimeoutError(err, signal) {
-  if (!err) return false;
+  if (!err || isCancellationError(err, signal)) return false;
   if (err.name === "AbortError" && signal && !signal.aborted) {
     return true;
   }
@@ -303,6 +325,7 @@ export async function aiSegment({
   clearSegmentTranslation,
   onSubtitleChunk,
   onFallback,
+  onRuleFallback,
   signal,
   setting,
   maxRetries = DEFAULT_AI_SEGMENT_RETRIES,
@@ -331,10 +354,10 @@ export async function aiSegment({
 
   let subtitles = null;
   let lastError = null;
-  let hasStreamedChunk = false;
+  const streamState = { hasStreamedChunk: false };
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     if (signal?.aborted) break;
-    const allowStreamChunk = !hasStreamedChunk;
+    const allowStreamChunk = !streamState.hasStreamedChunk;
     try {
       const candidate = await apiSubtitle({
         videoId,
@@ -353,7 +376,7 @@ export async function aiSegment({
             return;
           }
 
-          hasStreamedChunk = true;
+          streamState.hasStreamedChunk = true;
           const streamedSubtitles = clearSegmentTranslation
             ? subtitles.map((sub) => ({ ...sub, _isDraftTranslation: true }))
             : subtitles;
@@ -409,7 +432,8 @@ export async function aiSegment({
           segmentEvents,
           fromLang,
           formatSubtitles,
-          notifyValidationFallback
+          notifyValidationFallback,
+          onRuleFallback
         );
       }
 
@@ -417,6 +441,7 @@ export async function aiSegment({
       const tailOffset = initial.coveredEnd + 1;
       const tailEvents = segmentEvents.slice(tailOffset);
       let tailPrefix = { cues: [], coveredEnd: -1, verifiable: true };
+      let tailError = null;
       try {
         const tailSign = `${tailEvents[0].start} --> ${
           tailEvents[tailEvents.length - 1].end
@@ -437,43 +462,49 @@ export async function aiSegment({
           markDraftTranslations(tailSubs, clearSegmentTranslation),
           tailEvents.length
         );
-      } catch (tailError) {
-        logger
-          .child("subtitle")
-          .info("Youtube Provider: ai tail retry", tailError);
+      } catch (err) {
+        tailError = err;
+        logger.child("subtitle").info("Youtube Provider: ai tail retry", err);
       }
 
       const acceptedTail = offsetCueIndices(tailPrefix.cues, tailOffset);
-      const fallbackOffset = tailPrefix.verifiable
-        ? tailOffset + tailPrefix.coveredEnd + 1
-        : segmentEvents.length;
-      const fallbackEvents = segmentEvents.slice(fallbackOffset);
-      const fallbackCues = fallbackEvents.length
-        ? formatSubtitles(fallbackEvents, fromLang)
-        : [];
-      return finalizeAiCues(
-        [...initial.cues, ...acceptedTail, ...fallbackCues],
-        segmentEvents,
-        fromLang,
-        formatSubtitles,
-        notifyValidationFallback
-      );
+      // 首次与尾部补全均未采纳任何 AI 字幕（例如 1-based 索引导致 0 条可用）时，
+      // 必须进入全量降级分支以确保触发 onFallback 并正确区分 timeout / failed。
+      if (initial.cues.length === 0 && acceptedTail.length === 0) {
+        lastError =
+          tailError ??
+          new Error("AI segmentation returned no usable indexed cues");
+      } else {
+        const fallbackOffset = tailPrefix.verifiable
+          ? tailOffset + tailPrefix.coveredEnd + 1
+          : segmentEvents.length;
+        const fallbackEvents = segmentEvents.slice(fallbackOffset);
+        const fallbackCues = fallbackEvents.length
+          ? formatSubtitles(fallbackEvents, fromLang)
+          : [];
+        return finalizeAiCues(
+          [...initial.cues, ...acceptedTail, ...fallbackCues],
+          segmentEvents,
+          fromLang,
+          formatSubtitles,
+          notifyValidationFallback,
+          onRuleFallback
+        );
+      }
     }
   } catch (err) {
     lastError = err;
     logger.child("subtitle").info("Youtube Provider: ai segmentation", err);
   }
 
-  if (
-    !signal?.aborted &&
-    (lastError?.name !== "AbortError" || Boolean(signal))
-  ) {
+  if (!isCancellationError(lastError, signal)) {
     onFallback?.({
       reason: isTimeoutError(lastError, signal) ? "timeout" : "failed",
       error: lastError,
     });
   }
 
+  onRuleFallback?.();
   return formatSubtitles(segmentEvents, fromLang).sort(
     (a, b) => a.start - b.start
   );
@@ -549,6 +580,7 @@ export async function eventsToSubtitles({
     const firstChunkEvents = eventChunks[0];
     const firstChunkProgressed = Math.floor(100 / eventChunks.length);
     const notifyFallback = createAiFallbackNotifier(showNotification, i18n);
+    let firstChunkFallback = false;
     const firstBatchSubtitles = await aiSegment({
       videoId,
       chunkEvents: firstChunkEvents,
@@ -559,8 +591,14 @@ export async function eventsToSubtitles({
       docInfo,
       formatSubtitles,
       clearSegmentTranslation: shouldClearSegmentTranslation,
+      onRuleFallback: () => {
+        firstChunkFallback = true;
+      },
       onFallback: ({ reason }) => {
-        if (!isStaleProcessing(processingVersion)) {
+        if (
+          !isStaleProcessing(processingVersion) &&
+          (!videoId || !getCurrentVideoId || videoId === getCurrentVideoId())
+        ) {
           notifyFallback(reason);
         }
       },
@@ -589,7 +627,20 @@ export async function eventsToSubtitles({
       logger
         .child("subtitle")
         .warn("Youtube Provider: AI failed, falling back to built-in");
-      return [builtinSegment(events, flatEvents, fromLang, setting), 100];
+      const fallbackSubtitles = builtinSegment(
+        events,
+        flatEvents,
+        fromLang,
+        setting
+      );
+      onChunkComplete?.({
+        subtitles: fallbackSubtitles,
+        progressed: 100,
+        start: 0,
+        end: Infinity,
+        isFallback: true,
+      });
+      return [fallbackSubtitles, 100];
     }
 
     onChunkComplete?.({
@@ -597,6 +648,7 @@ export async function eventsToSubtitles({
       progressed: firstChunkProgressed,
       start: firstChunkEvents[0].start,
       end: firstChunkEvents[firstChunkEvents.length - 1].end,
+      isFallback: firstChunkFallback,
     });
     logger.child("subtitle").debug("Youtube Provider: Sentence break mode: AI");
     if (eventChunks.length === 1) {
@@ -773,6 +825,7 @@ export function createAiChunkScheduler({
       );
 
     let subtitlesForThisChunk = [];
+    let chunkFallback = false;
 
     try {
       const prevCues =
@@ -793,6 +846,9 @@ export function createAiChunkScheduler({
         previousCues: prevCues,
         formatSubtitles,
         clearSegmentTranslation,
+        onRuleFallback: () => {
+          chunkFallback = true;
+        },
         onFallback: ({ reason }) => {
           if (
             videoId === getCurrentVideoId() &&
@@ -824,6 +880,7 @@ export function createAiChunkScheduler({
       if (aiSubtitles?.length > 0) {
         subtitlesForThisChunk = aiSubtitles;
       } else {
+        chunkFallback = true;
         logger
           .child("subtitle")
           .debug(
@@ -833,6 +890,7 @@ export function createAiChunkScheduler({
         subtitlesForThisChunk = formatSubtitles(chunkEvents, fromLang);
       }
     } catch (chunkError) {
+      chunkFallback = true;
       states[index] = "failed";
       subtitlesForThisChunk = formatSubtitles(chunkEvents, fromLang);
     }
@@ -862,6 +920,7 @@ export function createAiChunkScheduler({
       progressed: getProgressed(),
       start: chunkEvents[0].start,
       end: chunkEvents[chunkEvents.length - 1].end,
+      isFallback: chunkFallback,
     });
 
     if (subtitlesForThisChunk.length > 0) {

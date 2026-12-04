@@ -424,6 +424,94 @@ describe("handleSubtitle", () => {
     expect(fetchData).toHaveBeenCalledTimes(1);
   });
 
+  test.each([
+    [
+      "TimeoutError",
+      Object.assign(new Error("Request timed out"), { name: "TimeoutError" }),
+    ],
+    ["timeout message", new Error("Stream request timed out")],
+    [
+      "internal AbortError",
+      new DOMException("The operation was aborted.", "AbortError"),
+    ],
+    ["HTTP 401", new Error("HTTP error! status: 401")],
+    ["HTTP 403", Object.assign(new Error("Forbidden"), { status: 403 })],
+    ["HTTP 422", Object.assign(new Error("Unprocessable"), { status: 422 })],
+  ])(
+    "does not fall back to fetchData when subtitle stream fails with %s",
+    async (_, streamError) => {
+      async function* failingStream() {
+        throw streamError;
+      }
+      fetchStream.mockReturnValueOnce(failingStream());
+
+      await expect(
+        handleSubtitle({
+          events,
+          from: "en",
+          to: "zh-CN",
+          apiSetting: getApiSetting(OPT_TRANS_OPENAI),
+          onSubtitleChunk: jest.fn(),
+        })
+      ).rejects.toBe(streamError);
+
+      expect(fetchData).not.toHaveBeenCalled();
+    }
+  );
+
+  test("does not fall back to fetchData if stream fails after emitting valid chunks", async () => {
+    const streamError = new Error("Unexpected stream disconnect");
+    async function* partialFailingStream() {
+      yield JSON.stringify({
+        choices: [
+          {
+            delta: {
+              content: '[{"s":0,"e":0,"o":"hello","t":"你好"}',
+            },
+          },
+        ],
+      });
+      throw streamError;
+    }
+    fetchStream.mockReturnValueOnce(partialFailingStream());
+    const onSubtitleChunk = jest.fn();
+
+    await expect(
+      handleSubtitle({
+        events,
+        from: "en",
+        to: "zh-CN",
+        apiSetting: getApiSetting(OPT_TRANS_OPENAI),
+        onSubtitleChunk,
+      })
+    ).rejects.toBe(streamError);
+
+    expect(onSubtitleChunk).toHaveBeenCalledTimes(1);
+    expect(fetchData).not.toHaveBeenCalled();
+  });
+
+  test("falls back to fetchData when stream fails before output due to stream-unsupported error", async () => {
+    const unsupportedError = Object.assign(
+      new Error("Streaming is not supported by this endpoint"),
+      { code: "STREAM_UNSUPPORTED" }
+    );
+    async function* unsupportedStream() {
+      throw unsupportedError;
+    }
+    fetchStream.mockReturnValueOnce(unsupportedStream());
+
+    const result = await handleSubtitle({
+      events,
+      from: "en",
+      to: "zh-CN",
+      apiSetting: getApiSetting(OPT_TRANS_OPENAI),
+      onSubtitleChunk: jest.fn(),
+    });
+
+    expect(fetchData).toHaveBeenCalledTimes(1);
+    expect(result).toHaveLength(1);
+  });
+
   test("realigns drifted indices on the non-stream path", async () => {
     const driftEvents = Array.from({ length: 10 }, (_, i) => ({
       start: i * 1000,
