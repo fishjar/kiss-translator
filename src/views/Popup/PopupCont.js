@@ -50,17 +50,18 @@ import { saveRule } from "../../libs/rules";
 import { getRulesWithDefault } from "../../libs/storage";
 import { logger } from "../../libs/log";
 import { getDomainOptions } from "../../libs/url";
-import {
-  getCompactStylePreviewCode,
-  useAllTextStyles,
-} from "../../hooks/CustomStyles";
+import { useAllTextStyles } from "../../hooks/CustomStyles";
 import { useOverviewShortcuts } from "../../hooks/Commands";
 import { isInBlacklist } from "../../libs/blacklist";
 import { useSetting } from "../../hooks/Setting";
 import ApiProviderIcon from "../../components/ApiProviderIcon";
 import { COLLAPSED_SERVICE_LIMIT, getVisibleServices } from "./services";
 import CompactLanguageSelect from "./CompactLanguageSelect";
-import PopupStylePreview from "./PopupStylePreview";
+import {
+  textStyleEntryPreview,
+  textStyleOptionLabel,
+  textStylePreviewStatus,
+} from "./textStylePreview";
 import PopupMenu from "./PopupMenu";
 import GlobalFeatures from "./GlobalFeatures";
 import BottomActions from "./BottomActions";
@@ -112,6 +113,9 @@ function handleRadioKeyDown(event) {
             (["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 1) +
             buttons.length) %
           buttons.length;
+  // 脚本聚焦路径不得裸调原生聚焦，统一经 scriptFocus 唯一入口。
+  // radiogroup 方向键导航处模态必为键盘态（导航键刚按下），scriptFocus
+  // 不挂静默标记、环照常出；preventScroll:false 允许弹窗文档滚动露出目标段。
   scriptFocus(buttons[next], { preventScroll: false });
   buttons[next].click();
 }
@@ -164,6 +168,10 @@ export default function PopupCont({
   const [baselineRule, setBaselineRule] = useState(() => ({ ...rule }));
   const [savedPatterns, setSavedPatterns] = useState([]);
   const [openMenu, setOpenMenu] = useState(null);
+  // 样式 listbox 的 roving 激活项：方向键/脚本聚焦交接后随焦点翻转，
+  // 菜单重开时复位（回落选中项，无选中回落首个可用项）——Tab 进入点恒
+  // ＝当前激活项，打开的 listbox 内不留全 -1 的零停靠点形态
+  const [styleRovingSlug, setStyleRovingSlug] = useState(null);
   const [saveStatus, setSaveStatus] = useState("idle");
   const [editorOpening, setEditorOpening] = useState(false);
   const [editorError, setEditorError] = useState(false);
@@ -175,6 +183,9 @@ export default function PopupCont({
   const [translationTogglePending, setTranslationTogglePending] =
     useState(false);
   const busyTimerRef = useRef(null);
+  // 样式菜单关闭回焦定时器：同一时刻至多一个在途，重新调度/开新菜单/卸载均
+  // 取消，避免快速切换菜单时旧回焦抢回游离入口焦点
+  const styleFocusTimerRef = useRef(null);
   const timersRef = useRef(new Map());
   const translationTogglePendingRef = useRef(false);
   const savePendingRef = useRef(false);
@@ -186,7 +197,6 @@ export default function PopupCont({
     contextSetting?.transApis || setting?.transApis || []
   );
   const serviceFallbackAttemptRef = useRef(null);
-  const styleGridRef = useRef(null);
   const activeRef = useRef(true);
   const visibleRef = useRef(isVisible);
   const touchActivityRef = useRef(0);
@@ -214,6 +224,7 @@ export default function PopupCont({
     return () => {
       activeRef.current = false;
       window.clearTimeout(busyTimerRef.current);
+      window.clearTimeout(styleFocusTimerRef.current);
       timers.forEach((timer) => window.clearTimeout(timer));
     };
   }, []);
@@ -758,6 +769,18 @@ export default function PopupCont({
   const activeStyle = allTextStyles.find(
     (style) => style.styleSlug === textStyle
   );
+  // roving 激活项解析：显式交接项须仍在列表中，否则回退选中项、无选中回落
+  // 首个可用项（移除焦点成员后不要让陈旧 slug 落在已删项上，导致零停靠点）
+  const styleRovingActive = allTextStyles.some(
+    (item) => item.styleSlug === styleRovingSlug
+  )
+    ? styleRovingSlug
+    : (activeStyle?.styleSlug ?? allTextStyles[0]?.styleSlug);
+  // 活动样式编译失败态：入口按钮经 aria-describedby 关联失败提示——
+  // aria-label 只有样式名，读屏须能感知 css_unsupported/css_invalid
+  const activeStyleStatus = activeStyle
+    ? textStylePreviewStatus(activeStyle)
+    : null;
   const dirtyFields = POPUP_RULE_FIELDS.filter(
     (name) =>
       normalizedValue(name, rule?.[name]) !==
@@ -798,24 +821,45 @@ export default function PopupCont({
     : translationEnabled
       ? i18n("popup_show_original")
       : i18n("popup_translate_page");
+  // 样式菜单回焦统一调度：清旧定时器、排新定时器，回调内校验组件存活与
+  // 入口仍在树后才 scriptFocus——游离节点/已卸载即放弃，不抛错不抢焦。
+  const scheduleStyleFocusRestore = (anchor) => {
+    window.clearTimeout(styleFocusTimerRef.current);
+    styleFocusTimerRef.current = window.setTimeout(() => {
+      styleFocusTimerRef.current = null;
+      if (activeRef.current && anchor?.isConnected) scriptFocus(anchor);
+    }, 0);
+  };
   const menuProps = (name) => ({
     anchorEl: openMenu?.name === name ? openMenu.anchor : null,
     open: openMenu?.name === name,
-    onClose: () => setOpenMenu(null),
+    onClose: (_event, reason) => {
+      const anchor = openMenu?.anchor;
+      setOpenMenu(null);
+      // Escape 关闭才回退 opener；Tab / backdrop 关闭沿用浏览器默认焦点流，
+      // 不抢焦。回焦经统一调度：新菜单打开或卸载可取消，回调校验存活与节点
+      // 在树，经 scriptFocus 保持指针静默与键盘出环配对。
+      if (name === "style" && reason === "escapeKeyDown") {
+        scheduleStyleFocusRestore(anchor);
+      }
+    },
   });
-  useEffect(() => {
-    if (openMenu?.name !== "style") return undefined;
-    const frame = requestAnimationFrame(() =>
-      scriptFocus(
-        styleGridRef.current?.querySelector('[aria-pressed="true"]') ||
-          styleGridRef.current?.querySelector("button"),
-        { preventScroll: false }
-      )
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [openMenu?.name]);
-  const showMenu = (name, event) =>
+  const showMenu = (name, event) => {
+    if (name === "style") {
+      setStyleRovingSlug(null);
+    }
+    // 打开任意新菜单前取消样式菜单在途回焦，避免抢回旧入口
+    window.clearTimeout(styleFocusTimerRef.current);
     setOpenMenu({ name, anchor: event.currentTarget });
+  };
+  const selectTextStyleOption = (styleSlug) => {
+    void putRuleValue("textStyle", styleSlug);
+    // 关闭回退与 onClose 同轨：键盘选择样式后菜单卸载，焦点必须交回入口
+    // 本体（经 scriptFocus：指针模态静默、键盘模态出环），不得掉落 body。
+    const anchor = openMenu?.anchor;
+    setOpenMenu(null);
+    if (anchor) scheduleStyleFocusRestore(anchor);
+  };
   const dirtyDot = (name) =>
     isDirty(name) && <span className="kt-popup-dirty-dot" aria-hidden="true" />;
   const saveLabel =
@@ -1022,7 +1066,7 @@ export default function PopupCont({
                   type="button"
                   className="kt-popup-more-service"
                   aria-label={i18n("popup_more_services")}
-                  aria-haspopup="menu"
+                  aria-haspopup="listbox"
                   aria-expanded={openMenu?.name === "service"}
                   disabled={blockedControls}
                   onClick={(event) => showMenu("service", event)}
@@ -1043,21 +1087,33 @@ export default function PopupCont({
         <button
           type="button"
           className="kt-popup-style-select"
-          aria-label={i18n("text_style_alt")}
-          aria-haspopup="menu"
+          aria-label={
+            activeStyle
+              ? `${i18n("text_style_alt")}: ${activeStyle.styleName}`
+              : i18n("text_style_alt")
+          }
+          aria-haspopup="listbox"
           aria-expanded={openMenu?.name === "style"}
+          aria-controls={
+            openMenu?.name === "style" ? "kt-popup-style-list" : undefined
+          }
+          aria-describedby={
+            activeStyleStatus ? "kt-popup-style-status-hint" : undefined
+          }
           disabled={blockedControls}
           onClick={(event) => showMenu("style", event)}
         >
           <span className="kt-popup-style-label">{i18n("popup_style")}</span>
           <span className="kt-popup-style-value">
-            <PopupStylePreview
-              styleSlug={textStyle}
-              previewCode={
-                activeStyle ? getCompactStylePreviewCode(activeStyle) : ""
-              }
-              label={activeStyle?.styleName || textStyle}
-            />
+            {activeStyle ? (
+              textStyleEntryPreview(
+                activeStyle,
+                i18n,
+                activeStyleStatus ? "kt-popup-style-status-hint" : undefined
+              )
+            ) : (
+              <span>{i18n("style_none")}</span>
+            )}
           </span>
           <ExpandMoreRoundedIcon aria-hidden="true" />
           {dirtyDot("textStyle")}
@@ -1270,14 +1326,15 @@ export default function PopupCont({
         {...menuProps("service")}
         className="kt-popup-service-menu"
         ariaLabel={i18n("popup_more_services")}
+        menuRole="listbox"
         estimatedHeight={services.length * 48 + 16}
       >
         {services.map((service) => (
           <MenuItem
             className="kt-popup-service-option"
             key={service.key}
-            role="menuitemradio"
-            aria-checked={service.key === apiSlug}
+            role="option"
+            aria-selected={service.key === apiSlug}
             selected={service.key === apiSlug}
             onClick={() => {
               void putRuleValue("apiSlug", service.key);
@@ -1303,67 +1360,37 @@ export default function PopupCont({
         className="kt-popup-style-menu"
         direction={isContent ? "auto" : "down"}
         ariaLabel={i18n("text_style_alt")}
-        estimatedHeight={Math.ceil(allTextStyles.length / 3) * 40 + 16}
+        menuRole="listbox"
+        id="kt-popup-style-list"
+        paperMaxWidth="min(280px, calc(100vw - 24px))"
+        estimatedHeight={allTextStyles.length * 48 + 16}
       >
-        <div
-          className="kt-popup-style-grid"
-          ref={styleGridRef}
-          tabIndex={-1}
-          role="group"
-          aria-label={i18n("text_style_alt")}
-          onKeyDown={(event) => {
-            if (
-              ![
-                "ArrowLeft",
-                "ArrowRight",
-                "ArrowUp",
-                "ArrowDown",
-                "Home",
-                "End",
-              ].includes(event.key)
-            )
-              return;
-            const buttons = Array.from(
-              event.currentTarget.querySelectorAll("button")
-            );
-            const index = buttons.indexOf(event.target);
-            if (index < 0 || !buttons.length) return;
-            event.preventDefault();
-            event.stopPropagation();
-            const offset = {
-              ArrowLeft: -1,
-              ArrowRight: 1,
-              ArrowUp: -3,
-              ArrowDown: 3,
-            }[event.key];
-            const next =
-              event.key === "Home"
-                ? 0
-                : event.key === "End"
-                  ? buttons.length - 1
-                  : (index + offset + buttons.length) % buttons.length;
-            scriptFocus(buttons[next], { preventScroll: false });
-          }}
-        >
-          {allTextStyles.map((style) => (
-            <button
-              type="button"
-              className="kt-popup-style-chip"
-              aria-pressed={style.styleSlug === textStyle}
-              key={style.styleSlug}
-              onClick={() => {
-                void putRuleValue("textStyle", style.styleSlug);
-                setOpenMenu(null);
-              }}
-            >
-              <PopupStylePreview
-                styleSlug={style.styleSlug}
-                previewCode={getCompactStylePreviewCode(style)}
-                label={style.styleName}
-              />
-            </button>
-          ))}
-        </div>
+        {allTextStyles.map((style) => (
+          <div
+            role="option"
+            aria-selected={style.styleSlug === textStyle}
+            tabIndex={style.styleSlug === styleRovingActive ? 0 : -1}
+            key={style.styleSlug}
+            className={`kt-popup-style-option${
+              style.styleSlug === textStyle
+                ? " kt-popup-style-option--selected"
+                : ""
+            }`}
+            onClick={() => selectTextStyleOption(style.styleSlug)}
+            onFocus={() => setStyleRovingSlug(style.styleSlug)}
+            onKeyDown={(event) => {
+              // div[role=option] 无原生键盘激活；方向键导航由 PopupMenu 挂到
+              // MenuListProps.onKeyDownCapture 的 libs/menuFocus 共享处理器接管
+              // （它不动 Enter/Space，让它们冒泡到此），此处仅接激活复用点击路径。
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              event.stopPropagation();
+              selectTextStyleOption(style.styleSlug);
+            }}
+          >
+            {textStyleOptionLabel(style, i18n)}
+          </div>
+        ))}
       </PopupMenu>
     </section>
   );

@@ -1,5 +1,7 @@
 /* eslint-disable testing-library/no-container, testing-library/no-unnecessary-act */
-// 服务菜单单选语义闸：role=menuitemradio + aria-checked + 行首 radio 字形交换。
+// 服务菜单单选语义闸：role=option + aria-selected + 行首 radio 字形交换
+// （数据单选走 listbox/option/aria-selected 载体；aria-checked/menuitemradio
+//  属动作菜单与多选形态，不得混用）。
 // 独立于 PopupCont.test.js：后者 client mock getter 在变量声明前被装载期读取会抛错，
 // 本文件 client mock 为工厂内常量对象，杜绝同族问题。
 import { act } from "react";
@@ -139,17 +141,17 @@ describe("PopupCont service menu single-select semantics", () => {
       ];
       expect(rows).toHaveLength(4);
       for (const row of rows) {
-        expect(row.getAttribute("role")).toBe("menuitemradio");
-        expect(["true", "false"]).toContain(row.getAttribute("aria-checked"));
+        expect(row.getAttribute("role")).toBe("option");
+        expect(["true", "false"]).toContain(row.getAttribute("aria-selected"));
       }
       const checked = rows.filter(
-        (row) => row.getAttribute("aria-checked") === "true"
+        (row) => row.getAttribute("aria-selected") === "true"
       );
       expect(checked).toHaveLength(1);
       expect(checked[0].textContent).toContain("google");
       expect(
         document.body.querySelectorAll(
-          '.kt-popup-service-option[role="menuitemradio"][aria-checked="true"]'
+          '.kt-popup-service-option[role="option"][aria-selected="true"]'
         )
       ).toHaveLength(1);
     } finally {
@@ -170,7 +172,7 @@ describe("PopupCont service menu single-select semantics", () => {
         expect(row.querySelector("svg")).not.toBeNull();
       }
       const checked = document.body.querySelector(
-        '.kt-popup-service-option[aria-checked="true"]'
+        '.kt-popup-service-option[aria-selected="true"]'
       );
       // 选中行内圆实心（lucide radio-checked 的 fill=currentColor 内点）；
       // 未选行无实心内点。
@@ -178,7 +180,7 @@ describe("PopupCont service menu single-select semantics", () => {
         checked.querySelector("svg circle[fill='currentColor']")
       ).not.toBeNull();
       const unchecked = document.body.querySelector(
-        '.kt-popup-service-option[aria-checked="false"]'
+        '.kt-popup-service-option[aria-selected="false"]'
       );
       expect(
         unchecked.querySelector("svg circle[fill='currentColor']")
@@ -201,10 +203,10 @@ describe("PopupCont service menu single-select semantics", () => {
       });
       const focusRoot = document;
       expect(focusRoot.activeElement.textContent).toContain("fourth");
-      expect(focusRoot.activeElement.getAttribute("aria-checked")).toBe("true");
-      expect(focusRoot.activeElement.getAttribute("role")).toBe(
-        "menuitemradio"
+      expect(focusRoot.activeElement.getAttribute("aria-selected")).toBe(
+        "true"
       );
+      expect(focusRoot.activeElement.getAttribute("role")).toBe("option");
     } finally {
       view.cleanup();
     }
@@ -223,14 +225,14 @@ describe("PopupCont service menu single-select semantics", () => {
       ];
       expect(rows).toHaveLength(4);
       expect(
-        rows.filter((row) => row.getAttribute("aria-checked") === "true")
+        rows.filter((row) => row.getAttribute("aria-selected") === "true")
       ).toHaveLength(0);
     } finally {
       view.cleanup();
     }
   });
 
-  test("service rows expose exactly one selection state (no aria-selected alongside)", async () => {
+  test("service rows expose exactly one selection state (no aria-checked alongside)", async () => {
     const view = renderPopupCont();
     try {
       await flushEffects();
@@ -239,8 +241,8 @@ describe("PopupCont service menu single-select semantics", () => {
         ...document.body.querySelectorAll(".kt-popup-service-option"),
       ];
       for (const row of rows) {
-        expect(row.getAttribute("aria-selected")).toBeNull();
-        expect(["true", "false"]).toContain(row.getAttribute("aria-checked"));
+        expect(row.getAttribute("aria-checked")).toBeNull();
+        expect(["true", "false"]).toContain(row.getAttribute("aria-selected"));
       }
     } finally {
       view.cleanup();

@@ -6,10 +6,10 @@ import {
   getMenuActiveElement,
 } from "../../libs/menuFocus";
 
-// 取"首个选中项"，无则落可用条目族；守卫/聚焦/滚动统一走 libs/menuFocus。
-// 样式网格场景 PopupCont 打开路径已把焦点交给网格项，Paper 内已有焦点时
-// 守卫让位（网格 chip 是 aria-pressed 普通按钮，不命中 menuitem/option
-// selector，无守卫会把焦点抢到 MenuList 兜底、令网格方向键导航失效）。
+// 取“首个选中项”，无则落可用条目族；守卫/聚焦/滚动统一走 libs/menuFocus。
+// 打开路径若已把焦点交给弹层内某项，Paper 内已有焦点时守卫让位——该焦点
+// 持有者未必命中 menuitem/option selector（如自定义可聚焦项），无守卫会把
+// 焦点抢到 MenuList 兜底、令调用方既有的方向键导航失效。
 // 容器兜底禁令：找不到可聚焦项就不聚焦（宁缺勿错，容器零焦点同源）。
 const focusFirstItem = (paper, options) => focusMenuTarget(paper, options);
 
@@ -28,13 +28,14 @@ export default function PopupMenu({
   direction = "auto",
   position,
   menuRole = "menu",
+  paperMaxWidth = "calc(100% - 16px)",
 }) {
   // 焦点约束的判据取菜单最终挂载容器的根节点，而非锚点的根节点：容器解析
   // （closest(".kt-m3-root") || body）可能把菜单挂回 document（锚点在影子内
   // 但影子内无 .kt-m3-root），此时焦点约束必须保持；仅当菜单实际落在
   // ShadowRoot 中才禁用 enforceFocus——影子拓扑下 MUI 焦点陷阱在 document 级
   // focusin 里把影子内目标重定向为宿主，误判"焦点离开弹层"而把焦点拽到
-  // Paper 根上，吞掉 scriptFocus 交给网格 chip/菜单项的焦点（同款问题与解法
+  // Paper 根上，吞掉 scriptFocus 交给菜单项的焦点（同款问题与解法
   // 见 TranForm selectMenuProps 的 disableEnforceFocus 注释）。跨 realm
   // 锚点（另一 window 的 ShadowRoot）以 host 存在性判定（instanceof 会漏判）。
   const resolveMenuContainer = () =>
@@ -55,6 +56,27 @@ export default function PopupMenu({
       }),
     [menuRole]
   );
+  // MenuList 捕获阶段键盘入口：纯 Tab/Shift+Tab 接管关闭语义，stopPropagation
+  // 阻断冒泡到 MUI Menu 的 handleListKeyDown（后者会对 Tab preventDefault 取消
+  // 浏览器默认焦点转移、并自触发 onClose），本层不自身 preventDefault，使焦点
+  // 按默认流移出。带修饰键（Ctrl/Alt/Meta/输入法合成中）的 Tab 属浏览器级操作
+  // （如切标签），仍 stopPropagation 阻断 MUI 的 preventDefault+onClose，但不
+  // 自触发 onClose——菜单不因浏览器快捷键而关闭，焦点转移交默认流。其余键交导航。
+  const handleMenuListKeyDown = (event) => {
+    if (event.key === "Tab") {
+      event.stopPropagation();
+      if (
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.isComposing
+      ) {
+        onClose?.(event, "tabKeyDown");
+      }
+      return;
+    }
+    navigateMenu(event);
+  };
   const [placement, setPlacement] = useState(null);
   const placementReady = placement !== null;
   const paperRef = useRef(null);
@@ -155,7 +177,7 @@ export default function PopupMenu({
       // children 异步换组重挂后，被聚焦旧项卸载，浏览器焦点回收可能落在
       // paper 容器自身（contains 含自，守卫会误让位）。容器持有焦点违反
       // 容器零焦点契约，此时 reclaim 重做首项交接；真实条目持有焦点仍
-      // 让位（网格 chip 方向键导航不抢）。
+      // 让位（真实条目方向键导航不抢）。
       focusFirstItem(paper, { reclaim: active === paper });
     };
   });
@@ -208,6 +230,14 @@ export default function PopupMenu({
     const doc = anchorEl.ownerDocument || document;
     const onKeyDown = (event) => {
       if (event.key !== "Escape" && event.key !== "Tab") return;
+      // 带修饰键或输入法合成中的 Tab 属浏览器级操作（切标签），兜底腿不劫持
+      // 关菜单；Escape 不受修饰键影响（与导航处理器口径一致，仅 Tab 腿放行）
+      if (
+        event.key === "Tab" &&
+        (event.ctrlKey || event.altKey || event.metaKey || event.isComposing)
+      ) {
+        return;
+      }
       const landing = event.composedPath?.()[0] ?? event.target ?? null;
       if (landing && paperRef.current?.contains(landing)) return;
       const landingModal = landing?.closest?.(".MuiModal-root");
@@ -256,7 +286,7 @@ export default function PopupMenu({
         elevation: 0,
         style: {
           maxHeight: placement?.height,
-          maxWidth: "calc(100% - 16px)",
+          maxWidth: paperMaxWidth,
           overflowY: "auto",
           overscrollBehavior: "contain",
         },
@@ -271,7 +301,7 @@ export default function PopupMenu({
         // 绕行语义须落在 MUI MenuList 自身；shadow 路径由 navigateMenu 的
         // 同名键执行。
         disableListWrap: menuRole === "listbox",
-        onKeyDownCapture: navigateMenu,
+        onKeyDownCapture: handleMenuListKeyDown,
       }}
     >
       {children}

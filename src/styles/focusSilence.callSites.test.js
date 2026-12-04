@@ -20,6 +20,7 @@ const SKIP_DIRS = new Set([
 // 下拉/菜单表面：这些文件会在开合菜单时移动焦点，必须走 scriptFocus()。
 const MENU_SURFACES = [
   path.join("views", "Options", "DropdownRoot.js"),
+  path.join("views", "Options", "StylesSetting.js"),
   path.join("views", "Options", "AddServiceMenu.js"),
   path.join("views", "Action", "ContentFab.js"),
   path.join("views", "Popup", "PopupCont.js"),
@@ -63,14 +64,30 @@ describe("handwritten menu items paint inset rings", () => {
 });
 
 describe("menu surfaces must not call focus directly", () => {
+  // 可选链与点号后允许任意空白（JS 语法合法形态）：`.focus (x)`、
+  // `.focus?.(x)`、`.focus ?. (x)` 都是直接聚焦，不得因空白绕过本闸。
+  const DIRECT_FOCUS_RE = /\.focus\s*\(/;
+  const OPTIONAL_FOCUS_RE = /\.focus\s*\?\s*\.\s*\(/;
   test.each(MENU_SURFACES)(
     "%s routes focus through scriptFocus()",
     (relative) => {
       const text = readFileSync(path.join(SRC, relative), "utf8");
       expect(text).toContain("scriptFocus(");
-      expect(text).not.toMatch(/\.focus\(/);
+      expect(text).not.toMatch(DIRECT_FOCUS_RE);
+      expect(text).not.toMatch(OPTIONAL_FOCUS_RE);
     }
   );
+  test("focus regex catches whitespace-separated optional call", () => {
+    // 反例锁：证明两条正则本身能捕获带空白形态，防止生产文件日后
+    // 出现 `.focus ?. (x)` 类调用时因正则漏检被无声放行。
+    expect("el.focus ?. (evt)").toMatch(OPTIONAL_FOCUS_RE);
+    expect("el.focus?. (evt)").toMatch(OPTIONAL_FOCUS_RE);
+    expect("el.focus (evt)").toMatch(DIRECT_FOCUS_RE);
+    expect("el.focus\t(evt)").toMatch(DIRECT_FOCUS_RE);
+    // 正例不误伤：scriptFocus 与非 focus 属性不命中。
+    expect("scriptFocus(el)").not.toMatch(DIRECT_FOCUS_RE);
+    expect("el.focusRing").not.toMatch(DIRECT_FOCUS_RE);
+  });
 
   test("focusModality.js is the only production caller of .focus(", () => {
     const offenders = productionFiles(SRC)
