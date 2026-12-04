@@ -693,7 +693,8 @@ export class Translator {
     element,
     rule = this.#rule,
     readLayout = getNodeLayout,
-    ignoreSelector = this.#getIgnoreSelector(rule)
+    ignoreSelector = this.#getIgnoreSelector(rule),
+    isKeptInlineFn = null
   ) {
     if (!Translator.isElement(element)) return "translate";
     if (
@@ -704,7 +705,10 @@ export class Translator {
     const ignored = element.matches(ignoreSelector);
     if (ignored && element.matches(Translator.KISS_IGNORE_SELECTOR))
       return "skip";
-    if (this.#isKeptInline(element, rule, readLayout)) return "keep";
+    const kept = isKeptInlineFn
+      ? isKeptInlineFn(element)
+      : this.#isKeptInline(element, rule, readLayout);
+    if (kept) return "keep";
     return ignored ? "skip" : "translate";
   }
 
@@ -764,7 +768,8 @@ export class Translator {
     }
   }
 
-  #isBlockNode(node) {
+  #isBlockNode(node, scanContext = null) {
+    if (scanContext) return scanContext.isBlock(node);
     if (this.#matchesBlockSelector(node)) return true;
     return hasBlockLayout(
       node,
@@ -1413,6 +1418,7 @@ export class Translator {
   // 监控页面动态变化
   #createMutationObserver() {
     return new MutationObserver((mutations) => {
+      const scanContext = this.#createScanContext();
       const removedParents = new Map();
       const insertedBeforeRemoval = new Set();
       const changedTargets = new Set();
@@ -1456,8 +1462,9 @@ export class Translator {
           }
         } else if (mutation.type === "childList") {
           if (
-            getPreservedInlineAncestor(mutation.target, (node) =>
-              this.#isKeptInline(node)
+            getPreservedInlineAncestor(
+              mutation.target,
+              scanContext.isKeptInline
             )
           ) {
             this.#queueForRescan(mutation.target, false, true);
@@ -1478,7 +1485,7 @@ export class Translator {
               return (
                 node.nodeType === Node.TEXT_NODE ||
                 (Translator.isElementOrFragment(node) &&
-                  !this.#isIndependentTranslationSubtree(node))
+                  !this.#isIndependentTranslationSubtree(node, scanContext))
               );
             })
           ) {
@@ -1507,7 +1514,7 @@ export class Translator {
               !insertedBeforeRemoval.has(node) &&
               node.parentNode === mutation.target &&
               node.isConnected &&
-              this.#isIndependentTranslationSubtree(node) &&
+              this.#isIndependentTranslationSubtree(node, scanContext) &&
               !Array.from(changedTargets).some((target) =>
                 node.contains(target)
               );
@@ -2694,8 +2701,9 @@ export class Translator {
   #isKissIgnoredNode(node) {
     return (
       node?.nodeType === Node.ELEMENT_NODE &&
-      (node.matches?.(Translator.KISS_IGNORE_SELECTOR) ||
-        node.closest?.(Translator.KISS_IGNORE_SELECTOR))
+      (node.closest
+        ? Boolean(node.closest(Translator.KISS_IGNORE_SELECTOR))
+        : Boolean(node.matches?.(Translator.KISS_IGNORE_SELECTOR)))
     );
   }
 
@@ -2726,14 +2734,15 @@ export class Translator {
   }
 
   // 向上查找发生变化的块级元素
-  #findChangeContainer(startNode) {
-    const preserved = getPreservedInlineAncestor(startNode, (node) =>
-      this.#isKeptInline(node)
-    );
+  #findChangeContainer(startNode, scanContext = null) {
+    const isKeptInline =
+      scanContext?.isKeptInline || ((node) => this.#isKeptInline(node));
+    const preserved = getPreservedInlineAncestor(startNode, isKeptInline);
     const scanStart = preserved ? preserved.parentElement : startNode;
+    const ignoreSelector = scanContext?.ignoreSelector ?? this.#ignoreSelector;
     if (
       !Translator.isElementOrFragment(scanStart) ||
-      scanStart.closest?.(this.#ignoreSelector)
+      scanStart.closest?.(ignoreSelector)
     ) {
       return null;
     }
@@ -2744,7 +2753,10 @@ export class Translator {
         current = current.parentElement;
         continue;
       }
-      if (this.#isBlockNode(current) || this.#observedNodes.has(current)) {
+      if (
+        this.#isBlockNode(current, scanContext) ||
+        this.#observedNodes.has(current)
+      ) {
         // 确保找到的容器在我们监控的根节点内
         for (const root of this.#rootNodes) {
           if (root.contains(current)) {
@@ -2781,7 +2793,9 @@ export class Translator {
       const queue = this.#rescanQueue;
       scheduleIdle(() => {
         if (queue !== this.#rescanQueue || this.#editorPaused) return;
+        const scanContext = this.#createScanContext();
         const containers = new Set();
+        const cleanedContainers = new Set();
         // Invalidate the entire batch before scanning. An ancestor scan can
         // start immediate child translation that a later cleanup would cancel.
         queue.forEach(
@@ -2789,13 +2803,17 @@ export class Translator {
             const container = this.#invalidateChangedContainer(
               target,
               preserveTranslations,
-              preserveDescendants
+              preserveDescendants,
+              scanContext,
+              cleanedContainers
             );
             if (container) containers.add(container);
           }
         );
         queue.clear();
-        containers.forEach((container) => this.#scanNode(container));
+        containers.forEach((container) =>
+          this.#scanNode(container, scanContext.targetOptions)
+        );
         this.#isQueueProcessing = false;
       }, 100);
     }
@@ -2805,29 +2823,38 @@ export class Translator {
   #invalidateChangedContainer(
     changedNode,
     preserveTranslations = false,
-    preserveDescendants = false
+    preserveDescendants = false,
+    scanContext = null,
+    cleanedContainers = null
   ) {
     // DOM 发生变化，按住翻译的区域单元缓存不再可靠，全部失效
     this.#holdUnitsCache = new WeakMap();
 
-    const container = this.#findChangeContainer(changedNode);
+    const container = this.#findChangeContainer(changedNode, scanContext);
     if (!container) return;
 
     if (!preserveTranslations) {
-      const preserved = getPreservedInlineAncestor(changedNode, (node) =>
-        this.#isKeptInline(node)
-      );
+      const isKeptInline =
+        scanContext?.isKeptInline || ((node) => this.#isKeptInline(node));
+      const preserved = getPreservedInlineAncestor(changedNode, isKeptInline);
       if (preserved) this.#cleanupAllTranslations(preserved);
       this.#processedNodes.delete(container); // 删除处理状态，允许重新翻译
       if (preserveDescendants) {
-        this.#cleanupUnitTranslations(container);
+        if (!cleanedContainers || !cleanedContainers.has(container)) {
+          cleanedContainers?.add(container);
+          this.#cleanupUnitTranslations(container, scanContext);
+        }
       } else {
         // Inserted or moved subtrees may contain stale/duplicated wrappers.
         // If an inline insertion resolves to an ancestor host, only that host's
         // own source changed; its other descendants keep their translations.
         this.#cleanupAllTranslations(changedNode);
-        if (container !== changedNode) {
-          this.#cleanupUnitTranslations(container);
+        if (
+          container !== changedNode &&
+          (!cleanedContainers || !cleanedContainers.has(container))
+        ) {
+          cleanedContainers?.add(container);
+          this.#cleanupUnitTranslations(container, scanContext);
         }
       }
     }
@@ -2873,9 +2900,13 @@ export class Translator {
   }
 
   // 开始/重新监控节点
-  #startObserveNode(node) {
+  #startObserveNode(node, targetOptions = null) {
     // todo: DocumentFragment 无法被 this.#io.observe
-    if (!Translator.isElement(node) || isInInlineHidden(node)) return;
+    if (
+      !Translator.isElement(node) ||
+      isInInlineHidden(node, targetOptions?.getLayout)
+    )
+      return;
     this.#touchController?.observe(node);
     if (this.#tryAdoptExistingTranslationHost(node)) {
       if (hasFavoriteHighlights(this.#rule.highlightWords)) {
@@ -2915,41 +2946,89 @@ export class Translator {
     }
   }
 
-  #targetOptions(rule = this.#rule) {
-    // One synchronous scan owns these snapshots. Later scans always read live
-    // styles again, including after a formula or component changes display.
+  #createScanContext(rule = this.#rule) {
+    // One synchronous scan or batched rescan owns these snapshots. Later scans
+    // always read live styles again, including after display changes.
     const layouts = new WeakMap();
     const contentRoles = new WeakMap();
+    const keptInlines = new WeakMap();
+    const blockLayouts = new WeakMap();
+    const kissIgnored = new WeakMap();
     const ignoreSelector = this.#getIgnoreSelector(rule);
     const readLayout = (node) => {
+      if (!node || typeof node !== "object") return getNodeLayout(node);
       if (!layouts.has(node)) layouts.set(node, getNodeLayout(node));
       return layouts.get(node);
     };
-    const isPreserved = (node) => {
+    const isKissIgnored = (node) => {
+      if (node?.nodeType !== Node.ELEMENT_NODE) return false;
+      if (!kissIgnored.has(node)) {
+        kissIgnored.set(node, this.#isKissIgnoredNode(node));
+      }
+      return kissIgnored.get(node);
+    };
+    const isKeptInline = (node) => {
+      if (!Translator.isElement(node)) return false;
+      if (!keptInlines.has(node)) {
+        keptInlines.set(
+          node,
+          this.#isKeptInline(node, rule, readLayout, isKissIgnored)
+        );
+      }
+      return keptInlines.get(node);
+    };
+    const getContentRole = (node) => {
+      if (!Translator.isElement(node)) return "translate";
       if (!contentRoles.has(node))
         contentRoles.set(
           node,
-          this.#getContentRole(node, rule, readLayout, ignoreSelector)
+          this.#getContentRole(
+            node,
+            rule,
+            readLayout,
+            ignoreSelector,
+            isKeptInline
+          )
         );
-      return contentRoles.get(node) !== "translate";
+      return contentRoles.get(node);
     };
+    const isPreserved = (node) => getContentRole(node) !== "translate";
     const isForcedBlock = (node) => this.#matchesBlockSelector(node, rule);
+    const isBlock = (node) =>
+      hasBlockLayout(
+        node,
+        isForcedBlock,
+        isPreserved,
+        readLayout,
+        blockLayouts
+      );
     return {
-      ...rule,
       ignoreSelector,
-      getLayout: readLayout,
-      isBlock: (node) =>
-        hasBlockLayout(node, isForcedBlock, isPreserved, readLayout),
-      isPreservedInline: (node) => this.#isKeptInline(node, rule, readLayout),
-      hasText: Translator.hasTextNode,
-      wrapperClass: Translator.KISS_CLASS.warpper,
+      readLayout,
+      getContentRole,
+      isKissIgnored,
+      isKeptInline,
+      isBlock,
+      targetOptions: {
+        ...rule,
+        ignoreSelector,
+        getLayout: readLayout,
+        isBlock,
+        isPreservedInline: isKeptInline,
+        hasText: Translator.hasTextNode,
+        wrapperClass: Translator.KISS_CLASS.warpper,
+      },
     };
   }
 
-  #scanNode(rootNode) {
+  #targetOptions(rule = this.#rule) {
+    return this.#createScanContext(rule).targetOptions;
+  }
+
+  #scanNode(rootNode, targetOptions = this.#targetOptions()) {
     if (this.#editorPaused) return;
-    visitTranslationTargets(rootNode, this.#targetOptions(), (node) =>
-      this.#startObserveNode(node)
+    visitTranslationTargets(rootNode, targetOptions, (node) =>
+      this.#startObserveNode(node, targetOptions)
     );
   }
 
@@ -3445,7 +3524,7 @@ export class Translator {
     });
   }
 
-  #cleanupSourceArtifacts(parentNode) {
+  #cleanupSourceArtifacts(parentNode, scanContext = null) {
     if (!parentNode) return;
     const stack = [parentNode];
     while (stack.length) {
@@ -3459,7 +3538,7 @@ export class Translator {
             child.replaceWith(document.createTextNode(child.textContent));
           } else if (child.classList.contains(Translator.KISS_CLASS.br)) {
             child.remove();
-          } else if (!this.#shouldBreak(child, true)) {
+          } else if (!this.#shouldBreak(child, true, scanContext)) {
             stack.push(child);
           }
         }
@@ -3481,10 +3560,14 @@ export class Translator {
     }
   }
 
-  #isIndependentTranslationSubtree(node) {
-    if (!Translator.isElementOrFragment(node) || !this.#shouldBreak(node))
+  #isIndependentTranslationSubtree(node, scanContext = null) {
+    if (
+      !Translator.isElementOrFragment(node) ||
+      !this.#shouldBreak(node, false, scanContext)
+    )
       return false;
-    if (this.#rule.autoScan === "true") return this.#isBlockNode(node);
+    if (this.#rule.autoScan === "true")
+      return this.#isBlockNode(node, scanContext);
     // Selected descendants are separate units in manual mode too. Their
     // enclosing cards can move without changing the selected source.
     return (
@@ -3494,13 +3577,21 @@ export class Translator {
   }
 
   // Only inline keep elements may bypass configurable ignores inside a paragraph.
-  #isKeptInline(node, rule = this.#rule, readLayout = getNodeLayout) {
+  #isKeptInline(
+    node,
+    rule = this.#rule,
+    readLayout = getNodeLayout,
+    isKissIgnoredFn = null
+  ) {
     if (!Translator.isElement(node)) return false;
     try {
+      const ignoredByKiss = isKissIgnoredFn
+        ? isKissIgnoredFn(node)
+        : this.#isKissIgnoredNode(node);
       return (
         node.matches(rule.keepSelector) &&
         !node.matches(NON_CONTENT_SELECTOR) &&
-        !this.#isKissIgnoredNode(node) &&
+        !ignoredByKiss &&
         !["hidden", "block"].includes(readLayout(node)) &&
         !this.#matchesBlockSelector(node, rule)
       );
@@ -3520,32 +3611,47 @@ export class Translator {
    *   `"auxiliary"` 表示保留在原文节点组中，继续分组，且节点内容不送翻。
    *   `undefined` 表示交由常规段落边界规则处理。
    */
-  #getParagraphAuxiliaryRole(node) {
+  #getParagraphAuxiliaryRole(node, scanContext = null) {
     if (!Translator.isElement(node)) return undefined;
+    const isKissIgnored = scanContext
+      ? scanContext.isKissIgnored(node)
+      : this.#isKissIgnoredNode(node);
     if (
       this.#matchesBlockSelector(node) ||
-      this.#isKissIgnoredNode(node) ||
+      isKissIgnored ||
       node.localName === this.#translationTagName
     )
       return "boundary";
-    if (this.#getContentRole(node) !== "skip") return undefined;
-    if (isInlineHidden(node) || node.matches(PARAGRAPH_METADATA_SELECTOR))
-      return "auxiliary";
-    if (Translator.TAGS.BREAK_LINE.has(node.tagName) || this.#isBlockNode(node))
+    const contentRole = scanContext
+      ? scanContext.getContentRole(node)
+      : this.#getContentRole(node);
+    if (contentRole !== "skip") return undefined;
+    const hidden = scanContext
+      ? scanContext.readLayout(node) === "hidden"
+      : isInlineHidden(node);
+    if (hidden || node.matches(PARAGRAPH_METADATA_SELECTOR)) return "auxiliary";
+    if (
+      Translator.TAGS.BREAK_LINE.has(node.tagName) ||
+      this.#isBlockNode(node, scanContext)
+    )
       return "boundary";
     return "auxiliary";
   }
 
   // Group boundaries and recursion stops differ: skipped inline subtrees are
   // retained in the source group, but cleanup must never enter them.
-  #shouldBreak(node, breakAtAuxiliary = false) {
+  #shouldBreak(node, breakAtAuxiliary = false, scanContext = null) {
     if (!Translator.isElementOrFragment(node)) return false;
-    const auxiliaryRole = this.#getParagraphAuxiliaryRole(node);
+    const auxiliaryRole = this.#getParagraphAuxiliaryRole(node, scanContext);
     if (auxiliaryRole) return breakAtAuxiliary || auxiliaryRole === "boundary";
-    if (this.#isKeptInline(node)) return false;
+    const kept = scanContext
+      ? scanContext.isKeptInline(node)
+      : this.#isKeptInline(node);
+    if (kept) return false;
     if (Translator.TAGS.BREAK_LINE.has(node.nodeName?.toUpperCase()))
       return true;
-    if (this.#rule.autoScan === "true") return this.#isBlockNode(node);
+    if (this.#rule.autoScan === "true")
+      return this.#isBlockNode(node, scanContext);
     return Boolean(
       node.matches?.(this.#rule.selector) ||
         node.querySelector?.(this.#rule.selector)
@@ -5112,7 +5218,7 @@ overflow-wrap: anywhere !important;`;
     );
   }
 
-  #cleanupUnitTranslations(root) {
+  #cleanupUnitTranslations(root, scanContext = null) {
     const hosts = new Set();
     const wrappers = [];
     const stack = [root];
@@ -5122,7 +5228,7 @@ overflow-wrap: anywhere !important;`;
       for (const child of node.children) {
         if (child.classList.contains(Translator.KISS_CLASS.warpper)) {
           wrappers.push(child);
-        } else if (!this.#shouldBreak(child, true)) {
+        } else if (!this.#shouldBreak(child, true, scanContext)) {
           stack.push(child);
         }
       }

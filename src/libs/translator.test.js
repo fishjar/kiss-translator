@@ -12084,4 +12084,28 @@ describe("Translator rule styles", () => {
       );
     });
   });
+
+  test("reuses layout and content-role caches across batched rescan mutations", async () => {
+    const style = document.createElement("style");
+    style.textContent = "div { display: block; } span { display: inline; }";
+    document.head.appendChild(style);
+    const depth = 25;
+    document.body.innerHTML = `<main id="root"><div id="container">${"<span>".repeat(depth)}<b id="leaf">Initial</b>${"</span>".repeat(depth)}</div></main>`;
+    createTranslator({});
+    await flushMutations();
+
+    const spans = [...document.querySelectorAll("#container span")];
+    const getComputedStyleSpy = jest.spyOn(window, "getComputedStyle");
+    try {
+      spans.forEach((span, i) => {
+        const extra = document.createElement("span");
+        extra.textContent = ` word-${i}`;
+        span.appendChild(extra);
+      });
+      await flushMutations();
+      expect(getComputedStyleSpy.mock.calls.length).toBeLessThan(600);
+    } finally {
+      getComputedStyleSpy.mockRestore();
+    }
+  });
 });
