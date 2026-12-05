@@ -1194,6 +1194,7 @@ export default function PopupCont({
           {!blockedControls && (
             <TouchTranslateControl
               processActions={dispatchTouchAction}
+              enabled={isVisible}
               inlineFeedback
               compact
             />

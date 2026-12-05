@@ -105,12 +105,14 @@ const getMenuItems = (menu) =>
 export function createMenuKeyDownHandler({
   shadowOnly = false,
   disableListWrap = false,
+  focusItem = (item) => item.focus(),
+  preventWhenEmpty = false,
 } = {}) {
   let previousMenu;
   let prefix = "";
   let lastKeyTime = 0;
 
-  return (event) => {
+  const handler = (event) => {
     const menu = event.currentTarget;
     if (shadowOnly && !menu.getRootNode()?.host) return;
     if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing)
@@ -123,7 +125,19 @@ export function createMenuKeyDownHandler({
     }
 
     const items = getMenuItems(menu);
-    if (!items.length) return;
+    if (!items.length) {
+      if (
+        preventWhenEmpty &&
+        (event.key === "ArrowUp" ||
+          event.key === "ArrowDown" ||
+          event.key === "Home" ||
+          event.key === "End")
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
     const currentIndex = items.indexOf(getMenuActiveElement(menu));
     let nextIndex;
 
@@ -181,6 +195,16 @@ export function createMenuKeyDownHandler({
 
     event.preventDefault();
     event.stopPropagation();
-    items[nextIndex].focus();
+    focusItem(items[nextIndex]);
   };
+
+  // The level 2 gesture listbox stays mounted while the panel is open, so its
+  // typeahead prefix survives a hidden/show cycle unless the caller clears it.
+  handler.resetTypeahead = () => {
+    prefix = "";
+    lastKeyTime = 0;
+    previousMenu = undefined;
+  };
+
+  return handler;
 }
