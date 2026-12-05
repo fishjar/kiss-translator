@@ -5,7 +5,13 @@ jest.mock("../../hooks/MouseHover", () => ({
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import ContentFab from "./ContentFab";
-import { MSG_OPEN_OPTIONS, MSG_TRANS_TOGGLE } from "../../config";
+import {
+  MSG_OPEN_OPTIONS,
+  MSG_TOUCH_TRANSLATE_MODE_SET,
+  MSG_TOUCH_TRANSLATE_STATE,
+  EVENT_KISS_INNER,
+  MSG_TRANS_TOGGLE,
+} from "../../config";
 import { sendBgMsg } from "../../libs/msg";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -126,6 +132,11 @@ describe.each(["document", "shadow root"])(
     const touch = (target, type) =>
       act(() =>
         target.dispatchEvent(new Event(type, { bubbles: true, composed: true }))
+      );
+    // Passive state reads are expected once the menu consumes the shared hook.
+    const actionDispatches = () =>
+      processActions.mock.calls.filter(
+        ([request]) => request.action !== MSG_TOUCH_TRANSLATE_STATE
       );
 
     const wrapper = () => fab().closest('[style*="position: fixed"]');
@@ -403,16 +414,17 @@ describe.each(["document", "shadow root"])(
       }
     );
 
-    test("real touch control survives Portal clicks and synchronizes on reopen", async () => {
+    test("real gesture drill-down selects a mode and synchronizes on reopen", async () => {
       Object.defineProperty(navigator, "maxTouchPoints", {
         configurable: true,
         value: 2,
       });
       let mode = "off";
+      let direction = "right";
       processActions.mockImplementation(({ args }) => {
         if (args?.mode) mode = args.mode;
         return {
-          touchTranslate: { mode, supported: true, direction: "right" },
+          touchTranslate: { mode, supported: true, direction },
         };
       });
       render();
@@ -425,54 +437,42 @@ describe.each(["document", "shadow root"])(
           (el) => el.textContent === "touch_paragraph"
         )
       ).toBe(false);
-      const select = menu().querySelector('[role="combobox"]');
-      act(() =>
-        select.dispatchEvent(
-          new MouseEvent("mousedown", {
-            bubbles: true,
-            composed: true,
-            button: 0,
-          })
-        )
+      const entry = menu().querySelector("#kt-fab-gesture-entry");
+      expect(entry).not.toBeNull();
+      expect(entry.textContent).toContain("touch_mode_short");
+      expect(entry.textContent).toContain("touch_summary_off");
+      expect(entry.querySelectorAll(".MuiListItemIcon-root svg")).toHaveLength(
+        1
       );
-      const list = contentRoot.querySelector('[role="listbox"]');
-      expect(list.closest(".kt-m3-root")).toBe(
-        container.querySelector(".kt-m3-root")
-      );
-      expect(list.closest(".kt-content-fab-menu")).toBeNull();
-      // Opening the Select can retarget the release click to its modal root.
-      click(list.closest(".MuiModal-root"));
-      click(list.closest(".kt-m3-root"));
-      expect(menu()).not.toBeNull();
-      expect(document.querySelector('[role="listbox"]')).toBe(
-        context === "shadow root" ? null : list
-      );
-      act(() =>
-        list.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "End",
-            bubbles: true,
-            composed: true,
-          })
-        )
-      );
-      expect(list.getRootNode().activeElement).toBe(
-        list.querySelector('[data-value="swipe-left"]')
-      );
+      click(entry);
+      expect(entry.getAttribute("aria-expanded")).toBe("true");
+      const gesture = menu().querySelector(".kt-content-fab-menu__gesture");
+      expect(gesture).not.toBeNull();
+      expect(gesture.hasAttribute("hidden")).toBe(false);
+      const listbox = menu().querySelector("#kt-fab-gesture-listbox");
+      expect(listbox).not.toBeNull();
+      expect(menu().contains(listbox)).toBe(true);
+      expect(listbox.querySelector(".kt-content-fab-menu__back")).toBeNull();
+
       await act(async () => {
-        list.querySelector('[data-value="tap"]').click();
+        listbox.querySelector('[role="option"][data-mode="tap"]').click();
       });
+
       expect(menu()).not.toBeNull();
-      expect(select.textContent).toBe("touch_tap");
+      expect(entry.getAttribute("aria-expanded")).toBe("false");
+      expect(entry.textContent).toContain("touch_summary_tap");
+
       click(document.body);
       expect(menu()).toBeNull();
+      mode = "swipe";
+      direction = "right";
       openMenu();
       await act(async () => {
         await Promise.resolve();
       });
-      expect(menu().querySelector('[role="combobox"]').textContent).toBe(
-        "touch_tap"
-      );
+      expect(
+        menu().querySelector("#kt-fab-gesture-entry").textContent
+      ).toContain("touch_summary_right");
     });
 
     test.each(["menu surface", "disabled item"])(
@@ -490,7 +490,7 @@ describe.each(["document", "shadow root"])(
           );
           expect(menu()).not.toBeNull();
           expect(onPageClick).not.toHaveBeenCalled();
-          expect(processActions).not.toHaveBeenCalled();
+          expect(actionDispatches()).toHaveLength(0);
 
           click(document.body);
 
@@ -502,6 +502,319 @@ describe.each(["document", "shadow root"])(
       }
     );
 
+    test("retries the initial state query when the menu opens", async () => {
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        value: 2,
+      });
+      let stateCalls = 0;
+      processActions.mockImplementation(({ action }) => {
+        if (action === MSG_TOUCH_TRANSLATE_STATE) {
+          stateCalls += 1;
+          if (stateCalls === 1) return Promise.resolve(undefined);
+          return Promise.resolve({
+            touchTranslate: { mode: "tap", supported: true },
+          });
+        }
+        return undefined;
+      });
+
+      render();
+      expect(stateCalls).toBe(1);
+      const entryBefore = container.querySelector("#kt-fab-gesture-entry");
+      expect(entryBefore?.textContent ?? "").not.toContain("touch_summary_tap");
+
+      click(fab());
+      await act(async () => {});
+
+      expect(stateCalls).toBeGreaterThan(1);
+      const gestureEntry = container.querySelector("#kt-fab-gesture-entry");
+      expect(gestureEntry).not.toBeNull();
+      expect(gestureEntry.textContent).toContain("touch_summary_tap");
+    });
+
+    test("selecting tap sends the exact MODE_SET payload and updates the summary", async () => {
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        value: 2,
+      });
+      let mode = "off";
+      processActions.mockImplementation(({ action, args }) => {
+        if (action === MSG_TOUCH_TRANSLATE_STATE) {
+          return Promise.resolve({
+            touchTranslate: { mode, supported: true },
+          });
+        }
+        if (action === MSG_TOUCH_TRANSLATE_MODE_SET) {
+          expect(args).toEqual({ mode: "tap" });
+          mode = args.mode;
+          return Promise.resolve({
+            touchTranslate: { mode, supported: true },
+          });
+        }
+        return undefined;
+      });
+      render();
+      openMenu();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const entry = menu().querySelector("#kt-fab-gesture-entry");
+      click(entry);
+      await act(async () => {
+        menu().querySelector('[role="option"][data-mode="tap"]').click();
+      });
+
+      const setCalls = processActions.mock.calls.filter(
+        ([{ action }]) => action === MSG_TOUCH_TRANSLATE_MODE_SET
+      );
+      expect(setCalls).toHaveLength(1);
+      expect(setCalls[0][0].args).toStrictEqual({ mode: "tap" });
+      expect(entry.textContent).toContain("touch_summary_tap");
+    });
+
+    test("a real hook failure is retried and clears the failed notice", async () => {
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        value: 2,
+      });
+      let mode = "off";
+      let failOnce = true;
+      let authoritative = false;
+      const setCalls = () =>
+        processActions.mock.calls.filter(
+          ([{ action }]) => action === MSG_TOUCH_TRANSLATE_MODE_SET
+        );
+      processActions.mockImplementation(({ action, args }) => {
+        if (action === MSG_TOUCH_TRANSLATE_STATE) {
+          const blocked = authoritative && failOnce;
+          return Promise.resolve({
+            touchTranslate: {
+              mode: authoritative ? "off" : mode,
+              supported: true,
+              blocked,
+            },
+          });
+        }
+        if (action === MSG_TOUCH_TRANSLATE_MODE_SET) {
+          if (failOnce) {
+            failOnce = false;
+            return Promise.resolve({
+              touchTranslate: { mode: "off", supported: true, blocked: true },
+            });
+          }
+          authoritative = false;
+          mode = args.mode;
+          return Promise.resolve({
+            touchTranslate: { mode, supported: true, blocked: false },
+          });
+        }
+        return undefined;
+      });
+      render();
+      openMenu();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const entry = menu().querySelector("#kt-fab-gesture-entry");
+      const chooseTap = async () => {
+        click(entry);
+        await act(async () => {
+          menu().querySelector('[role="option"][data-mode="tap"]').click();
+        });
+      };
+
+      await chooseTap();
+      expect(setCalls()).toHaveLength(1);
+      expect(setCalls()[0][0].args).toStrictEqual({ mode: "tap" });
+      const status = menu().querySelector('[role="status"]');
+      expect(status).not.toBeNull();
+      expect(status.textContent).toBe("touch_failed");
+
+      authoritative = true;
+      act(() => {
+        document.dispatchEvent(
+          new CustomEvent(EVENT_KISS_INNER, {
+            detail: { action: MSG_TOUCH_TRANSLATE_STATE },
+          })
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      await chooseTap();
+      expect(setCalls()).toHaveLength(2);
+      expect(setCalls()[1][0].args).toStrictEqual({ mode: "tap" });
+      expect(menu().querySelector('[role="status"]')).toBeNull();
+      expect(
+        menu().querySelector("#kt-fab-gesture-entry").textContent
+      ).toContain("touch_summary_tap");
+    });
+
+    test("an external mode change updates the already open menu", async () => {
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        value: 2,
+      });
+      let mode = "off";
+      let direction = "left";
+      processActions.mockImplementation(({ action, args }) => {
+        if (action === MSG_TOUCH_TRANSLATE_STATE) {
+          return Promise.resolve({
+            touchTranslate: { mode, direction, supported: true },
+          });
+        }
+        if (action === MSG_TOUCH_TRANSLATE_MODE_SET) {
+          mode = args.mode;
+          return Promise.resolve({
+            touchTranslate: { mode, direction, supported: true },
+          });
+        }
+        return undefined;
+      });
+      render();
+      openMenu();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(
+        menu().querySelector("#kt-fab-gesture-entry").textContent
+      ).toContain("touch_summary_off");
+
+      mode = "swipe";
+      act(() => {
+        document.dispatchEvent(
+          new CustomEvent(EVENT_KISS_INNER, {
+            detail: { action: MSG_TOUCH_TRANSLATE_STATE },
+          })
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(menu()).not.toBeNull();
+      expect(
+        menu().querySelector("#kt-fab-gesture-entry").textContent
+      ).toContain("touch_summary_left");
+    });
+
+    test("a state hint keeps the open gesture view from collapsing", async () => {
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        value: 2,
+      });
+      let mode = "tap";
+      processActions.mockImplementation(({ action }) => {
+        if (action === MSG_TOUCH_TRANSLATE_STATE) {
+          return Promise.resolve({
+            touchTranslate: { mode, supported: true },
+          });
+        }
+        return undefined;
+      });
+      render();
+      openMenu();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      click(menu().querySelector("#kt-fab-gesture-entry"));
+      const gesture = menu().querySelector(".kt-content-fab-menu__gesture");
+      expect(gesture.hasAttribute("hidden")).toBe(false);
+
+      mode = "off";
+      act(() => {
+        document.dispatchEvent(
+          new CustomEvent(EVENT_KISS_INNER, {
+            detail: { action: MSG_TOUCH_TRANSLATE_STATE },
+          })
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(menu()).not.toBeNull();
+      const openGesture = menu().querySelector(".kt-content-fab-menu__gesture");
+      expect(openGesture.hasAttribute("hidden")).toBe(false);
+      // The hint applied the off state to the live listbox, not just kept it open.
+      expect(
+        openGesture
+          .querySelector('[role="option"][data-mode="off"]')
+          .getAttribute("aria-selected")
+      ).toBe("true");
+      expect(
+        openGesture
+          .querySelector('[role="option"][data-mode="tap"]')
+          .getAttribute("aria-selected")
+      ).toBe("false");
+    });
+
+    test("a later STATE hint drives the roving tab stop after a swipe-right save", async () => {
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        value: 2,
+      });
+      let savedMode = "tap";
+      let savedDirection = null;
+      processActions.mockImplementation(({ action, args }) => {
+        if (action === MSG_TOUCH_TRANSLATE_STATE) {
+          return Promise.resolve({
+            touchTranslate: {
+              mode: savedMode,
+              ...(savedDirection ? { direction: savedDirection } : {}),
+              supported: true,
+            },
+          });
+        }
+        if (action === MSG_TOUCH_TRANSLATE_MODE_SET) {
+          expect(args).toEqual({ mode: "swipe", direction: "right" });
+          savedMode = "swipe";
+          savedDirection = "left";
+          return Promise.resolve({
+            touchTranslate: {
+              mode: "swipe",
+              direction: "right",
+              supported: true,
+            },
+          });
+        }
+        return undefined;
+      });
+      render();
+      openMenu();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const entry = menu().querySelector("#kt-fab-gesture-entry");
+      click(entry);
+      const right = menu().querySelector(
+        '[role="option"][data-mode="swipe-right"]'
+      );
+      await act(async () => {
+        right.click();
+        document.dispatchEvent(
+          new CustomEvent(EVENT_KISS_INNER, {
+            detail: { action: MSG_TOUCH_TRANSLATE_STATE },
+          })
+        );
+      });
+
+      click(entry);
+      expect(
+        Array.from(menu().querySelectorAll('[role="option"]')).map((option) => [
+          option.dataset.mode,
+          option.tabIndex,
+        ])
+      ).toEqual([
+        ["off", -1],
+        ["tap", -1],
+        ["swipe-right", -1],
+        ["swipe-left", 0],
+      ]);
+    });
+
     test("clicking the open FAB closes without reopening the menu", () => {
       render();
       openMenu();
@@ -510,7 +823,7 @@ describe.each(["document", "shadow root"])(
       click(fab());
 
       expect(menu()).toBeNull();
-      expect(processActions).not.toHaveBeenCalled();
+      expect(actionDispatches()).toHaveLength(0);
       openMenu();
     });
 
@@ -531,7 +844,7 @@ describe.each(["document", "shadow root"])(
         click(outside);
 
         expect(menu()).toBeNull();
-        expect(processActions).not.toHaveBeenCalled();
+        expect(actionDispatches()).toHaveLength(0);
       }
     );
 
@@ -550,7 +863,7 @@ describe.each(["document", "shadow root"])(
       touch(document.body, "touchend");
 
       expect(menu()).toBeNull();
-      expect(processActions).not.toHaveBeenCalled();
+      expect(actionDispatches()).toHaveLength(0);
     });
 
     test.each(["close", "unmount"])(

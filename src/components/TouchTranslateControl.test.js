@@ -145,22 +145,27 @@ describe("touch mode controls", () => {
     );
   });
 
-  test("updates mounted controls from the page event without persisting runtime state", async () => {
+  test("updates mounted controls from an authoritative state hint without persisting runtime state", async () => {
+    dispatch
+      .mockResolvedValueOnce({
+        touchTranslate: { mode: "off", supported: true },
+      })
+      .mockResolvedValueOnce({
+        touchTranslate: { mode: "tap", direction: "right", supported: true },
+      });
     await render();
-    act(() =>
+    expect(container.querySelector('[role="combobox"]').textContent).toBe(
+      "touch_off"
+    );
+
+    await act(async () => {
       document.dispatchEvent(
         new CustomEvent(EVENT_KISS_INNER, {
-          detail: {
-            action: MSG_TOUCH_TRANSLATE_STATE,
-            touchTranslate: {
-              mode: "tap",
-              supported: true,
-              direction: "right",
-            },
-          },
+          detail: { action: MSG_TOUCH_TRANSLATE_STATE },
         })
-      )
-    );
+      );
+    });
+
     expect(container.querySelector('[role="combobox"]').textContent).toBe(
       "touch_tap"
     );

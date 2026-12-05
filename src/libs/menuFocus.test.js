@@ -84,6 +84,81 @@ describe.each(["open", "closed"])(
       expect(shadow.activeElement).toBe(items[0]);
     });
 
+    test("resetTypeahead clears the prefix without changing the callable handler", () => {
+      let now = 1000;
+      jest.spyOn(Date, "now").mockImplementation(() => now);
+
+      // Continuous character search inside one open session: prefix "b" then
+      // "br" must still resolve, Alpha -> Beta -> Bravo.
+      press("b");
+      expect(shadow.activeElement).toBe(items[1]);
+      press("r");
+      expect(shadow.activeElement).toBe(items[3]);
+
+      // The handler stays a plain keydown function; resetTypeahead is additive.
+      expect(typeof navigate).toBe("function");
+      navigate.resetTypeahead();
+
+      // Fresh prefix after the reset: from Bravo a lone "b" wraps forward to
+      // Beta. The retained "br" prefix would extend to "brb", match nothing,
+      // and leave the focus on Bravo. The clock is deliberately held at the
+      // same value so this asserts the reset, not the 500ms timeout.
+      press("b");
+      expect(shadow.activeElement).toBe(items[1]);
+    });
+
+    test("routes focus through an injected callback", () => {
+      menu.removeEventListener("keydown", navigate, true);
+      const focusItem = jest.fn((item) => item.focus());
+      navigate = createMenuKeyDownHandler({
+        shadowOnly: true,
+        focusItem,
+      });
+      menu.addEventListener("keydown", navigate, true);
+
+      expect(press("ArrowDown").defaultPrevented).toBe(true);
+      expect(focusItem).toHaveBeenCalledWith(items[1]);
+      expect(shadow.activeElement).toBe(items[1]);
+    });
+
+    test("swallows list navigation when no usable item exists and prevention is enabled", () => {
+      items.forEach((item) => item.remove());
+      menu.removeEventListener("keydown", navigate, true);
+      navigate = createMenuKeyDownHandler({
+        shadowOnly: true,
+        preventWhenEmpty: true,
+      });
+      menu.addEventListener("keydown", navigate, true);
+      items[0].focus();
+
+      for (const key of ["ArrowDown", "ArrowUp", "Home", "End"]) {
+        const event = new KeyboardEvent("keydown", {
+          key,
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        const stopPropagation = jest.spyOn(event, "stopPropagation");
+        menu.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(true);
+        expect(stopPropagation).toHaveBeenCalled();
+      }
+    });
+
+    test("leaves empty-menu navigation alone by default", () => {
+      items.forEach((item) => item.remove());
+      const event = new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      });
+      const stopPropagation = jest.spyOn(event, "stopPropagation");
+      menu.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(stopPropagation).not.toHaveBeenCalled();
+    });
+
     test("keeps Select arrow navigation at its boundaries while typeahead can wrap", () => {
       menu.removeEventListener("keydown", navigate, true);
       menu.addEventListener(
