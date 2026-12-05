@@ -3,7 +3,7 @@ import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
 import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { apiDict } from "../../apis";
 import { RefreshRoundedIcon } from "../../components/icons";
@@ -49,11 +49,64 @@ export default function AiDictCont({
   const i18n = useI18n();
   const [markdown, setMarkdown] = useState("");
   const [loading, setLoading] = useState(false);
+  // 操作区实测宽高：undefined＝尚未测得，Typography 不预留 end padding、操作区走流内布局；
+  // 测得后 Typography 预留实测宽度+8px、操作区绝对定位，容器以实测高度兜底 minHeight。
+  const actionsRef = useRef(null);
+  const [actionsWidth, setActionsWidth] = useState(undefined);
+  const [actionsHeight, setActionsHeight] = useState(undefined);
   // Tagged with the request key that produced it, so the retry sync below can
   // tell a stale failure of a replaced request from one of the current request.
   const [error, setError] = useState(null);
   const [attemptRevision, setAttemptRevision] = useState(requestRevision);
   const apiSettingKey = JSON.stringify(apiSetting || {});
+
+  // 测量操作区实际尺寸并跟随变化；操作区仅在 markdown 就绪且无 error 时入树，
+  // 以挂载状态作观察器连接条件，避免流式每片段重建观察器。取 borderBoxSize 布局尺寸
+  // （不受祖先 transform 缩放影响），无则回退 getBoundingClientRect。
+  const actionsMounted = Boolean(markdown) && !error;
+  useEffect(() => {
+    const actionsEl = actionsRef.current;
+    if (
+      !actionsEl ||
+      !actionsEl.isConnected ||
+      typeof ResizeObserver !== "function"
+    ) {
+      return undefined;
+    }
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) {
+        return;
+      }
+      const box =
+        entry.borderBoxSize &&
+        (Array.isArray(entry.borderBoxSize)
+          ? entry.borderBoxSize[0]
+          : entry.borderBoxSize);
+      const width = box
+        ? box.inlineSize
+        : actionsEl.getBoundingClientRect().width;
+      const height = box
+        ? box.blockSize
+        : actionsEl.getBoundingClientRect().height;
+      setActionsWidth(
+        typeof width === "number" && width > 0 ? width : undefined
+      );
+      setActionsHeight(
+        typeof height === "number" && height > 0 ? height : undefined
+      );
+    });
+    observer.observe(actionsEl);
+    return () => {
+      observer.disconnect();
+      // 观察器断开即操作区节点已离开视图树：同步清空实测尺寸，令新请求
+      // 重建的操作区在重新测得前退回流内布局，不复用上一节点遗留的宽高去
+      // 抢占绝对定位与文本 end padding。流式期间节点常驻、清理不运行，
+      // 已测得尺寸得以保持。
+      setActionsWidth(undefined);
+      setActionsHeight(undefined);
+    };
+  }, [actionsMounted]);
 
   useEffect(() => {
     if (!text?.trim() || !apiSetting?.apiSlug) {
@@ -195,9 +248,12 @@ export default function AiDictCont({
     <Box
       sx={{
         display: "grid",
-        gridTemplateColumns: "minmax(0, 1fr) auto",
-        columnGap: 1,
-        alignItems: "start",
+        gridTemplateColumns: "minmax(0, 1fr)",
+        position: "relative",
+        // 操作区绝对定位脱离容器高度计算：以实测操作区高度兜底 minHeight，
+        // 单行内容矮于操作区时不溢出容器、不遮挡容器后的兄弟内容。
+        minHeight:
+          typeof actionsHeight === "number" ? `${actionsHeight}px` : undefined,
         "& > :first-of-type": { mt: 0 },
         "& > :last-child": { mb: 0 },
         "& h1, & h2, & h3, & h4, & h5, & h6": {
@@ -225,12 +281,26 @@ export default function AiDictCont({
       }}
     >
       <Box
-        sx={{
-          gridColumn: 2,
-          gridRow: 1,
-          display: "flex",
-          alignItems: "center",
-        }}
+        data-testid="ai-dict-actions"
+        ref={actionsRef}
+        sx={
+          typeof actionsWidth === "number"
+            ? {
+                position: "absolute",
+                insetInlineEnd: 0,
+                top: 0,
+                display: "flex",
+                gap: 1,
+                alignItems: "center",
+              }
+            : {
+                position: "relative",
+                justifySelf: "end",
+                display: "flex",
+                gap: 1,
+                alignItems: "center",
+              }
+        }
       >
         {loading && (
           <CircularProgress size={12} sx={{ mr: 0.5, flexShrink: 0 }} />
@@ -250,7 +320,14 @@ export default function AiDictCont({
       </Box>
       <Typography
         component="div"
-        sx={{ gridColumn: 1, gridRow: 1, minWidth: 0 }}
+        sx={{
+          gridColumn: 1,
+          gridRow: typeof actionsWidth === "number" ? 1 : 2,
+          minWidth: 0,
+          ...(typeof actionsWidth === "number"
+            ? { paddingInlineEnd: `${actionsWidth + 8}px` }
+            : {}),
+        }}
       >
         <ReactMarkdown>{markdown}</ReactMarkdown>
       </Typography>
