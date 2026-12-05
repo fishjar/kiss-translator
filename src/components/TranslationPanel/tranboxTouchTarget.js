@@ -1,0 +1,1 @@
+export const TRANBOX_FONT_COARSE_TOUCH_TARGET = 48;
