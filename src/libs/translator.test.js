@@ -35,6 +35,7 @@ const {
   OPT_DICT_YOUDAO,
 } = require("../config");
 const {
+  DEFAULT_KEEP_SELECTOR,
   OPT_HIGHLIGHT_WORDS_AFTERTRANS,
   OPT_HIGHLIGHT_WORDS_BEFORETRANS,
   OPT_HIGHLIGHT_WORDS_BOTH,
@@ -4270,6 +4271,67 @@ describe("Translator rule styles", () => {
         expect(inner.querySelector("code .excluded")).not.toBeNull();
       }
     );
+
+    test("translates linked headings containing inline code under DEFAULT_KEEP_SELECTOR while keeping code intact", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({
+          trText: text
+            .replace("Race in ", "竞态问题发生在 ")
+            .replace(" when loading module", " 加载模块时"),
+          isSame: false,
+        })
+      );
+      document.body.innerHTML =
+        '<main id="root"><h3><a href="/PowerShell/PowerShell/issues/28533"><span>Race in <code>PSSnapInHelpers.AnalyzePSSnapInAssembly</code> when loading module</span></a></h3></main>';
+      createTranslator({
+        autoScan: "false",
+        selector: "h3",
+        hasRichText: "true",
+        keepSelector: DEFAULT_KEEP_SELECTOR,
+      });
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      const requested = apiTranslate.mock.calls[0][0].text;
+      expect(requested).toContain("Race in ");
+      expect(requested).toContain(" when loading module");
+      expect(requested).not.toContain(
+        "PSSnapInHelpers.AnalyzePSSnapInAssembly"
+      );
+      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      expect(inner.querySelector("a")?.getAttribute("href")).toBe(
+        "/PowerShell/PowerShell/issues/28533"
+      );
+      expect(inner.querySelector("a code")?.textContent).toBe(
+        "PSSnapInHelpers.AnalyzePSSnapInAssembly"
+      );
+      expect(inner.textContent).toBe(
+        "竞态问题发生在 PSSnapInHelpers.AnalyzePSSnapInAssembly 加载模块时"
+      );
+    });
+
+    test("preserves code-only inline links under DEFAULT_KEEP_SELECTOR", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({
+          trText: text
+            .replace("See ", "参见 ")
+            .replace(" for details.", " 获取详情。"),
+          isSame: false,
+        })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>See <a href="/docs/foo"><code>Array.map()</code></a> for details.</p></main>';
+      createTranslator({
+        hasRichText: "true",
+        keepSelector: DEFAULT_KEEP_SELECTOR,
+      });
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].text).not.toContain("Array.map()");
+      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      expect(inner.querySelector("a")?.getAttribute("href")).toBe("/docs/foo");
+      expect(inner.querySelector("a code")?.textContent).toBe("Array.map()");
+      expect(inner.textContent).toBe("参见 Array.map() 获取详情。");
+    });
 
     test("keeps a link containing code but strips fixed exclusions from its copy", async () => {
       apiTranslate.mockImplementation(({ text }) =>
