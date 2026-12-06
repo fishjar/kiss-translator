@@ -348,6 +348,27 @@ describe("TranCont", () => {
     });
   });
 
+  describe("row action cluster contract", () => {
+    test("keeps 8px flex gap on the result row actions before CSS override", async () => {
+      apiTranslate.mockResolvedValueOnce({ trText: "译文" });
+      const { container, root } = renderTranCont();
+      await flushEffects();
+
+      const actions = container.querySelector(
+        ".kt-translation-result .kt-resizable-text-field .MuiStack-root"
+      );
+      expect(actions).not.toBeNull();
+      // CSS 的 gap:0 只能压住 useFlexGap 产生的 gap；退化为 margin 会错位。
+      expect(actions.classList).toContain("kt-translation-text-actions");
+      expect(window.getComputedStyle(actions).gap).toBe("8px");
+      expect(
+        container.querySelector(".kt-translation-text-field__actions")
+      ).toBeNull();
+
+      act(() => root.unmount());
+    });
+  });
+
   describe("popup results", () => {
     test("formats a raw unauthorized response without exposing request diagnostics", async () => {
       const rawError = `Uncaught Error: ${JSON.stringify({

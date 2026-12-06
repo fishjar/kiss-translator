@@ -226,10 +226,15 @@ export default function AiDictCont({
     >
       <Box
         sx={{
+          // 操作簇与原文/译文行的操作簇同标尺：内部零间隙、簇内钮不带前移边距
+          // （朗读钮自带 margin 只服务行内文本场景），否则复制钮相对上一行
+          // 复制钮左移，图标列错位。
           gridColumn: 2,
           gridRow: 1,
           display: "flex",
           alignItems: "center",
+          gap: 0,
+          "& > .MuiIconButton-root": { marginLeft: 0 },
         }}
       >
         {loading && (
