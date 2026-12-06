@@ -4291,6 +4291,268 @@ describe("Translator rule styles", () => {
       expect(document.querySelector("a.kept [data-kiss-ui]")).not.toBeNull();
     });
 
+    test("translates the prose of an inline link that contains code", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({
+          trText: text.replace(/Race in/, "竞态发生于"),
+          isSame: false,
+        })
+      );
+      // 正文嵌套在普通 span 内，非锚点直接子文本
+      document.body.innerHTML =
+        '<main id="root"><h3><a href="https://example.com/issues/1" data-testid="issue-listitem-title-link"><span><span>Race in <code>Foo.bar()</code>: a runspace</span></span></a></h3></main>';
+      createTranslator(); // 默认 keepSelector 继承 DEFAULT_KEEP（含 a:has(code)）
+      await flushAsync();
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      // 链接正文经嵌套 span 送翻，内联代码作为占位符保留
+      expect(requested).toContain("Race in");
+      expect(requested).toContain("a runspace");
+      // 内联代码不得被送翻
+      expect(requested).not.toContain("Foo");
+      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      expect(inner.querySelector("a code").textContent).toBe("Foo.bar()");
+      expect(inner.querySelector("a").getAttribute("href")).toBe(
+        "https://example.com/issues/1"
+      );
+      expect(inner.textContent).toContain("竞态发生于");
+    });
+
+    test("preserves anchor attributes and nested span through WARP reconstruction", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text.replace(/Read/, "阅读"), isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><h3><a href="https://example.com/t" class="ext" title="T"><span>Read <code>c.js</code> now</span></a></h3></main>';
+      createTranslator(); // DEFAULT_KEEP 含 a:has(code)
+      await flushAsync();
+      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      const a = inner.querySelector("a");
+      expect(a.getAttribute("href")).toBe("https://example.com/t");
+      expect(a.getAttribute("class")).toBe("ext");
+      expect(a.getAttribute("title")).toBe("T");
+      expect(a.querySelector("span code").textContent).toBe("c.js");
+      expect(a.textContent).toContain("阅读");
+    });
+
+    test("keeps a code-only link inert (no placeholder-only request)", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p><a href="https://example.com/y"><code>getUser()</code></a></p></main>';
+      createTranslator();
+      await flushAsync();
+      expect(apiTranslate).not.toHaveBeenCalled();
+    });
+
+    test("recurses a kept link with nested-span prose without relying on :has", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({
+          trText: text.replace(/Race in/, "竞态"),
+          isSame: false,
+        })
+      );
+      document.body.innerHTML =
+        '<main id="root"><h3><a href="https://github.com/o/r/issues/4"><span><span>Race in <code>Foo</code>: a runspace</span></span></a></h3></main>';
+      createTranslator({ keepSelector: "a", hasRichText: "true" });
+      await flushAsync();
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      expect(requested).toContain("Race in");
+      expect(requested).not.toContain("Foo");
+    });
+
+    test("keeps an HTML-subscript math keep whole and does not translate formula prose", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>Intro <span class="math">H<sub>2</sub>O molecule</span> tail.</p></main>';
+      createTranslator(); // 默认 keepSelector 继承 DEFAULT_KEEP（含 .math）
+      await flushAsync();
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      // .math 整体塌缩：公式内部原子与正文不得被拆开后单独送翻
+      expect(requested).toBe("Intro {{1}} tail.");
+      expect(requested).not.toContain("molecule");
+      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      expect(inner.querySelector("span.math sub").textContent).toBe("2");
+    });
+
+    test("keeps cite whole and only translates surrounding prose", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>See <cite>Book Title</cite> plus <code>x()</code> here.</p></main>';
+      createTranslator();
+      await flushAsync();
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      expect(requested).not.toContain("Book Title");
+      expect(requested).not.toContain("x()");
+      expect(requested).toContain("See");
+      expect(requested).toContain("here");
+    });
+
+    test("keeps a cite containing a protected atom whole and does not translate citation prose", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>See <cite>Book Title<sup>1859</sup></cite> plus text here.</p></main>';
+      createTranslator(); // 默认 keepSelector 继承 DEFAULT_KEEP（含 cite）
+      await flushAsync();
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      // cite 非锚点：整体塌缩，引用文本不得被拆开后送翻
+      expect(requested).not.toContain("Book Title");
+      expect(requested).not.toContain("1859");
+    });
+
+    test("drops rule-ignored descendants inside a recursed keep container", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p><a href="https://example.com/z"><span>Fix <span class="ignoreme">NOTE</span> <code>x.js</code> here</span></a></p></main>';
+      createTranslator({ ignoreSelector: ".ignoreme" });
+      await flushAsync();
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      expect(requested).toContain("Fix");
+      expect(requested).toContain("here");
+      // 被规则忽略的子级在递归容器中被丢弃（不整块保留），代码作为占位符保留
+      expect(requested).not.toContain("NOTE");
+      expect(requested).not.toContain("x.js");
+    });
+
+    test("non-container keeps keep exact placeholder numbering (no drift)", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>Open <a class="kept"><code>x.js</code></a> end.</p></main>';
+      createTranslator({ keepSelector: "a.kept" });
+      await flushAsync();
+      // 纯代码容器（无自身正文）→ 非容器 → 仍整体塌缩为 {{1}}，编号不漂移
+      expect(apiTranslate.mock.calls[0][0].text).toBe("Open {{1}} end.");
+    });
+
+    test("rich text off keeps the anchor whole (no leaked tags)", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>See <a href="https://example.com"><span>Now <code>x</code> off</span></a> out.</p></main>';
+      createTranslator({ hasRichText: "false" });
+      await flushAsync();
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      expect(requested).not.toMatch(/<\/?\w/);
+      expect(requested).toBe("See {{1}} out."); // 非富文本（hasRichText:false）：链接整体塌缩为 {{1}}，无 WARP 标签泄漏
+    });
+
+    test("replace atoms are exactly the union of the media and text-atom authorities", () => {
+      const { MEDIA, TEXT_ATOM, REPLACE } = Translator.TAGS;
+      expect(MEDIA).toBeDefined();
+      expect(TEXT_ATOM).toBeDefined();
+      expect([...MEDIA].sort()).toEqual(["IMG", "SVG"]);
+      expect([...TEXT_ATOM].sort()).toEqual([
+        "ABBR",
+        "CODE",
+        "DFN",
+        "KBD",
+        "OUTPUT",
+        "RP",
+        "RT",
+        "SAMP",
+        "SUB",
+        "SUP",
+        "TIME",
+        "VAR",
+      ]);
+      // 单源不变式：REPLACE 恰为 MEDIA ∪ TEXT_ATOM，且二者不相交
+      expect(new Set(REPLACE)).toEqual(new Set([...MEDIA, ...TEXT_ATOM]));
+      for (const tag of MEDIA) expect(TEXT_ATOM.has(tag)).toBe(false);
+    });
+
+    test("treats inline svg under a keep container as media, not as a text atom", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>Before <a class="kept"><svg width="10" height="10"><rect width="10" height="10"></rect></svg> prose</a> after.</p></main>';
+      createTranslator({ keepSelector: "a.kept" });
+      await flushAsync();
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      // SVG 命名空间的 tagName 为小写局部名；媒体不得计为文本原子 → 非容器 → 仍整体塌缩
+      expect(requested).toBe("Before {{1}} after.");
+    });
+
+    test("collapses a keep link whose only atom is an img (media, not a text atom)", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>Before <a class="kept">Fix <img src="x.png" width="8" height="8"> end</a> after.</p></main>';
+      createTranslator({ keepSelector: "a.kept" });
+      await flushAsync();
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      // img 为媒体、不计入文本原子 → 容器条件不成立 → 整体塌缩为单占位符
+      expect(requested).toBe("Before {{1}} after.");
+    });
+
+    test("keeps a lowercase-namespace svg with text whole inside a recursed keep link", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      // 保留链接内同时存在：code 原子、正文、带内部文本的 svg（SVG 命名空间 tagName 为小写）
+      document.body.innerHTML =
+        '<main id="root"><h3><a class="kept" href="https://github.com/o/r/issues/9">Title <code>x.js</code> <svg width="8" height="8"><text>IconGlyph</text></svg> Tail</a></h3></main>';
+      // 覆盖 ignoreSelector 排除 svg，令 svg 内容角色为 translate，使其进入序列化 REPLACE 判定；a.kept 仍为 keep 容器
+      createTranslator({
+        keepSelector: "a.kept",
+        ignoreSelector: ".never-match",
+      });
+      await flushAsync();
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      // 正文应被送翻（链接确为容器递归，未整体塌缩）
+      expect(requested).toContain("Title");
+      expect(requested).toContain("Tail");
+      // code 整体占位；svg 内部文本不得被递归翻译，svg 作媒体整体占位
+      expect(requested).not.toContain("x.js");
+      expect(requested).not.toContain("IconGlyph");
+    });
+
+    test("does not count a rule-skipped code as a protected atom (link stays inert)", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      // code 命中 ignoreSelector 且不命中 keepSelector → 内容角色为 skip；其余为正文
+      document.body.innerHTML =
+        '<main id="root"><p>Open <a class="kept" href="https://example.com/1">Fix <code class="ignoreme">x.js</code> end</a> close.</p></main>';
+      createTranslator({ keepSelector: "a.kept", ignoreSelector: ".ignoreme" });
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      // skip code 不再触发容器递归 → 链接整体塌缩为单占位符（编号无漂移）
+      expect(apiTranslate.mock.calls[0][0].text).toBe("Open {{1}} close.");
+      // 被忽略的 code 随整体占位原样保留，而非在递归容器中被丢弃
+      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      expect(inner.querySelector("a code.ignoreme").textContent).toBe("x.js");
+    });
+
+    test("collapses a keep link when its only atom is hidden", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      // display:none 的 code 内容角色为 skip → 不计入受保护原子 → keep 容器塌缩、正文不单独送翻
+      document.body.innerHTML =
+        '<main id="root"><p>Open <a class="kept" href="https://example.com/1">Fix <code style="display:none">x.js</code> end</a> close.</p></main>';
+      createTranslator({ keepSelector: "a.kept" });
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      const requested = apiTranslate.mock.calls.map(([a]) => a.text).join(" ");
+      // 唯一原子被 skip 排除后不再满足容器递归条件 → 链接整体塌缩为单占位符，Fix/end 不送翻
+      expect(requested).toBe("Open {{1}} close.");
+      expect(requested).not.toContain("Fix");
+      expect(requested).not.toContain("end");
+    });
+
     test("does not exempt ignored blocks or ordinary ignored inline content", async () => {
       document.body.innerHTML =
         '<main id="root"><p>Alpha <code class="excluded">Block secret</code> beta <span class="excluded">Inline secret</span> gamma.</p></main>';
