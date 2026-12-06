@@ -1,4 +1,8 @@
-import { createAssetStore, createTransportBroker } from "./transport";
+import {
+  createAssetStore,
+  createTransportBroker,
+  TRANSCRIBE_REQUEST_BODY_LIMIT,
+} from "./transport";
 import { runDeclarative } from "./declarative";
 import { providerHelpers } from "./sdk";
 import { TextEncoder, TextDecoder } from "util";
@@ -375,3 +379,136 @@ test.each([undefined, "", "private"])(
     }
   }
 );
+
+test("declarative transcribe allows 9 MiB audio upload through broker while non-transcribe enforces 8 MiB", async () => {
+  const fetchImpl = jest.fn(async () => ({
+    ok: true,
+    status: 200,
+    headers: new Map(),
+    text: async () => JSON.stringify({ text: "ok" }),
+  }));
+  const nineMiB = new Uint8Array(9 * 1024 * 1024);
+  const assets = createAssetStore();
+  const audioAsset = assets.put(new Blob([nineMiB], { type: "audio/mp4" }), {
+    filename: "chunk.m4a",
+    mimeType: "audio/mp4",
+  });
+  const transcribeBroker = createTransportBroker(api, {
+    fetchImpl,
+    assets,
+    requestBodyLimit: TRANSCRIBE_REQUEST_BODY_LIMIT,
+  });
+  const snapshot = {
+    apiVersion: 1,
+    rules: {
+      format: "http",
+      handlers: {
+        transcribe: {
+          request: {
+            url: "https://example.invalid/v1/audio/transcriptions",
+            method: "POST",
+            bodyType: "multipart",
+            body: {
+              file: { $ref: "input.audio" },
+              model: { $ref: "config.model" },
+            },
+          },
+          response: { kind: "json", map: { text: { $ref: "response.text" } } },
+        },
+      },
+    },
+  };
+  await expect(
+    runDeclarative(
+      snapshot,
+      "transcribe",
+      { audio: audioAsset },
+      {
+        config: api.pluginConfig,
+        helpers: providerHelpers,
+        secrets: transcribeBroker.secrets,
+        http: transcribeBroker.http,
+        assets,
+      }
+    )
+  ).resolves.toEqual({ text: "ok" });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+  const defaultBroker = createTransportBroker(api, {
+    fetchImpl,
+    assets,
+  });
+  await expect(
+    defaultBroker.http.request({
+      url: "https://example.invalid/v1/upload",
+      method: "POST",
+      bodyType: "multipart",
+      body: { file: audioAsset },
+    })
+  ).rejects.toMatchObject({
+    code: "RESOURCE_BUDGET_EXCEEDED",
+    message: expect.stringContaining("8 MiB"),
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test("HTTP 4xx attaches a short scrubbed error summary while 5xx omits body", async () => {
+  const longReason = "x".repeat(400);
+  const fetchImpl = jest
+    .fn()
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      headers: new Map([["content-type", "application/json"]]),
+      text: async () =>
+        JSON.stringify({
+          error: {
+            message: `Unknown parameter prompt for key private Bearer secret-tok ${longReason}`,
+            param: "prompt",
+          },
+        }),
+    })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      headers: new Map([["content-type", "application/json"]]),
+      text: async () =>
+        JSON.stringify({ error: { message: "internal failure" } }),
+    });
+  const broker = createTransportBroker(api, {
+    fetchImpl,
+    assets: createAssetStore(),
+  });
+  let err400;
+  try {
+    await broker.http.request({
+      url: "https://example.invalid/v1/audio/transcriptions",
+      method: "POST",
+    });
+  } catch (err) {
+    err400 = err;
+  }
+  expect(err400).toMatchObject({ code: "HTTP_ERROR", status: 400 });
+  expect(err400.details).toContain("Unknown parameter prompt");
+  expect(err400.details).toContain("[redacted]");
+  expect(err400.details).not.toContain("private");
+  expect(err400.details).not.toContain("secret-tok");
+  expect(err400.details.length).toBeLessThanOrEqual(256);
+  expect(err400.message).toContain("Provider returned HTTP 400:");
+
+  let err500;
+  try {
+    await broker.http.request({
+      url: "https://example.invalid/v1/audio/transcriptions",
+      method: "POST",
+    });
+  } catch (err) {
+    err500 = err;
+  }
+  expect(err500).toMatchObject({
+    code: "HTTP_ERROR",
+    status: 500,
+    message: "Provider returned HTTP 500",
+  });
+  expect(err500.details).toBeUndefined();
+});
