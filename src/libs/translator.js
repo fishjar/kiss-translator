@@ -321,6 +321,7 @@ export class Translator {
   #requestTerminologySnapshots = new Map();
   #glossary = {}; // AI词典
   #blockSelectorInvalid = false; // 自定义块级选择器是否已确认无效
+  #ignoreSelectorCheck = { selector: undefined, valid: true }; // 当前规则 ignoreSelector 用户段有效性缓存（按选择器原文键，串变即自失效）
   #textClass = {}; // 译文样式class
   #textSheet = null; // CSSStyleSheet 实例（Firefox 内容脚本中不可用时为 null）
   #textStylesRaw = ""; // 原始 CSS 文本（Firefox adoptedStyleSheets 回退备用）
@@ -683,12 +684,32 @@ export class Translator {
       selectors.push(Translator.BUILTIN_IGNORE_SELECTOR);
     }
 
+    // 用户段经语法校验后才拼入组合串；畸形串丢弃用户段、保留内置段
     const userSelector = rule.ignoreSelector?.trim();
-    if (userSelector) {
+    if (userSelector && this.#isValidIgnoreSelector(userSelector)) {
       selectors.push(userSelector);
     }
 
     return selectors.join(", ");
+  }
+
+  // 校验用户自定义 ignoreSelector 用户段：按选择器原文单槽缓存布尔结果，合法串零重复解析；
+  // 畸形串丢弃并单次告警。选择器语法有效性只取决于串本身，故按串键缓存恒正确、无需复位。
+  #isValidIgnoreSelector(selector) {
+    if (this.#ignoreSelectorCheck.selector === selector) {
+      return this.#ignoreSelectorCheck.valid;
+    }
+    let valid = true;
+    try {
+      const probe =
+        document?.documentElement ?? document?.createElement?.("div");
+      probe.matches(selector);
+    } catch (err) {
+      valid = false;
+      logger.child("translator").warn("invalid ignoreSelector", err);
+    }
+    this.#ignoreSelectorCheck = { selector, valid };
+    return valid;
   }
 
   // 行内可见文本的统一跳过口径（#getSourceText 与句拆 textLength/句末
@@ -6040,7 +6061,7 @@ overflow-wrap: anywhere !important;`;
       }
     }
 
-    // 配置变更时清空正则缓存
+    // 配置变更时清空正则缓存（ignoreSelector 用户段校验按选择器原文键缓存、串变即自失效，无需在此复位）
     this.#placeholderCache = null;
     this.#blockSelectorInvalid = false;
 

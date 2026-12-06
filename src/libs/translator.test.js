@@ -2002,6 +2002,183 @@ describe("Translator rule styles", () => {
         expect(document.querySelector("kiss-translator")).toBeNull();
       }
     );
+
+    test("keeps scanning when an ignore selector is malformed", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>Visible paragraph.</p><p class="ignored">Ignored paragraph.</p></main>';
+      const translator = createTranslator({ ignoreSelector: "[" });
+      expect(translator.previewRule().targets).toHaveLength(2);
+      await flushAsync();
+      const requested = apiTranslate.mock.calls
+        .map(([args]) => args.text)
+        .join(" ");
+      expect(requested).toContain("Visible paragraph.");
+      translator.updateRule({ ignoreSelector: ".ignored" });
+      await flushMutations();
+      expect(translator.rule.ignoreSelector).toBe(".ignored");
+      expect(translator.previewRule().targets).toHaveLength(1);
+    });
+
+    test("keeps dynamic scans safe when a malformed ignore selector persists across an unrelated rule update", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>First paragraph.</p></main>';
+      const translator = createTranslator({ ignoreSelector: "[" });
+      await flushAsync(); // initial scan drops the malformed user segment
+      // A non-scanning rule change keeps the same selector string, so the cached
+      // degradation persists (cache is keyed by the selector string).
+      translator.updateRule({ transTitle: "true" });
+      // A DOM change drives #findChangeContainer through the ignore getter.
+      document
+        .querySelector("#root")
+        .insertAdjacentHTML("beforeend", "<p>Dynamically added paragraph.</p>");
+      await flushMutations();
+      expect(translator.previewRule().targets.length).toBeGreaterThanOrEqual(1);
+    });
+
+    test("validates a newly invalid ignore selector before rescan cleanup consumes it", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p><span>Visible <b>paragraph</b>.</span></p><p class="ignored">Ignored paragraph.</p></main>';
+      const translator = createTranslator({ ignoreSelector: ".ignored" });
+      await flushAsync();
+      // Switching to a malformed selector triggers rescan; the getter re-validates
+      // the new selector (cache miss on the changed string) at first consumption,
+      // so rescan cleanup keeps using a valid selector.
+      expect(() =>
+        translator.updateRule({ ignoreSelector: "[" })
+      ).not.toThrow();
+      await flushMutations();
+      expect(translator.previewRule().targets).toHaveLength(2);
+    });
+
+    test("rule range context degrades a malformed ignore selector in a preview rule", () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Preview paragraph.</p></main>';
+      const translator = createTranslator({ ignoreSelector: ".ok" });
+      const preview = { ...translator.rule, ignoreSelector: "[" };
+      const { roots, ignoreSelector } = translator.ruleRangeContext(preview);
+      expect(roots.length).toBeGreaterThan(0);
+      expect(() => roots[0].closest(ignoreSelector)).not.toThrow();
+    });
+
+    test("keeps a mouse-hold safe when a rule initializes without a scannable root", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p id="target">Hold target paragraph with enough length to translate</p></main>';
+      const target = document.getElementById("target");
+      document.elementFromPoint = () => target;
+      createTranslator(
+        { rootsSelector: "#not-present", ignoreSelector: "[" },
+        {
+          preInit: true,
+          mouseHoverSetting: {
+            useMouseHover: true,
+            mouseHoverKey: [],
+            mouseHoverKey2: [],
+            mouseHoverKeyHold: true,
+            mouseHoverHoldButton: "right",
+            mouseHoverHoldDelay: 300,
+            mouseHoverSuppressContextMenu: true,
+            mouseHoverTransMode: "paragraph",
+          },
+        }
+      );
+      await flushAsync();
+      expect(() => {
+        target.dispatchEvent(
+          new MouseEvent("mousedown", {
+            bubbles: true,
+            button: 2,
+            clientX: 20,
+            clientY: 20,
+          })
+        );
+        jest.advanceTimersByTime(300);
+      }).not.toThrow();
+      await flushAsync();
+      // 畸形串降级后按住仍正常送翻，扫描不中断
+      expect(apiTranslate).toHaveBeenCalled();
+      expect(
+        apiTranslate.mock.calls.map(([args]) => args.text).join(" ")
+      ).toContain("Hold target paragraph");
+    });
+
+    test("applies a legal ignore selector after a malformed preview rule (cache not cross-contaminated)", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="p1">First paragraph.</p><p id="p2" class="ignored">Second paragraph.</p></main>';
+      const translator = createTranslator({ ignoreSelector: ".ignored" });
+      await flushAsync();
+      // 预览一个畸形 ignoreSelector 的外部规则，不得污染当前规则缓存
+      const preview = { ...translator.rule, ignoreSelector: "[" };
+      expect(() => translator.ruleRangeContext(preview)).not.toThrow();
+      // 当前规则仍以 .ignored 生效：p2 命中、p1 不命中
+      const { ignoreSelector } = translator.ruleRangeContext(translator.rule);
+      const p1 = document.getElementById("p1");
+      const p2 = document.getElementById("p2");
+      expect(() => p2.closest(ignoreSelector)).not.toThrow();
+      expect(p2.matches(ignoreSelector)).toBe(true);
+      expect(p1.matches(ignoreSelector)).toBe(false);
+    });
+
+    test("warns once per malformed ignore selector across a scan cycle, not per node", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>First paragraph here.</p><p>Second paragraph here.</p><p>Third paragraph here.</p></main>';
+      const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const translator = createTranslator({ ignoreSelector: "[" });
+        await flushAsync();
+        // 无关更新与动态变更继续消费同一畸形串，命中缓存后不得再次告警。
+        translator.updateRule({ transTitle: "true" });
+        document
+          .querySelector("#root")
+          .insertAdjacentHTML("beforeend", "<p>Fourth paragraph here.</p>");
+        await flushMutations();
+        const invalidWarns = warnSpy.mock.calls.filter((args) =>
+          args.some(
+            (a) => typeof a === "string" && a.includes("invalid ignoreSelector")
+          )
+        ).length;
+        expect(invalidWarns).toBe(1);
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    test("validates a legal ignore selector once per distinct string, not per node", async () => {
+      apiTranslate.mockImplementation(({ text }) =>
+        Promise.resolve({ trText: text, isSame: false })
+      );
+      document.body.innerHTML =
+        '<main id="root"><p>First paragraph here.</p><p class="ignored">Second paragraph here.</p><p>Third paragraph here.</p><p class="ignored">Fourth paragraph here.</p><p>Fifth paragraph here.</p></main>';
+      // 语法探针的实参即用户原文串；closest 沿祖先链遍历到 html 时也会触发
+      // documentElement.matches，但那属组合串的正常匹配，故按实参区分语法探针与遍历调用。
+      const matchesSpy = jest.spyOn(document.documentElement, "matches");
+      try {
+        const translator = createTranslator({ ignoreSelector: ".ignored" });
+        await flushAsync();
+        translator.previewRule();
+        translator.ruleRangeContext(translator.rule);
+        const probeCalls = matchesSpy.mock.calls.filter(
+          ([selector]) => selector === ".ignored"
+        );
+        expect(probeCalls).toHaveLength(1);
+      } finally {
+        matchesSpy.mockRestore();
+      }
+    });
   });
 
   test.each(["false", "true"])(
