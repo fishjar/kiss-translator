@@ -115,29 +115,37 @@ function hasFavoriteHighlights(mode) {
   );
 }
 
+// 媒体标签：不计入 keep 容器的「文本原子」；塌缩由 TAGS.REPLACE 完成，
+// 本集只用于占位保留时补偿媒体宽高
+const MEDIA_TAGS = new Set(["IMG", "SVG"]);
+// 需占位保留的文本原子（不含媒体）：驱动 keep 容器递归判定
+const TEXT_ATOM_TAGS = new Set([
+  "ABBR",
+  "CODE",
+  "DFN",
+  "KBD",
+  "OUTPUT",
+  "RP",
+  "RT",
+  "SAMP",
+  "SUB",
+  "SUP",
+  "TIME",
+  "VAR",
+]);
+
 export class Translator {
   // HTML 元素标签分类
   static TAGS = {
     // 强制换行标签
     BREAK_LINE: new Set(["BR", "WBR"]),
     BLOCK: BLOCK_LAYOUT_TAGS,
-    // 需要被作为占位符替换以保持原文格式不被机器翻译破坏的复杂标签
-    REPLACE: new Set([
-      "ABBR",
-      "CODE",
-      "DFN",
-      "IMG",
-      "KBD",
-      "OUTPUT",
-      "RP",
-      "RT",
-      "SAMP",
-      "SUB",
-      "SUP",
-      "SVG",
-      "TIME",
-      "VAR",
-    ]),
+    // 需要被作为占位符替换以保持原文格式不被机器翻译破坏的复杂标签（媒体 ∪ 文本原子）
+    REPLACE: new Set([...TEXT_ATOM_TAGS, ...MEDIA_TAGS]),
+    // 媒体标签单一权威（不计文本原子；占位保留时补偿宽高）
+    MEDIA: MEDIA_TAGS,
+    // 文本原子单一权威（计入 keep 容器原子）
+    TEXT_ATOM: TEXT_ATOM_TAGS,
     // 需要被包装翻译的行内样式或逻辑标签
     WARP: new Set([
       "A",
@@ -313,6 +321,7 @@ export class Translator {
   #requestTerminologySnapshots = new Map();
   #glossary = {}; // AI词典
   #blockSelectorInvalid = false; // 自定义块级选择器是否已确认无效
+  #ignoreSelectorInvalid = false; // 自定义忽略选择器是否已确认无效
   #textClass = {}; // 译文样式class
   #textSheet = null; // CSSStyleSheet 实例（Firefox 内容脚本中不可用时为 null）
   #textStylesRaw = ""; // 原始 CSS 文本（Firefox adoptedStyleSheets 回退备用）
@@ -675,8 +684,10 @@ export class Translator {
       selectors.push(Translator.BUILTIN_IGNORE_SELECTOR);
     }
 
+    // 消费面闸口：已知非法的当前规则不再拼入用户段（裁定由 #resolveScanIgnoreSelector
+    // 与 updateRule 完成），其余规则照常拼接
     const userSelector = rule.ignoreSelector?.trim();
-    if (userSelector) {
+    if (userSelector && !(rule === this.#rule && this.#ignoreSelectorInvalid)) {
       selectors.push(userSelector);
     }
 
@@ -2918,12 +2929,33 @@ export class Translator {
     }
   }
 
+  // 扫描入口统一解析 ignoreSelector：用户串非法时降级（丢弃用户段），
+  // 使交给扫描遍历的组合串恒合法；合法串零变化。
+  // 降级结果的复用只对 this.#rule 生效（闩锁）；外部/preview rule 无闩锁，逐次重新裁定。
+  #resolveScanIgnoreSelector(rule) {
+    // Known-invalid current rule: keep the latched degradation without
+    // re-parsing or warning on every scan.
+    if (rule === this.#rule && this.#ignoreSelectorInvalid) {
+      return this.#getIgnoreSelector(rule);
+    }
+    const userSelector = rule.ignoreSelector?.trim();
+    if (!userSelector) return this.#getIgnoreSelector(rule);
+    try {
+      document.createDocumentFragment().querySelector(userSelector);
+    } catch (err) {
+      if (rule === this.#rule) this.#ignoreSelectorInvalid = true;
+      logger.child("translator").warn("invalid ignoreSelector", err);
+      return this.#getIgnoreSelector({ ...rule, ignoreSelector: "" });
+    }
+    return this.#getIgnoreSelector(rule);
+  }
+
   #targetOptions(rule = this.#rule) {
     // One synchronous scan owns these snapshots. Later scans always read live
     // styles again, including after a formula or component changes display.
     const layouts = new WeakMap();
     const contentRoles = new WeakMap();
-    const ignoreSelector = this.#getIgnoreSelector(rule);
+    const ignoreSelector = this.#resolveScanIgnoreSelector(rule);
     const readLayout = (node) => {
       if (!layouts.has(node)) layouts.set(node, getNodeLayout(node));
       return layouts.get(node);
@@ -2981,7 +3013,7 @@ export class Translator {
       roots: Array.from(
         document.querySelectorAll(rule.rootsSelector || "body")
       ),
-      ignoreSelector: this.#getIgnoreSelector(rule),
+      ignoreSelector: this.#resolveScanIgnoreSelector(rule),
     };
   }
 
@@ -4604,6 +4636,46 @@ overflow-wrap: anywhere !important;`;
     }
   }
 
+  // 容器判定：递归前确认节点内部存在「文本原子」（TAGS.REPLACE 且非 IMG/SVG 媒体）
+  // 与经 translate 角色可达的正文，两者皆满足才允许逐层递归。
+  // 正文可能位于嵌套的普通 span 内而非节点直接文本子节点，故不可按「直接文本子节点」粗判。
+  // skip 子树不下探、不计入原子；REPLACE 支先于 keep 支判定，故 keep 角色的原子
+  // （默认 keepSelector 含 code/cite）仍计为原子，只有非 REPLACE 的 keep 子树不下探、不计。
+  #hasProtectedAtomAndTranslatableText(node) {
+    if (!Translator.isElement(node)) return false;
+    let sawAtom = false;
+    let sawTranslatable = false;
+    const walk = (element) => {
+      for (const child of element.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          if (child.textContent.trim()) sawTranslatable = true;
+          continue;
+        }
+        if (!Translator.isElement(child)) continue;
+        // tagName 大小写归一：SVG 命名空间返回小写局部名（"svg"），不归一会使其漏过
+        // REPLACE——既不会被塌缩为媒体占位，还会被下探并把内部文本计为可翻正文
+        const childTag = child.tagName?.toUpperCase();
+        let role = "translate";
+        try {
+          role = this.#getContentRole(child);
+        } catch {
+          continue; // 保守：不下探、不计（纵深防御；#getContentRole 委托的判定已各自捕获）
+        }
+        if (role === "skip") continue; // 被忽略或隐藏的整棵子树不下探、不计入原子
+        if (Translator.TAGS.REPLACE.has(childTag)) {
+          if (Translator.TAGS.TEXT_ATOM.has(childTag)) {
+            sawAtom = true; // 文本原子（代码/下标等）；媒体不计入原子
+          }
+          continue; // 原子子树整体保留，不下探
+        }
+        if (role === "keep") continue; // 非 REPLACE 的 keep 子树不下探、不计（原子已在上支判定）
+        walk(child);
+      }
+    };
+    walk(node);
+    return sawAtom && sawTranslatable;
+  }
+
   // 处理节点转为翻译字符串
   #serializeForTranslation(nodes, termsStyle, terminology, placeholderConfig) {
     const preserveFavoriteHighlights =
@@ -4685,11 +4757,19 @@ overflow-wrap: anywhere !important;`;
 
         const keptInline = contentRole === "keep";
 
+        // 仅锚点 keep 且含受保护原子、自身有可翻正文时改为递归：正文送翻、原子作占位、外壳由 WARP 还原。
+        // 非锚点 keep（cite/math/.math/.MathJax 及自定义行内）保持整体塌缩，不拆分其内部原子。
+        const keepContainer =
+          keptInline &&
+          this.#rule.hasRichText === "true" &&
+          node.tagName?.toUpperCase() === "A" &&
+          this.#hasProtectedAtomAndTranslatableText(node);
+
+        // 塌缩判定统一用大写归一 tagName：SVG 命名空间局部名为小写，不归一会漏塌缩
         if (
           (this.#rule.hasRichText === "true" &&
-            Translator.TAGS.REPLACE.has(node.tagName)) ||
-          keptInline ||
-          // node.matches(this.#ignoreSelector) ||
+            Translator.TAGS.REPLACE.has(node.tagName?.toUpperCase())) ||
+          (keptInline && !keepContainer) ||
           !node.textContent.trim()
         ) {
           const serializedNode = cloneWithoutInlineHidden(node);
@@ -4703,10 +4783,7 @@ overflow-wrap: anywhere !important;`;
               .querySelectorAll(`.${Translator.KISS_CLASS.highlight}`)
               .forEach((child) => child.replaceWith(...child.childNodes));
           }
-          if (
-            node.tagName?.toUpperCase() === "IMG" ||
-            node.tagName?.toUpperCase() === "SVG"
-          ) {
+          if (Translator.TAGS.MEDIA.has(node.tagName?.toUpperCase())) {
             const width = node.offsetWidth;
             const height = node.offsetHeight;
             if (width > 0) {
@@ -5946,6 +6023,7 @@ overflow-wrap: anywhere !important;`;
       };
     }
     let hasChanged = false;
+    let ignoreSelectorChanged = false;
     const oldHighlightWords = this.#rule.highlightWords;
     const newHighlightWords = newRule.highlightWords ?? oldHighlightWords;
     const switchesBothHighlight =
@@ -5969,6 +6047,7 @@ overflow-wrap: anywhere !important;`;
         this.#rule[key] !== newRule[key]
       ) {
         this.#rule[key] = newRule[key];
+        if (key === "ignoreSelector") ignoreSelectorChanged = true;
         if (
           key === "autoScan" ||
           key === "selector" ||
@@ -5987,9 +6066,25 @@ overflow-wrap: anywhere !important;`;
       }
     }
 
-    // 配置变更时清空正则缓存
+    // 配置变更时清空正则缓存；ignore 闩锁仅在用户串实际变更时复位，
+    // 让未变更的畸形串在各消费面持续降级，不被无关规则更新重新放行。
+    // 新串先裁定合法性（口径与 #resolveScanIgnoreSelector 同一）：无效值立即置闩锁。
+    // rescan 的 #cleanupAllNodes 早于 #resetOptions 与扫描入口校验，其间
+    // #getContentRole / closest / matches 若拿到原始畸形串会同步抛错。
     this.#placeholderCache = null;
     this.#blockSelectorInvalid = false;
+    if (ignoreSelectorChanged) {
+      this.#ignoreSelectorInvalid = false;
+      const userSelector = this.#rule.ignoreSelector?.trim();
+      if (userSelector) {
+        try {
+          document.createDocumentFragment().querySelector(userSelector);
+        } catch (err) {
+          this.#ignoreSelectorInvalid = true;
+          logger.child("translator").warn("invalid ignoreSelector", err);
+        }
+      }
+    }
 
     if (
       !newRule.terminologySources &&
