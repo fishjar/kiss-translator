@@ -11694,5 +11694,51 @@ describe("Translator rule styles", () => {
         })
       );
     });
+
+    test("degrades gracefully on malformed ignoreSelector with a single warning and recovers on updateRule", async () => {
+      const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        document.body.innerHTML =
+          '<main id="root"><p id="p1">First translatable paragraph</p><p id="p2" class="ignored">Second translatable paragraph</p></main>';
+        const translator = createTranslator({
+          transOpen: "true",
+          ignoreSelector: "..invalid",
+        });
+        await flushAsync();
+        await flushAsync();
+
+        expect(apiTranslate).toHaveBeenCalledTimes(2);
+
+        const dynamic = document.createElement("p");
+        dynamic.id = "p3";
+        dynamic.textContent = "Third dynamic paragraph";
+        document.querySelector("#root").appendChild(dynamic);
+        await flushMutations();
+
+        expect(apiTranslate).toHaveBeenCalledTimes(3);
+        expect(translator.previewRule().targets.map((node) => node.id)).toEqual(
+          ["p1", "p2", "p3"]
+        );
+
+        const ignoreWarns = warnSpy.mock.calls.filter((args) =>
+          args.some(
+            (arg) =>
+              typeof arg === "string" && arg.includes("invalid ignoreSelector")
+          )
+        );
+        expect(ignoreWarns).toHaveLength(1);
+
+        apiTranslate.mockClear();
+        translator.updateRule({ ignoreSelector: ".ignored" });
+        await flushAsync();
+        await flushAsync();
+
+        expect(translator.previewRule().targets.map((node) => node.id)).toEqual(
+          ["p1", "p3"]
+        );
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
   });
 });

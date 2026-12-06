@@ -313,6 +313,7 @@ export class Translator {
   #requestTerminologySnapshots = new Map();
   #glossary = {}; // AI词典
   #blockSelectorInvalid = false; // 自定义块级选择器是否已确认无效
+  #ignoreSelectorInvalid = false; // 自定义忽略选择器是否已确认无效
   #textClass = {}; // 译文样式class
   #textSheet = null; // CSSStyleSheet 实例（Firefox 内容脚本中不可用时为 null）
   #textStylesRaw = ""; // 原始 CSS 文本（Firefox adoptedStyleSheets 回退备用）
@@ -676,11 +677,31 @@ export class Translator {
     }
 
     const userSelector = rule.ignoreSelector?.trim();
-    if (userSelector) {
+    if (userSelector && this.#isValidIgnoreSelector(userSelector, rule)) {
       selectors.push(userSelector);
     }
 
     return selectors.join(", ");
+  }
+
+  // 预检用户自定义 ignoreSelector：畸形选择器首次命中时置闩锁并单次告警，剔除用户串以保证内置忽略与扫描链路正常继续
+  #isValidIgnoreSelector(selector, rule = this.#rule) {
+    if (rule === this.#rule && this.#ignoreSelectorInvalid) {
+      return false;
+    }
+
+    try {
+      const probe =
+        document?.documentElement ?? document?.createElement?.("div");
+      probe?.matches?.(selector);
+      return true;
+    } catch (err) {
+      if (rule === this.#rule) {
+        this.#ignoreSelectorInvalid = true;
+      }
+      logger.child("translator").warn("invalid ignoreSelector", err);
+      return false;
+    }
   }
 
   // 行内可见文本的统一跳过口径（#getSourceText 与句拆 textLength/句末
@@ -5990,6 +6011,7 @@ overflow-wrap: anywhere !important;`;
     // 配置变更时清空正则缓存
     this.#placeholderCache = null;
     this.#blockSelectorInvalid = false;
+    this.#ignoreSelectorInvalid = false;
 
     if (
       !newRule.terminologySources &&
