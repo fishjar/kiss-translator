@@ -93,3 +93,51 @@ describe("tranbox header menu follows the M3 structural spec", () => {
     expect(TRANSLATION_PANEL_STYLES).not.toContain("__menu-check");
   });
 });
+
+// 原文/译文行操作簇是词典操作簇的对齐基准：零内部间隙、簇内钮无前移边距、
+// 贴字段外沿。锁声明唯一性，防止后写同选择器规则静默反超首处声明。
+describe("row action cluster keeps the gap-free alignment contract", () => {
+  // gap 零守卫（确定性解析，非正则枚举非法形态）：定位完整属性名 gap（负向后顾排除
+  // column-gap 等 -gap 后缀）到边界（`;`/`}`）的值区段，要求每个数字字符都是 0，即所有
+  // 分量都为零；天然覆盖小数、双值、带单位、属性名前缀，与 AiDictCont 同一实现。
+  const gapIsZero = (cssText) => {
+    const m = cssText.match(/(?<![-\w])gap:([^;}]+)/);
+    if (!m) return false;
+    const digits = m[1].match(/\d/g);
+    return digits !== null && digits.every((d) => d === "0");
+  };
+  const MARGIN_LEFT_FREE = /margin-left:0(?![\d.])/;
+  const selectorBodies = (selector) =>
+    [
+      ...TRANSLATION_PANEL_STYLES.matchAll(
+        new RegExp(selector.source + "\\s*\\{([^}]*)\\}", "g")
+      ),
+    ].map((match) => match[1]);
+
+  test("declares the gap-free row cluster contract exactly once", () => {
+    const clusterBodies = selectorBodies(
+      /\.kt-translation-panel__body \.kt-translation-text-actions/
+    );
+    const buttonBodies = selectorBodies(
+      /\.kt-translation-panel__body \.kt-translation-text-actions > \.MuiIconButton-root/
+    );
+    expect(clusterBodies).toHaveLength(1);
+    expect(buttonBodies).toHaveLength(1);
+    // gap 分量确定性判零（helper 内部处理空白与边界）；margin-left 为单值保持边界口径。
+    expect(gapIsZero(clusterBodies[0])).toBe(true);
+    expect(clusterBodies[0]).toContain("right: -1px");
+    expect(buttonBodies[0].replace(/\s+/g, "")).toMatch(MARGIN_LEFT_FREE);
+  });
+
+  test("gap guard rejects any non-zero gap component deterministically", () => {
+    // 确定性解析（与真值断言共用 gapIsZero）：gap 值区段每个数字都必须为 0。
+    // 0、0px、多分量全零放行；小数、双值、带单位双值、column-gap 后缀冒充判失败。
+    expect(gapIsZero("gap: 0")).toBe(true);
+    expect(gapIsZero("gap: 0px")).toBe(true);
+    expect(gapIsZero("gap: 0 0px")).toBe(true);
+    expect(gapIsZero("gap: 0.5px")).toBe(false);
+    expect(gapIsZero("gap: 0 8px")).toBe(false);
+    expect(gapIsZero("gap: 0px 8px")).toBe(false);
+    expect(gapIsZero("column-gap: 0;gap: 8px")).toBe(false);
+  });
+});

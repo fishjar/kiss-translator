@@ -599,6 +599,7 @@ describe("TranForm Playground presentation", () => {
       ".kt-translation-source .MuiStack-root"
     );
     expect(actions).not.toBeNull();
+    expect(actions.classList).toContain("kt-translation-text-actions");
     expect(actions.classList).not.toContain(
       "kt-translation-text-field__actions"
     );
