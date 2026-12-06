@@ -144,4 +144,36 @@ describe("pooled stream lifecycle", () => {
     jest.advanceTimersByTime(3000);
     expect(fnPolyfill).toHaveBeenCalledTimes(1);
   });
+
+  test("honors maxRetries: 0 in TaskPool without retrying failed fetchData requests", async () => {
+    fnPolyfill.mockRejectedValue(new Error("temporary failure"));
+    const pending = fetchData(
+      "https://example.test",
+      {},
+      { usePool: true, maxRetries: 0 }
+    );
+    const expectation = expect(pending).rejects.toThrow("temporary failure");
+
+    jest.runOnlyPendingTimers();
+    await expectation;
+    jest.advanceTimersByTime(5000);
+    expect(fnPolyfill).toHaveBeenCalledTimes(1);
+  });
+
+  test("honors maxRetries: 0 in TaskPool for local-ai://chat requests", async () => {
+    requestStream.mockImplementation(async function* () {
+      throw new Error("local ai failure");
+    });
+    const pending = fetchData(
+      "local-ai://chat",
+      {},
+      { usePool: true, maxRetries: 0 }
+    );
+    const expectation = expect(pending).rejects.toThrow("local ai failure");
+
+    jest.runOnlyPendingTimers();
+    await expectation;
+    jest.advanceTimersByTime(5000);
+    expect(requestStream).toHaveBeenCalledTimes(1);
+  });
 });

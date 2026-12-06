@@ -1917,4 +1917,75 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(sentTranscript).toContain(tailMarker);
     expect(sentTranscript).toContain("\n...\n");
   });
+
+  test("does not mark AI caption cache complete when any chunk fell back to rule-based segmentation", async () => {
+    let persistedEntry = null;
+    captionSegmentationSignature.mockResolvedValue("seg-sig-ai");
+    captionTranslationSignature.mockResolvedValue("trans-sig-1");
+    captionCacheRequest.mockImplementation(async (action, payload) => {
+      if (action === "lookup") {
+        return persistedEntry
+          ? { entry: persistedEntry, generation: 0 }
+          : { entry: null, generation: 0 };
+      }
+      if (action === "put") {
+        persistedEntry = payload.entry;
+      }
+      return true;
+    });
+    eventsToSubtitles.mockImplementationOnce(async ({ onChunkComplete }) => {
+      const fallbackCues = [
+        { start: 0, end: 1000, text: "hello", translation: "" },
+      ];
+      onChunkComplete?.({
+        subtitles: fallbackCues,
+        progressed: 100,
+        start: 0,
+        end: 1000,
+        isFallback: true,
+      });
+      return [fallbackCues, 100, null];
+    });
+
+    create({
+      segSlug: apiA.apiSlug,
+      apiSetting: apiA,
+      transApis: [apiA],
+    });
+    await flushPromises();
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 1100));
+    await flushPromises();
+
+    expect(persistedEntry?.bilingual?.complete).toBe(false);
+
+    // 重新打开视频后，由于缓存未标记 complete，应重新执行 eventsToSubtitles 而非永久复用规则断句缓存。
+    mockProviders.splice(0).forEach((p) => p.destroy());
+    eventsToSubtitles.mockImplementationOnce(async ({ onChunkComplete }) => {
+      const aiCues = [
+        { start: 0, end: 1000, text: "hello", translation: "你好" },
+      ];
+      onChunkComplete?.({
+        subtitles: aiCues,
+        progressed: 100,
+        start: 0,
+        end: 1000,
+        isFallback: false,
+      });
+      return [aiCues, 100, null];
+    });
+
+    create({
+      segSlug: apiA.apiSlug,
+      apiSetting: apiA,
+      transApis: [apiA],
+    });
+    await flushPromises();
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 1100));
+    await flushPromises();
+
+    expect(eventsToSubtitles).toHaveBeenCalledTimes(2);
+    expect(persistedEntry?.bilingual?.complete).toBe(true);
+  });
 });

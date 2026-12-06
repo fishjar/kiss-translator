@@ -1025,11 +1025,13 @@ async function handleStreamFetch(port, args) {
       port.postMessage({ type: "done" });
     }
   } catch (error) {
-    // 过滤用户主动取消导致的 AbortError，保留真正的上游请求错误。
-    if (error.name !== "AbortError") {
-      if (!disconnected) {
-        port.postMessage({ type: "error", error: error.message });
-      }
+    // 仅在 Port 仍连接时转发错误并保留 error.name（如内部 httpTimeout 触发的 AbortError），避免前台队列永久挂起。
+    if (!disconnected) {
+      port.postMessage({
+        type: "error",
+        error: error.message,
+        name: error.name,
+      });
     }
   } finally {
     port.onDisconnect.removeListener?.(handleDisconnect);
