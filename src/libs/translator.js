@@ -3555,6 +3555,77 @@ export class Translator {
     );
   }
 
+  // 判断行内 <a> 是否仅包含保留的行内后代（如 <a><code>...</code></a> 或
+  // <a><span><code>...</code></span></a>），且不含任何待翻译的非空白文本。
+  #isKeptOnlyInlineLink(node) {
+    if (
+      !Translator.isElement(node) ||
+      node.tagName?.toUpperCase() !== "A" ||
+      ["hidden", "block"].includes(getNodeLayout(node)) ||
+      this.#matchesBlockSelector(node)
+    ) {
+      return false;
+    }
+
+    let hasKeptDescendant = false;
+    const walk = (parent) => {
+      for (const child of parent.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          if (child.textContent.trim()) return false;
+          continue;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE || isInlineHidden(child)) {
+          continue;
+        }
+        const role = this.#getContentRole(child);
+        if (role === "skip") continue;
+        if (role === "keep") {
+          hasKeptDescendant = true;
+          continue;
+        }
+        if (
+          Translator.TAGS.BREAK_LINE.has(child.tagName?.toUpperCase()) ||
+          this.#isBlockNode(child)
+        ) {
+          return false;
+        }
+        if (!walk(child)) return false;
+      }
+      return true;
+    };
+
+    return walk(node) && hasKeptDescendant;
+  }
+
+  // 判断序列化后的文本在去除富文本包装标签和替换占位符后是否已无待翻译文本
+  // （若包含本地术语替换占位符则保留，确保术语译文仍能正常渲染）
+  #isPlaceholderOnlyText(text, placeholderMap, placeholderConfig) {
+    if (typeof text !== "string" || !placeholderConfig) return false;
+    if (placeholderMap) {
+      for (const value of placeholderMap.values()) {
+        if (
+          typeof value === "string" &&
+          value.includes(Translator.KISS_CLASS.term)
+        ) {
+          return false;
+        }
+      }
+    }
+    const { startDelimiter, endDelimiter, openRegex, closeRegex } =
+      placeholderConfig;
+    const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const replaceRegex = new RegExp(
+      `${escapeRegex(startDelimiter)}\\d+${escapeRegex(endDelimiter)}`,
+      "g"
+    );
+    const stripped = text
+      .replace(openRegex, "")
+      .replace(closeRegex, "")
+      .replace(replaceRegex, "")
+      .trim();
+    return stripped.length === 0;
+  }
+
   // 过滤文本
   #isInvalidText(text) {
     if (typeof text !== "string") {
@@ -3925,7 +3996,16 @@ export class Translator {
         terminology,
         placeholderConfig
       );
-      if (this.#isInvalidText(processedString)) return;
+      if (
+        this.#isInvalidText(processedString) ||
+        (placeholderMap.size > 0 &&
+          this.#isPlaceholderOnlyText(
+            processedString,
+            placeholderMap,
+            placeholderConfig
+          ))
+      )
+        return;
 
       wrapper = document.createElement(this.#translationTagName);
       wrapper.className = `${Translator.KISS_CLASS.warpper} notranslate`;
@@ -4683,7 +4763,8 @@ overflow-wrap: anywhere !important;`;
           ).join("");
         }
 
-        const keptInline = contentRole === "keep";
+        const keptInline =
+          contentRole === "keep" || this.#isKeptOnlyInlineLink(node);
 
         if (
           (this.#rule.hasRichText === "true" &&
