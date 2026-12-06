@@ -1,4 +1,5 @@
 import { panelCursor } from "../../styles/cursors";
+import { TRANBOX_FONT_COARSE_TOUCH_TARGET } from "./tranboxTouchTarget";
 
 export const TRANSLATION_PANEL_STYLES = String.raw`
 .kt-translation-panel { overflow: visible; border: 1px solid var(--kt-linev); border-radius: 16px !important; background: var(--kt-sf0) !important; color: var(--kt-on); box-shadow: var(--kt-shadow-2); }
@@ -39,15 +40,50 @@ export const TRANSLATION_PANEL_STYLES = String.raw`
 .kt-tranbox-header__menu button[aria-checked="true"] { background: transparent; }
 .kt-tranbox-header__menu button:disabled { opacity: .5; cursor: default; }
 @media (hover: hover) {
-  .kt-tranbox-header__menu button:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+  .kt-tranbox-header__menu button:not(:disabled):hover { background: color-mix(in srgb, currentColor 8%, transparent); }
 }
 .kt-tranbox-header__menu svg { width: 18px; height: 18px; flex: none; }
 .kt-tranbox-header__menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.kt-tranbox-header__font-size { display: flex; align-items: center; flex-shrink: 0; gap: 4px; padding: 0 5px 0 11px; min-height: 39px; font-size: 14px; }
+/* 字号行几何与 .kt-tranbox-header__menu button 基线逐值同步（行高、字号、间距、左内距），
+   基线演进时两处需同改；左内距对齐决定前置图标与标题的起始列。
+   右内距承接粗指针 48px 垫片自按钮左缘外扩的余量，菜单 overflow-x: hidden 下不足即被裁切。 */
+.kt-tranbox-header__font-size { display: flex; align-items: center; flex-shrink: 0; gap: 12px; padding: 0 24px 0 16px; min-height: 48px; font-size: 11.5px; }
 .kt-tranbox-header__font-size > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.kt-tranbox-header__font-size > output { flex: none; min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
-.kt-tranbox-header__menu .kt-tranbox-header__font-size > button { justify-content: center; padding: 0; width: 30px; min-height: 32px; }
+.kt-tranbox-header__font-size-capsule { flex: none; display: flex; align-items: center; gap: 2px; min-height: 24px; border-radius: 9999px; border: 1px solid var(--kt-linev); background: var(--kt-sf1); }
+.kt-tranbox-header__font-size-capsule button { position: relative; justify-content: center; width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; }
+.kt-tranbox-header__font-size-capsule button:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--kt-pri); }
+@media (forced-colors: active) {
+  .kt-tranbox-header__font-size-capsule button:focus-visible { outline: 2px solid CanvasText; outline-offset: -2px; box-shadow: none; }
+}
+.kt-tranbox-header__font-size-capsule button:first-child { border-radius: 9999px 4px 4px 9999px; }
+.kt-tranbox-header__font-size-capsule button:last-child { border-radius: 4px 9999px 9999px 4px; }
+.kt-tranbox-header__font-size-capsule button svg { width: 16px; height: 16px; }
+.kt-tranbox-header__font-size-capsule output { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.kt-tranbox-header__menu .kt-tranbox-header__font-size-capsule button:disabled { opacity: .38; cursor: default; }
+@media (hover: hover) {
+  .kt-tranbox-header__menu .kt-tranbox-header__font-size-capsule button:not(:disabled):hover { background: color-mix(in srgb, currentColor 8%, transparent); color: var(--kt-on); }
+  .kt-tranbox-header__menu .kt-tranbox-header__font-size-capsule button:disabled:hover { background: transparent; }
+}
+.kt-tranbox-header__menu .kt-tranbox-header__font-size-capsule button:not(:disabled):active { background: color-mix(in srgb, currentColor 12%, transparent); }
+@media (pointer: coarse) {
+  .kt-tranbox-header__font-size-capsule button::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    min-width: ${TRANBOX_FONT_COARSE_TOUCH_TARGET}px;
+    min-height: ${TRANBOX_FONT_COARSE_TOUCH_TARGET}px;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    pointer-events: auto;
+    z-index: 0;
+  }
+  .kt-tranbox-header__font-size-capsule button:first-child::after { left: auto; right: 0; transform: translate(0, -50%); }
+  .kt-tranbox-header__font-size-capsule button:last-child::after { left: 0; right: auto; transform: translate(0, -50%); }
+}
 
 .kt-tranbox-content { container-type: inline-size; container-name: kt-translation-content; padding: 10px !important; background: var(--kt-sf0) !important; color: var(--kt-on) !important; }
 .KT-draggable-body .kt-tranbox-content { padding-bottom: 2px !important; }
