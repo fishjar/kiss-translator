@@ -3,7 +3,7 @@
     "message": "KISS Translator"
   },
   "app_description": {
-    "message": "Минималистичное расширение для двуязычного перевода: веб-страницы, выделенный текст и субтитры видео."
+    "message": "Открытый двуязычный переводчик веб-страниц, субтитров YouTube, PDF/EPUB, скриншотов и локального ИИ."
   },
   "translate_selection": {
     "message": "Перевести «%s»"
@@ -32,7 +32,7 @@
   "image_screenshot_command": {
     "message": "Перевод снимка экрана"
   },
-  "image_screenshot": {
-    "message": "Перевод снимка экрана"
+  "translate_image": {
+    "message": "Перевести изображение"
   }
 }
