@@ -78,6 +78,9 @@ import {
   isInlineHidden,
   isInInlineHidden,
   getInlineVisibleText,
+  getRenderedVisibleText,
+  getOpenOrClosedShadowRoot,
+  normalizeRenderedTextNode,
   cloneWithoutInlineHidden,
   getPreservedInlineAncestor,
 } from "./translationTargets";
@@ -714,6 +717,13 @@ export class Translator {
     return getInlineVisibleText(node, (element) =>
       this.#isInlineContentSkipped(element)
     );
+  }
+
+  #getBubbleSourceText(node) {
+    if (isInNonContent(node) || this.#isKissIgnoredNode(node)) return "";
+    return getRenderedVisibleText(node, (element) =>
+      this.#isInlineContentSkipped(element)
+    ).trim();
   }
 
   #matchesBlockSelector(node, rule = this.#rule) {
@@ -2678,20 +2688,7 @@ export class Translator {
 
   // 获取元素的 shadowRoot（支持 closed 模式）
   #getShadowRoot(element) {
-    // Firefox 原生支持
-    if (element.openOrClosedShadowRoot) {
-      return element.openOrClosedShadowRoot;
-    }
-    // Chrome 扩展 API
-    if (
-      typeof globalThis !== "undefined" &&
-      globalThis.chrome?.dom?.openOrClosedShadowRoot &&
-      element instanceof HTMLElement
-    ) {
-      return globalThis.chrome.dom.openOrClosedShadowRoot(element);
-    }
-    // 标准 API（只能获取 open 模式）
-    return element.shadowRoot;
+    return getOpenOrClosedShadowRoot(element);
   }
 
   #isKissIgnoredNode(node) {
@@ -4597,7 +4594,7 @@ overflow-wrap: anywhere !important;`;
     if (!Translator.isElementOrFragment(node)) return;
     if (this.#hoverBubbleTarget === node && this.#hoverBubbleNode) return;
 
-    const text = this.#getSourceText(node);
+    const text = this.#getBubbleSourceText(node);
     if (this.#isInvalidText(text)) {
       this.#hideHoverBubble();
       return;
@@ -4698,6 +4695,7 @@ overflow-wrap: anywhere !important;`;
     let wrapCounter = 0; // <tagn>
     const placeholderMap = new Map();
     const { startDelimiter, endDelimiter } = placeholderConfig;
+    const newlinePreserveCache = new Map();
 
     const pushReplace = (html) => {
       replaceCounter++;
@@ -4717,7 +4715,7 @@ overflow-wrap: anywhere !important;`;
 
       // 文本节点
       if (node.nodeType === Node.TEXT_NODE) {
-        let text = node.textContent;
+        let text = normalizeRenderedTextNode(node, newlinePreserveCache);
 
         // 专业术语替换：matcher 一次物化（热路径零编译），applyTermReplace 内部重置 lastIndex
         if (termMatcher) {

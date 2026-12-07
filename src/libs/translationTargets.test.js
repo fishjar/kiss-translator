@@ -2,6 +2,7 @@ import {
   isInInlineHidden,
   isInlineHidden,
   getInlineVisibleText,
+  getRenderedVisibleText,
   cloneWithoutInlineHidden,
   visitTranslationTargets,
   getNodeLayout,
@@ -205,4 +206,70 @@ test("skips entire ignored subtrees without consulting their descendants", () =>
   );
   expect(skip.mock.calls.map(([node]) => node.tagName)).toEqual(["P", "SPAN"]);
   expect(document.querySelector("b").textContent).toBe("SECRET");
+});
+
+test.each([
+  ["open", "normal", "pre-wrap", "First line.\n\nSecond paragraph."],
+  ["open", "pre-wrap", "normal", "First line. Second paragraph."],
+  ["closed", "normal", "pre-wrap", "First line.\n\nSecond paragraph."],
+  ["closed", "pre-wrap", "normal", "First line. Second paragraph."],
+])(
+  "getRenderedVisibleText uses %s shadow slot white-space over host (%s host, %s slot)",
+  (mode, hostWhiteSpace, slotWhiteSpace, expected) => {
+    const host = document.createElement("div");
+    host.style.whiteSpace = hostWhiteSpace;
+    host.textContent = "First line.\n\nSecond paragraph.";
+    document.body.replaceChildren(host);
+    const shadow = host.attachShadow({ mode });
+    shadow.innerHTML = `<div style="white-space: ${slotWhiteSpace}"><slot></slot></div>`;
+
+    const prevChrome = globalThis.chrome;
+    if (mode === "closed") {
+      globalThis.chrome = {
+        ...prevChrome,
+        dom: {
+          openOrClosedShadowRoot: (el) => (el === host ? shadow : null),
+        },
+      };
+    }
+
+    try {
+      expect(getRenderedVisibleText(host)).toBe(expected);
+      // getInlineVisibleText 保持源码原样，避免影响长段落长度统计口径
+      expect(getInlineVisibleText(host)).toBe(
+        "First line.\n\nSecond paragraph."
+      );
+    } finally {
+      if (mode === "closed") {
+        globalThis.chrome = prevChrome;
+      }
+    }
+  }
+);
+
+test("getRenderedVisibleText preserves explicit <br> breaks while collapsing source newlines", () => {
+  document.body.innerHTML =
+    "<p>First line\n  wrapped<br>\n  Second line<br style='display:none'>Third</p>";
+  const p = document.querySelector("p");
+  expect(getRenderedVisibleText(p)).toBe(
+    "First line wrapped\nSecond lineThird"
+  );
+});
+
+test("getRenderedVisibleText preserves visible indentation after <br> in pre-wrap but collapses it in pre-line", () => {
+  document.body.innerHTML =
+    '<div id="wrap" style="white-space: pre-wrap">First<br>  Second</div><div id="line" style="white-space: pre-line">First<br>  Second</div>';
+  expect(getRenderedVisibleText(document.getElementById("wrap"))).toBe(
+    "First\n  Second"
+  );
+  expect(getRenderedVisibleText(document.getElementById("line"))).toBe(
+    "First\nSecond"
+  );
+});
+
+test("normalizeRenderedTextNode collapses lone CR to space in pre-line and keeps CRLF as LF", () => {
+  document.body.innerHTML = '<p style="white-space: pre-line"></p>';
+  const p = document.querySelector("p");
+  p.textContent = "First\rSecond\r\nThird";
+  expect(getRenderedVisibleText(p)).toBe("First Second\nThird");
 });

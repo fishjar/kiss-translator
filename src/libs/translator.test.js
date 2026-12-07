@@ -2993,7 +2993,7 @@ describe("Translator rule styles", () => {
 
     test("uses the selected touch service for placeholders and newline restoration", async () => {
       document.body.innerHTML =
-        '<main id="root"><p id="target">act <strong>First\n\nSecond</strong></p></main>';
+        '<main id="root"><p id="target" style="white-space: pre-wrap">act <strong>First\n\nSecond</strong></p></main>';
       const page = createApiSetting("page");
       const touch = {
         ...createApiSetting("touch"),
@@ -4518,7 +4518,7 @@ describe("Translator rule styles", () => {
       Promise.resolve({ trText: text, isSame: false })
     );
     document.body.innerHTML =
-      '<main id="root"><span id="target"></span></main>';
+      '<main id="root"><span id="target" style="white-space: pre-wrap"></span></main>';
     document.getElementById("target").textContent = sourceText;
 
     createTranslator(
@@ -4590,7 +4590,7 @@ describe("Translator rule styles", () => {
           isSame: false,
         }));
         document.body.innerHTML =
-          '<main id="root"><p id="target"><span style="display:inline-block">First\n\nSecond<br><strong>Third</strong></span></p></main>';
+          '<main id="root"><p id="target"><span style="display:inline-block; white-space: pre-wrap">First\n\nSecond<br><strong>Third</strong></span></p></main>';
         createTranslator(
           {
             autoScan: "false",
@@ -4647,13 +4647,269 @@ describe("Translator rule styles", () => {
         trText: "Merged translation",
         isSame: false,
       });
-      document.body.innerHTML = '<main id="root"><p>First\n\nSecond</p></main>';
+      document.body.innerHTML =
+        '<main id="root"><p style="white-space: pre-wrap">First\n\nSecond</p></main>';
       createTranslator();
       await flushAsync();
       expect(
         document.querySelector(`.${Translator.KISS_CLASS.inner}`).textContent
       ).toBe("Merged translation");
       expect(apiTranslate).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(["normal", "nowrap"])(
+      "collapses source newlines and indentation to spaces when white-space is %s",
+      async (whiteSpace) => {
+        apiTranslate.mockImplementation(async ({ text }) => ({
+          trText: text,
+          isSame: false,
+        }));
+        document.body.innerHTML = `<main id="root"><ul><li id="target" style="white-space: ${whiteSpace}"><code>crf</code>. Higher CRF values will\n  result in\n\t\ta smaller\u00a0\noutput.</li></ul></main>`;
+
+        createTranslator(
+          {
+            autoScan: "false",
+            selector: "#target",
+            hasRichText: "true",
+            terms: "will result,将会导致",
+          },
+          { minLength: 0 }
+        );
+        await flushAsync();
+
+        expect(apiTranslate).toHaveBeenCalledTimes(1);
+        const requestedText = apiTranslate.mock.calls[0][0].text;
+        // 源码换行折叠为空格，不向接口发送伪换行，且跨源码换行的术语也能正确匹配
+        expect(requestedText).not.toContain("\n");
+        expect(requestedText).toBe(
+          "{{1}}. Higher CRF values {{2}} in a smaller&nbsp; output."
+        );
+      }
+    );
+
+    test.each(["pre", "pre-wrap", "pre-line", "break-spaces"])(
+      "preserves rendered newlines inherited from white-space: %s",
+      async (whiteSpace) => {
+        apiTranslate.mockImplementation(async ({ text }) => ({
+          trText: text,
+          isSame: false,
+        }));
+        // 模拟 X 平台推文结构：父级 div 设置 white-space，文本位于子级 span 内
+        document.body.innerHTML = `<main id="root"><div id="target" style="white-space: ${whiteSpace}"><span>First line.\n\nSecond paragraph.</span></div></main>`;
+
+        createTranslator(
+          {
+            autoScan: "false",
+            selector: "#target",
+            hasRichText: "false",
+          },
+          { minLength: 0 }
+        );
+        await flushAsync();
+
+        expect(apiTranslate).toHaveBeenCalledTimes(1);
+        expect(apiTranslate.mock.calls[0][0].text).toBe(
+          "First line.\n\nSecond paragraph."
+        );
+      }
+    );
+
+    test("respects child white-space: normal overriding ancestor white-space: pre-wrap", async () => {
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text,
+        isSame: false,
+      }));
+      document.body.innerHTML =
+        '<main id="root"><div id="target" style="white-space: pre-wrap">Keep\nbreak <span style="white-space: normal">collapse\n  this</span></div></main>';
+
+      createTranslator(
+        {
+          autoScan: "false",
+          selector: "#target",
+          hasRichText: "false",
+        },
+        { minLength: 0 }
+      );
+      await flushAsync();
+
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].text).toBe(
+        "Keep\nbreak collapse this"
+      );
+    });
+
+    test("keeps explicit <br> tags while collapsing source newlines in normal white-space", async () => {
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text,
+        isSame: false,
+      }));
+      document.body.innerHTML =
+        '<main id="root"><p id="target"><span style="display:inline-block">First line\nwrapped<br>Second line</span></p></main>';
+
+      createTranslator(
+        {
+          autoScan: "false",
+          selector: "#target",
+          hasRichText: "true",
+        },
+        { minLength: 0 }
+      );
+      await flushAsync();
+
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].text).toBe(
+        "<i1>First line wrapped{{1}}Second line</i1>"
+      );
+      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      expect(inner.querySelectorAll("br")).toHaveLength(1);
+    });
+
+    test.each([
+      ["open", "normal", "pre-wrap", "First line.\n\nSecond paragraph."],
+      ["open", "pre-wrap", "normal", "First line. Second paragraph."],
+      ["closed", "normal", "pre-wrap", "First line.\n\nSecond paragraph."],
+      ["closed", "pre-wrap", "normal", "First line. Second paragraph."],
+    ])(
+      "follows %s shadow slot white-space for slotted text (%s host, %s slot)",
+      async (mode, hostWhiteSpace, slotWhiteSpace, expected) => {
+        apiTranslate.mockImplementation(async ({ text }) => ({
+          trText: text,
+          isSame: false,
+        }));
+        const root = document.createElement("main");
+        root.id = "root";
+        const host = document.createElement("div");
+        host.id = "target";
+        host.style.whiteSpace = hostWhiteSpace;
+        host.textContent = "First line.\n\nSecond paragraph.";
+        const shadow = host.attachShadow({ mode });
+        shadow.innerHTML = `<div style="white-space: ${slotWhiteSpace}"><slot></slot></div>`;
+        root.appendChild(host);
+        document.body.replaceChildren(root);
+
+        const prevChrome = globalThis.chrome;
+        if (mode === "closed") {
+          globalThis.chrome = {
+            ...prevChrome,
+            dom: {
+              openOrClosedShadowRoot: (el) => (el === host ? shadow : null),
+            },
+          };
+        }
+
+        try {
+          createTranslator(
+            {
+              autoScan: "false",
+              selector: "#target",
+              hasRichText: "false",
+            },
+            { minLength: 0 }
+          );
+          await flushAsync();
+
+          expect(apiTranslate).toHaveBeenCalledTimes(1);
+          expect(apiTranslate.mock.calls[0][0].text).toBe(expected);
+        } finally {
+          if (mode === "closed") {
+            globalThis.chrome = prevChrome;
+          }
+        }
+      }
+    );
+
+    test.each([
+      ["normal", "\n  First line\n  wrapped\n", "First line wrapped"],
+      [
+        "pre-wrap",
+        "First line.\n\nSecond paragraph.",
+        "First line.\n\nSecond paragraph.",
+      ],
+    ])(
+      "hover bubble normalizes newlines according to white-space: %s",
+      async (whiteSpace, sourceText, expected) => {
+        document.body.innerHTML = `<main id="root"><p id="target" style="white-space: ${whiteSpace}"></p></main>`;
+        document.getElementById("target").textContent = sourceText;
+        createTranslator(
+          { transOpen: "false", fromLang: "auto" },
+          {
+            preInit: true,
+            minLength: 0,
+            mouseHoverSetting: {
+              useMouseHover: true,
+              mouseHoverKey: [],
+              mouseHoverKey2: [],
+              displayMode: "bubble",
+            },
+          }
+        );
+        await hoverNode(document.getElementById("target"));
+        await flushAsync();
+
+        expect(apiTranslate).toHaveBeenCalledTimes(1);
+        expect(apiTranslate.mock.calls[0][0].text).toBe(expected);
+        expect(tryDetectLang.mock.calls[0][0]).toBe(expected);
+      }
+    );
+
+    test("hover bubble preserves explicit <br> breaks followed by source newlines", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="target">First line\n  wrapped<br>\n  Second line</p></main>';
+      createTranslator(
+        { transOpen: "false", fromLang: "auto" },
+        {
+          preInit: true,
+          minLength: 0,
+          mouseHoverSetting: {
+            useMouseHover: true,
+            mouseHoverKey: [],
+            mouseHoverKey2: [],
+            displayMode: "bubble",
+          },
+        }
+      );
+      await hoverNode(document.getElementById("target"));
+      await flushAsync();
+
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].text).toBe(
+        "First line wrapped\nSecond line"
+      );
+      expect(tryDetectLang.mock.calls[0][0]).toBe(
+        "First line wrapped\nSecond line"
+      );
+    });
+
+    test("textLength paragraph splitting stays consistent between direct text and span-wrapped text with source newlines", async () => {
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text,
+        isSame: false,
+      }));
+      const firstSentence = "Alpha\n      beta.";
+      const secondSentence = " Gamma delta.";
+
+      document.body.innerHTML = `<main id="root"><p id="plain">${firstSentence}${secondSentence}</p><p id="wrapped"><span>${firstSentence}</span>${secondSentence}</p></main>`;
+
+      createTranslator(
+        {
+          autoScan: "false",
+          selector: "#plain, #wrapped",
+          splitParagraph: "split_textlength",
+          splitLength: firstSentence.length,
+          hasRichText: "false",
+        },
+        { minLength: 0 }
+      );
+      await flushAsync();
+
+      const plainWrappers = document.querySelectorAll(
+        `#plain .${Translator.KISS_CLASS.warpper}`
+      );
+      const wrappedWrappers = document.querySelectorAll(
+        `#wrapped .${Translator.KISS_CLASS.warpper}`
+      );
+      expect(plainWrappers.length).toBe(wrappedWrappers.length);
+      expect(plainWrappers.length).toBe(2);
     });
   });
 
