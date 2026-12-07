@@ -109,6 +109,169 @@ export function isInInlineHidden(node) {
   return false;
 }
 
+// CSS white-space / white-space-collapse 中保留换行且保留普通空格的取值
+const PRESERVE_ALL_WHITE_SPACE = new Set([
+  "pre",
+  "pre-wrap",
+  "break-spaces",
+  "preserve",
+]);
+
+// CSS white-space / white-space-collapse 中仅保留换行但折叠普通空格的取值
+const PRESERVE_BREAKS_WHITE_SPACE = new Set(["pre-line", "preserve-breaks"]);
+
+// 获取元素的 shadowRoot（支持 Firefox / Chrome 扩展 API 的 closed 模式）
+export function getOpenOrClosedShadowRoot(element) {
+  if (!element || element.nodeType !== 1) return null;
+  if (element.openOrClosedShadowRoot) {
+    return element.openOrClosedShadowRoot;
+  }
+  if (
+    typeof globalThis !== "undefined" &&
+    globalThis.chrome?.dom?.openOrClosedShadowRoot &&
+    element instanceof HTMLElement
+  ) {
+    try {
+      return globalThis.chrome.dom.openOrClosedShadowRoot(element);
+    } catch {
+      return element.shadowRoot || null;
+    }
+  }
+  return element.shadowRoot || null;
+}
+
+// 查找节点在 Shadow DOM 中实际分配到的 <slot>（兼容 open 与 closed 模式）
+function findAssignedSlot(node) {
+  if (!node) return null;
+  if (node.assignedSlot) return node.assignedSlot;
+  const host = node.parentElement;
+  if (!host) return null;
+  const shadowRoot = getOpenOrClosedShadowRoot(host);
+  if (!shadowRoot) return null;
+  const slots = shadowRoot.querySelectorAll?.("slot");
+  if (!slots?.length) return null;
+  for (const slot of slots) {
+    if (
+      typeof slot.assignedNodes === "function" &&
+      slot.assignedNodes().includes(node)
+    ) {
+      return slot;
+    }
+  }
+  return null;
+}
+
+// 获取节点在扁平渲染树（flat tree）中的父元素：
+// 文本或元素被分配到 Shadow DOM <slot>（含 closed 模式）时，样式继承来自实际插槽而非宿主元素。
+function getFlatTreeParentElement(node) {
+  if (!node) return null;
+  const slot = findAssignedSlot(node);
+  if (slot) return slot;
+  if (node.parentElement) return node.parentElement;
+  const host = node.parentNode?.host;
+  return host?.nodeType === 1 ? host : null;
+}
+
+function resolveWhiteSpaceModeFromValue(value) {
+  const normalized = (value || "").trim().toLowerCase();
+  if (!normalized) return "";
+  const tokens = normalized.split(/\s+/);
+  if (tokens.some((token) => PRESERVE_ALL_WHITE_SPACE.has(token))) {
+    return "preserve";
+  }
+  if (tokens.some((token) => PRESERVE_BREAKS_WHITE_SPACE.has(token))) {
+    return "preserve-breaks";
+  }
+  return "collapse";
+}
+
+/**
+ * 获取元素在页面渲染时的空白折叠模式：
+ * - "preserve"：保留换行与普通空格（pre / pre-wrap / break-spaces）；
+ * - "preserve-breaks"：保留换行但折叠普通空格（pre-line）；
+ * - "collapse"：折叠换行与普通空格（normal / nowrap）。
+ * @param {Element|null} el
+ * @returns {"preserve" | "preserve-breaks" | "collapse"}
+ */
+function getWhiteSpaceCollapseMode(el) {
+  let current = el;
+  while (current && current.nodeType === 1) {
+    const win = current.ownerDocument?.defaultView || window;
+    const style = win?.getComputedStyle?.(current);
+    if (style) {
+      const collapseMode = resolveWhiteSpaceModeFromValue(
+        style.whiteSpaceCollapse ||
+          style.getPropertyValue?.("white-space-collapse")
+      );
+      if (collapseMode) {
+        return collapseMode;
+      }
+
+      const whiteSpaceMode = resolveWhiteSpaceModeFromValue(style.whiteSpace);
+      if (whiteSpaceMode) {
+        return whiteSpaceMode;
+      }
+    }
+
+    // 计算样式为空时（如测试环境缺少 UA 默认样式表或未做 CSS 继承），
+    // 先按原生保留换行标签兜底，再沿 flat tree 向上查找祖先元素样式。
+    if (
+      ["PRE", "TEXTAREA", "XMP", "PLAINTEXT"].includes(
+        current.tagName?.toUpperCase()
+      )
+    ) {
+      return "preserve";
+    }
+    current = getFlatTreeParentElement(current);
+  }
+
+  return "collapse";
+}
+
+/**
+ * 判断元素在页面渲染时是否保留文本节点内的原始换行符。
+ * @param {Element|null} el
+ * @returns {boolean}
+ */
+export function preservesRenderedNewlines(el) {
+  return getWhiteSpaceCollapseMode(el) !== "collapse";
+}
+
+function getCachedWhiteSpaceMode(container, cache) {
+  if (!container) return "collapse";
+  if (cache?.has(container)) {
+    return cache.get(container);
+  }
+  const mode = getWhiteSpaceCollapseMode(container);
+  cache?.set(container, mode);
+  return mode;
+}
+
+/**
+ * 按页面实际渲染效果规范化文本节点中的换行符：
+ * - preserve（pre / pre-wrap / break-spaces）：保留 \n 与 \r\n，剥离不会换行的孤立 \r；
+ * - preserve-breaks（pre-line）：保留 \n 与 \r\n，将孤立 \r 按可折叠空白折叠为空格；
+ * - collapse（normal / nowrap）：将源码换行及相邻缩进空白折叠为单个空格（不破坏 &nbsp;）。
+ * @param {Text} textNode
+ * @param {Map<Element, string>} [cache]
+ * @returns {string}
+ */
+export function normalizeRenderedTextNode(textNode, cache) {
+  const text = textNode?.textContent || "";
+  if (!/[\r\n]/.test(text)) return text;
+
+  const container = getFlatTreeParentElement(textNode);
+  const mode = getCachedWhiteSpaceMode(container, cache);
+
+  if (mode === "preserve") {
+    return text.replace(/\r\n/g, "\n").replace(/\r/g, "");
+  }
+  if (mode === "preserve-breaks") {
+    return text.replace(/\r\n/g, "\n").replace(/[ \t\f]*\r+[ \t\f]*/g, " ");
+  }
+  return text.replace(/[ \t\f]*[\r\n][ \t\f\r\n]*/g, " ");
+}
+
 // Read the live source before translation-only mode moves it into a backup.
 export function getInlineVisibleText(node, shouldSkipElement) {
   if (!node || isInInlineHidden(node)) return "";
@@ -120,6 +283,49 @@ export function getInlineVisibleText(node, shouldSkipElement) {
     if (current.nodeType === 1 && shouldSkipElement?.(current)) continue;
     if (current.nodeType === 3) parts.push(current.textContent);
     else {
+      const children = current.childNodes;
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+    }
+  }
+  return parts.join("");
+}
+
+// 构造纯文本翻译请求（如悬停气泡）使用的可见文本：
+// 按页面实际渲染效果折叠非保留换行，同时将显式 <br> 保留为换行符。
+export function getRenderedVisibleText(node, shouldSkipElement) {
+  if (!node || isInInlineHidden(node)) return "";
+  const parts = [];
+  const stack = [node];
+  const newlinePreserveCache = new Map();
+  let afterBr = false;
+
+  while (stack.length) {
+    const current = stack.pop();
+    if (isInlineHidden(current)) continue;
+    if (current.nodeType === 1 && current.tagName?.toUpperCase() === "BR") {
+      parts.push("\n");
+      afterBr = true;
+      continue;
+    }
+    if (current.nodeType === 1 && shouldSkipElement?.(current)) continue;
+    if (current.nodeType === 3) {
+      let text = normalizeRenderedTextNode(current, newlinePreserveCache);
+      // 显式 <br> 后紧跟的前导普通空格在 collapse / preserve-breaks（如 normal / pre-line）下会被浏览器折叠；
+      // 仅在 preserve（如 pre / pre-wrap / break-spaces）下保留可见缩进。
+      if (afterBr && text.startsWith(" ")) {
+        const container = getFlatTreeParentElement(current);
+        if (
+          getCachedWhiteSpaceMode(container, newlinePreserveCache) !==
+          "preserve"
+        ) {
+          text = text.replace(/^ +/, "");
+        }
+      }
+      if (text) {
+        parts.push(text);
+        afterBr = false;
+      }
+    } else {
       const children = current.childNodes;
       for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
     }

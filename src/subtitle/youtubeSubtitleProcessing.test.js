@@ -175,6 +175,153 @@ describe("youtubeSubtitleProcessing", () => {
     ]);
   });
 
+  test("keeps the text of every seg when a multi-seg event has no tOffsetMs", () => {
+    const prepared = prepareTimedTextEvents([
+      {
+        tStartMs: 1000,
+        dDurationMs: 2000,
+        segs: [
+          { utf8: "a layperson who doesn't\nwant to " },
+          { utf8: "admit", pPenId: 1 },
+          { utf8: " they don't comprehend this" },
+        ],
+      },
+    ]);
+
+    expect(prepared.flatEvents).toEqual([
+      {
+        text: "a layperson who doesn't want to admit they don't comprehend this",
+        start: 1000,
+        end: 3000,
+      },
+    ]);
+  });
+
+  test("keeps every ASR phrase seg that carries no tOffsetMs", () => {
+    const words = prepareTimedTextEvents([
+      {
+        tStartMs: 0,
+        dDurationMs: 4000,
+        segs: [
+          { utf8: "a lay person", acAsrConf: 0 },
+          { utf8: "looked at this", acAsrConf: 0 },
+          { utf8: "and sees a mess", acAsrConf: 0 },
+        ],
+      },
+    ]).flatEvents.map((item) => item.text);
+
+    expect(words.join(" ")).toBe("a lay person looked at this and sees a mess");
+  });
+
+  test.each([
+    [
+      "an untimed newline",
+      "en",
+      [{ utf8: "hello" }, { utf8: "\n" }, { utf8: "world" }],
+      "hello world",
+      0,
+      0,
+    ],
+    [
+      "untimed non-speech cues",
+      "en",
+      [{ utf8: "[Music]" }, { utf8: "hello" }, { utf8: "[Applause]" }],
+      "hello",
+      0,
+      2,
+    ],
+    [
+      "styled punctuation and quotes",
+      "en",
+      [{ utf8: 'say "' }, { utf8: "hello", pPenId: 1 }, { utf8: '"!' }],
+      'say "hello"!',
+      0,
+      0,
+    ],
+    [
+      "styling inside a word",
+      "en",
+      [{ utf8: "un" }, { utf8: "believ", pPenId: 1 }, { utf8: "able" }],
+      "unbelievable",
+      0,
+      0,
+    ],
+    [
+      "equal zero offsets",
+      "en",
+      [
+        { utf8: "hello ", tOffsetMs: 0 },
+        { utf8: "world", tOffsetMs: 0 },
+      ],
+      "hello world",
+      0,
+      0,
+    ],
+    [
+      "equal positive offsets",
+      "en",
+      [
+        { utf8: "hello ", tOffsetMs: 500 },
+        { utf8: "world", tOffsetMs: 500 },
+      ],
+      "hello world",
+      500,
+      0,
+    ],
+    [
+      "null offsets",
+      "en",
+      [
+        { utf8: "hello ", tOffsetMs: null },
+        { utf8: "world", tOffsetMs: null },
+      ],
+      "hello world",
+      0,
+      0,
+    ],
+    [
+      "Chinese text",
+      "zh-CN",
+      [{ utf8: "你好" }, { utf8: "世界" }, { utf8: "！" }],
+      "你好世界！",
+      0,
+      0,
+    ],
+  ])(
+    "preserves text and timing with %s",
+    (_, lang, segs, text, offset, count) => {
+      const result = prepareTimedTextEvents(
+        [{ tStartMs: 1000, dDurationMs: 2000, segs }],
+        lang
+      );
+      expect(result.flatEvents).toEqual([
+        { text, start: 1000 + offset, end: 3000 },
+      ]);
+      expect(result.filteredNonSpeechCount).toBe(count);
+    }
+  );
+
+  test("preserves ASR confidence from a later segment across an untimed newline", () => {
+    const result = prepareTimedTextEvents(
+      [
+        {
+          tStartMs: 1000,
+          dDurationMs: 2000,
+          segs: [
+            { utf8: "one" },
+            { utf8: "\n" },
+            { utf8: "two", acAsrConf: 0 },
+          ],
+        },
+      ],
+      "en"
+    );
+    expect(result.flatEvents).toEqual([
+      { text: "one", start: 1000, end: 2000 },
+      { text: "two", start: 2000, end: 3000 },
+    ]);
+  });
+
   test("filters a non-speech segment inside a mixed event and keeps its time gap", () => {
     const prepared = prepareTimedTextEvents([
       {
@@ -306,6 +453,62 @@ describe("youtubeSubtitleProcessing", () => {
     expect(chunks[0].map((item) => item.text)).toEqual(["hello", "world."]);
   });
 
+  test("does not end a chunk at a bare closing parenthesis", () => {
+    const chunks = splitEventsIntoChunks(
+      [
+        { text: "Suppose", start: 0, end: 100 },
+        { text: "that", start: 100, end: 200 },
+        { text: "f(x)", start: 200, end: 300 },
+        { text: "=0.", start: 300, end: 400 },
+        { text: "Next", start: 400, end: 500 },
+      ],
+      18
+    );
+
+    expect(chunks.map((chunk) => chunk.map((item) => item.text))).toEqual([
+      ["Suppose", "that", "f(x)", "=0."],
+      ["Next"],
+    ]);
+  });
+
+  test("ends a chunk at sentence punctuation followed by a closing quote", () => {
+    const chunks = splitEventsIntoChunks(
+      [
+        { text: "he", start: 0, end: 100 },
+        { text: "said", start: 100, end: 200 },
+        { text: '"obviously."', start: 200, end: 300 },
+        { text: "But", start: 300, end: 400 },
+        { text: "no", start: 400, end: 500 },
+      ],
+      22
+    );
+
+    expect(chunks.map((chunk) => chunk.map((item) => item.text))).toEqual([
+      ["he", "said", '"obviously."'],
+      ["But", "no"],
+    ]);
+  });
+
+  test.each(["。)", "！）"])(
+    "ends a chunk at CJK sentence punctuation followed by a closing parenthesis (%s)",
+    (ending) => {
+      const lastText = `下次再见吧朋友们${ending}`;
+      const chunks = splitEventsIntoChunks(
+        [
+          { text: "我们今天就讲到这里", start: 0, end: 100 },
+          { text: lastText, start: 100, end: 200 },
+          { text: "好", start: 200, end: 300 },
+        ],
+        20
+      );
+
+      expect(chunks.map((chunk) => chunk.map((item) => item.text))).toEqual([
+        ["我们今天就讲到这里", lastText],
+        ["好"],
+      ]);
+    }
+  );
+
   test("treats chunkLength as a hard limit except for one oversized event", () => {
     const chunks = splitEventsIntoChunks(
       [
@@ -425,4 +628,59 @@ describe("youtubeSubtitleProcessing", () => {
       { text: "第二段字幕", start: 2200, end: 3200 },
     ]);
   });
+
+  test.each(["rule", "statistical"])(
+    "%s splits coarse ASR captions without acAsrConf at mid-cue sentence boundaries",
+    (mode) => {
+      const rawEvents = [
+        {
+          tStartMs: 0,
+          dDurationMs: 1500,
+          segs: [{ utf8: "Hello everyone. Today we are going to" }],
+        },
+        {
+          tStartMs: 1500,
+          dDurationMs: 2300,
+          segs: [{ utf8: "walk through the new layout engine, which" }],
+        },
+        {
+          tStartMs: 3800,
+          dDurationMs: 1700,
+          segs: [{ utf8: "looks simple at first, but gets" }],
+        },
+        {
+          tStartMs: 5500,
+          dDurationMs: 2100,
+          segs: [{ utf8: "tricky. Next, let us check the" }],
+        },
+        {
+          tStartMs: 7600,
+          dDurationMs: 1700,
+          segs: [{ utf8: "rendering pipeline carefully. I am sure it" }],
+        },
+        {
+          tStartMs: 9300,
+          dDurationMs: 2400,
+          segs: [{ utf8: "works like a standard queue." }],
+        },
+      ];
+      const prepared = prepareTimedTextEvents(rawEvents, "en", { isAsr: true });
+      const cues = runBuiltinSegmentation({
+        ...prepared,
+        fromLang: "en",
+        mode,
+        isAsr: true,
+      });
+
+      expect(cues.map((cue) => cue.text)).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/tricky\.$/),
+          expect.stringMatching(/rendering pipeline carefully\.$/),
+        ])
+      );
+      expect(cues.map((cue) => cue.text).join(" ")).toBe(
+        rawEvents.map((event) => event.segs[0].utf8).join(" ")
+      );
+    }
+  );
 });

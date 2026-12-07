@@ -9,6 +9,7 @@ import { apiSubtitle, apiSummarizeContext } from "../apis/index.js";
 import { BilingualSubtitleManager } from "./BilingualSubtitleManager.js";
 import { YouTubeSubtitleList } from "./YouTubeSubtitleList.js";
 import { API_SPE_TYPES } from "../config";
+import { supportsApiCapability } from "../config/serviceSelection";
 import { downloadBlobFile } from "../libs/utils.js";
 import { newI18n } from "../config";
 import { buildBilingualVtt } from "./vtt.js";
@@ -40,6 +41,7 @@ import {
   builtinSegment,
   formatSubtitles,
   getFromLang,
+  isAsrCaptionTrack,
   prepareTimedTextEvents,
 } from "./youtubeSubtitleProcessing.js";
 import {
@@ -48,6 +50,30 @@ import {
   YT_SUBTITLE_BUTTON_SELECTOR,
   YouTubePlayerUi,
 } from "./youtubePlayerUi.js";
+
+const AI_CONTEXT_TRANSCRIPT_MAX_LENGTH = 60000;
+const AI_CONTEXT_TRANSCRIPT_SEPARATOR = "\n...\n";
+
+function sampleTranscriptForContext(
+  transcript,
+  maxLength = AI_CONTEXT_TRANSCRIPT_MAX_LENGTH
+) {
+  if (transcript.length <= maxLength) {
+    return transcript;
+  }
+
+  const budget = maxLength - AI_CONTEXT_TRANSCRIPT_SEPARATOR.length * 2;
+  const headLength = Math.floor(budget / 3);
+  const middleLength = Math.floor(budget / 3);
+  const tailLength = budget - headLength - middleLength;
+  const middleStart = Math.floor((transcript.length - middleLength) / 2);
+
+  return [
+    transcript.slice(0, headLength),
+    transcript.slice(middleStart, middleStart + middleLength),
+    transcript.slice(-tailLength),
+  ].join(AI_CONTEXT_TRANSCRIPT_SEPARATOR);
+}
 
 /**
  * YouTube 字幕翻译与双语渲染入口。
@@ -61,6 +87,7 @@ export class YouTubeCaptionProvider {
   #captionFinalCues = new Map();
   #captionCacheTimer = null;
   #captionContextPromise = null;
+  #captionContextEnriched = false;
   #bridge;
   #acquirer;
   #asr;
@@ -109,6 +136,8 @@ export class YouTubeCaptionProvider {
   #rawSubtitleEvents = [];
   // 展平并排好序的细粒度单词级别字幕流
   #flatEvents = [];
+  // 当前字幕轨是否为自动生成字幕（ASR）
+  #isAsrTrack = false;
   // 翻译处理进度百分比 (0-100)
   #progressedNum = 0;
   // 视频原字幕的源语言编码，默认 auto
@@ -398,6 +427,7 @@ export class YouTubeCaptionProvider {
     this.#captionCacheTimer = null;
     this.#captionFinalCues.clear();
     this.#captionContextPromise = null;
+    this.#captionContextEnriched = false;
     this.#captionCacheContext = null;
     this.#captionCacheGeneration = null;
     this.#nativeCaptionSnapshot = null;
@@ -421,6 +451,7 @@ export class YouTubeCaptionProvider {
     this.#events = [];
     this.#rawSubtitleEvents = [];
     this.#flatEvents = [];
+    this.#isAsrTrack = false;
     this.#progressed = 0;
     this.#fromLang = "auto";
     this.#docInfo = {};
@@ -462,6 +493,7 @@ export class YouTubeCaptionProvider {
       this.#acquisitionVersion++;
       this.#subtitleAbortController?.abort();
       this.#processingVersion++;
+      this.#processingId = null;
       this.#destroyManager();
       this.#subtitleListManager?.destroy();
       this.#subtitleListManager = null;
@@ -549,9 +581,11 @@ export class YouTubeCaptionProvider {
           this.#acquisitionVersion++;
           this.#subtitleAbortController?.abort();
           this.#processingVersion++;
+          this.#processingId = null;
           this.#destroyManager();
           this.#subtitles = [];
           this.#flatEvents = [];
+          this.#isAsrTrack = false;
           this.#events = [];
           this.#activeTrackKey = null;
           this.#rawSubtitleEvents = [];
@@ -608,6 +642,7 @@ export class YouTubeCaptionProvider {
         events: this.#events,
         rawEvents: this.#rawSubtitleEvents,
         flatEvents: this.#flatEvents,
+        isAsrTrack: this.#isAsrTrack,
         fromLang: this.#fromLang,
         progressed: this.#progressed,
         trackKey: this.#activeTrackKey,
@@ -628,6 +663,7 @@ export class YouTubeCaptionProvider {
     this.#subtitles = [];
     this.#events = [];
     this.#flatEvents = [];
+    this.#isAsrTrack = false;
     this.#rawSubtitleEvents = [];
     this.#acquisitionState = { phase: "off" };
     this.#progressed = 0;
@@ -643,6 +679,7 @@ export class YouTubeCaptionProvider {
     this.#events = snapshot.events;
     this.#rawSubtitleEvents = snapshot.rawEvents;
     this.#flatEvents = snapshot.flatEvents;
+    this.#isAsrTrack = Boolean(snapshot.isAsrTrack);
     this.#fromLang = snapshot.fromLang;
     this.#progressed = snapshot.progressed;
     this.#activeTrackKey = snapshot.trackKey;
@@ -653,6 +690,7 @@ export class YouTubeCaptionProvider {
     this.#subtitleAbortController?.abort();
     this.#subtitleAbortController = new AbortController();
     this.#captionContextPromise = null;
+    this.#captionContextEnriched = false;
     this.#startManager();
     this.#subtitleListManager?.setBilingualSubtitles(
       this.#subtitles,
@@ -930,6 +968,7 @@ export class YouTubeCaptionProvider {
       this.#acquirer?.cancel();
       this.#bridge?.clear();
       this.#processingVersion++;
+      this.#processingId = null;
       this.#subtitleAbortController?.abort();
       this.#aiChunkScheduler = null;
       this.#destroyManager();
@@ -1080,6 +1119,7 @@ export class YouTubeCaptionProvider {
 
   async #restartWithTerminology(previousApiSlug = null) {
     const version = ++this.#processingVersion;
+    this.#processingId = null;
     this.#subtitleAbortController?.abort();
     const restartAsr =
       !!this.#asr &&
@@ -1266,8 +1306,10 @@ export class YouTubeCaptionProvider {
     this.#destroyManager();
     clearMsgHistory(this.#setting.apiSlug);
     this.#docInfo = getDocInfo();
+    this.#captionContextPromise = null;
+    this.#captionContextEnriched = false;
 
-    await this.#enrichDocInfoWithAI(this.#flatEvents, processingVersion);
+    await this.#ensureCaptionContext(processingVersion);
     if (this.#isStaleProcessing(processingVersion)) return;
 
     this.#processEvents({
@@ -1434,6 +1476,7 @@ export class YouTubeCaptionProvider {
       this.#events = [];
       this.#rawSubtitleEvents = [];
       this.#flatEvents = [];
+      this.#isAsrTrack = false;
       this.#progressed = 0;
       this.#activeTrackKey = null;
       this.#aiChunkScheduler = null;
@@ -1463,9 +1506,11 @@ export class YouTubeCaptionProvider {
         return;
       }
 
+      const isAsr = isAsrCaptionTrack(track);
       const { events: subtitleEvents, flatEvents } = prepareTimedTextEvents(
         events,
-        fromLang
+        fromLang,
+        { isAsr }
       );
       if (!flatEvents?.length) {
         logger
@@ -1477,6 +1522,7 @@ export class YouTubeCaptionProvider {
 
       this.#events = subtitleEvents;
       this.#flatEvents = flatEvents;
+      this.#isAsrTrack = isAsr;
       this.#fromLang = fromLang;
       this.#activeTrackKey = trackKey;
       this.#docInfo = getDocInfo();
@@ -1496,6 +1542,7 @@ export class YouTubeCaptionProvider {
       if (this.#isStaleProcessing(processingVersion)) return;
       this.#captionFinalCues.clear();
       this.#captionContextPromise = null;
+      this.#captionContextEnriched = false;
       this.#captionCacheContext = {
         videoId,
         track,
@@ -1619,8 +1666,12 @@ export class YouTubeCaptionProvider {
         }
       }
       const processingSetting = this.#hasRuntimeApiOverride
-        ? { ...this.#setting, forceSubtitleRetranslate: true }
-        : this.#setting;
+        ? {
+            ...this.#setting,
+            forceSubtitleRetranslate: true,
+            isAsrTrack: this.#isAsrTrack,
+          }
+        : { ...this.#setting, isAsrTrack: this.#isAsrTrack };
       const [subtitles, progressed, aiChunkScheduler] = await eventsToSubtitles(
         {
           videoId,
@@ -1700,7 +1751,7 @@ export class YouTubeCaptionProvider {
   }
 
   #ensureCaptionContext(processingVersion) {
-    if (this.#docInfo.summary) return Promise.resolve();
+    if (this.#captionContextEnriched) return Promise.resolve();
     if (!this.#captionContextPromise) {
       this.#captionContextPromise = this.#enrichDocInfoWithAI(
         this.#flatEvents,
@@ -1910,6 +1961,7 @@ export class YouTubeCaptionProvider {
     this.#playerUi.showNotification(this.#i18n("starting_reprocess_events"));
 
     const processingVersion = (this.#processingVersion += 1);
+    this.#processingId = null;
     this.#subtitleAbortController?.abort();
     this.#subtitleAbortController = new AbortController();
     this.#aiChunkScheduler = null;
@@ -1948,15 +2000,20 @@ export class YouTubeCaptionProvider {
       (api) => api.apiSlug === aiContextSlug
     );
     if (!contextApiSetting) return;
-    if (!API_SPE_TYPES.ai.has(contextApiSetting.apiType)) return;
+    if (
+      !API_SPE_TYPES.ai.has(contextApiSetting.apiType) &&
+      !supportsApiCapability(contextApiSetting, "summarize")
+    )
+      return;
 
-    const transcript = flatEvents
+    const fullTranscript = flatEvents
       .map((e) => e.text)
       .filter(Boolean)
-      .join(" ")
-      .slice(0, 8000);
+      .join(" ");
 
-    if (transcript.length < 200) return;
+    if (fullTranscript.length < 200) return;
+
+    const transcript = sampleTranscriptForContext(fullTranscript);
 
     const videoId = this.#videoId;
     const docInfo = this.#docInfo;
@@ -1978,6 +2035,7 @@ export class YouTubeCaptionProvider {
         !this.#isStaleProcessing(processingVersion)
       ) {
         docInfo.summary = summary;
+        this.#captionContextEnriched = true;
       }
     } catch (err) {
       logger
@@ -2003,6 +2061,7 @@ export class YouTubeCaptionProvider {
     if (!videoId || !flatEvents.length) return;
 
     const processingVersion = (this.#processingVersion += 1);
+    this.#processingId = null;
     this.#subtitleAbortController?.abort();
     this.#subtitleAbortController = new AbortController();
     this.#aiChunkScheduler = null;
@@ -2010,6 +2069,7 @@ export class YouTubeCaptionProvider {
     clearMsgHistory(this.#setting.apiSlug);
     this.#docInfo = getDocInfo();
     this.#captionContextPromise = null;
+    this.#captionContextEnriched = false;
     await this.#ensureCaptionContext(processingVersion);
     if (this.#isStaleProcessing(processingVersion)) return;
     this.#processEvents({

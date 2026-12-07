@@ -78,6 +78,9 @@ import {
   isInlineHidden,
   isInInlineHidden,
   getInlineVisibleText,
+  getRenderedVisibleText,
+  getOpenOrClosedShadowRoot,
+  normalizeRenderedTextNode,
   cloneWithoutInlineHidden,
   getPreservedInlineAncestor,
 } from "./translationTargets";
@@ -336,7 +339,6 @@ export class Translator {
   #removeMouseHoldHandlers; // 按住鼠标按键触发方式的清理函数
   #touchController = null;
   #touchPending = new Map();
-  #touchCandidates = new Set();
 
   get touchMode() {
     return this.#touchController?.mode || "off";
@@ -372,10 +374,21 @@ export class Translator {
       this.#setting.mouseHoverSetting?.touchDirection || "right"
     );
     if (this.#touchController.mode !== "off") {
-      if (!this.#isInitialized) this.#init();
-      for (const node of this.#touchCandidates) {
-        if (!node.isConnected) this.#touchCandidates.delete(node);
-        else this.#touchController.observe(node);
+      if (!this.#isInitialized) {
+        this.#init();
+      } else if (this.#touchController.mode === "swipe") {
+        // 按需收集已监控的段落，避免长期持有节点引用
+        for (const root of this.#rootNodes) {
+          if (!root.isConnected) continue;
+          const walker = document.createTreeWalker(
+            root,
+            NodeFilter.SHOW_ELEMENT
+          );
+          for (let node = walker.currentNode; node; node = walker.nextNode()) {
+            if (this.#observedNodes.has(node))
+              this.#touchController.observe(node);
+          }
+        }
       }
       this.#touchController.flush();
     }
@@ -704,6 +717,13 @@ export class Translator {
     return getInlineVisibleText(node, (element) =>
       this.#isInlineContentSkipped(element)
     );
+  }
+
+  #getBubbleSourceText(node) {
+    if (isInNonContent(node) || this.#isKissIgnoredNode(node)) return "";
+    return getRenderedVisibleText(node, (element) =>
+      this.#isInlineContentSkipped(element)
+    ).trim();
   }
 
   #matchesBlockSelector(node, rule = this.#rule) {
@@ -2668,20 +2688,7 @@ export class Translator {
 
   // 获取元素的 shadowRoot（支持 closed 模式）
   #getShadowRoot(element) {
-    // Firefox 原生支持
-    if (element.openOrClosedShadowRoot) {
-      return element.openOrClosedShadowRoot;
-    }
-    // Chrome 扩展 API
-    if (
-      typeof globalThis !== "undefined" &&
-      globalThis.chrome?.dom?.openOrClosedShadowRoot &&
-      element instanceof HTMLElement
-    ) {
-      return globalThis.chrome.dom.openOrClosedShadowRoot(element);
-    }
-    // 标准 API（只能获取 open 模式）
-    return element.shadowRoot;
+    return getOpenOrClosedShadowRoot(element);
   }
 
   #isKissIgnoredNode(node) {
@@ -2869,7 +2876,6 @@ export class Translator {
   #startObserveNode(node) {
     // todo: DocumentFragment 无法被 this.#io.observe
     if (!Translator.isElement(node) || isInInlineHidden(node)) return;
-    this.#touchCandidates.add(node);
     this.#touchController?.observe(node);
     if (this.#tryAdoptExistingTranslationHost(node)) {
       if (hasFavoriteHighlights(this.#rule.highlightWords)) {
@@ -3546,6 +3552,77 @@ export class Translator {
     );
   }
 
+  // 判断行内 <a> 是否仅包含保留的行内后代（如 <a><code>...</code></a> 或
+  // <a><span><code>...</code></span></a>），且不含任何待翻译的非空白文本。
+  #isKeptOnlyInlineLink(node) {
+    if (
+      !Translator.isElement(node) ||
+      node.tagName?.toUpperCase() !== "A" ||
+      ["hidden", "block"].includes(getNodeLayout(node)) ||
+      this.#matchesBlockSelector(node)
+    ) {
+      return false;
+    }
+
+    let hasKeptDescendant = false;
+    const walk = (parent) => {
+      for (const child of parent.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          if (child.textContent.trim()) return false;
+          continue;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE || isInlineHidden(child)) {
+          continue;
+        }
+        const role = this.#getContentRole(child);
+        if (role === "skip") continue;
+        if (role === "keep") {
+          hasKeptDescendant = true;
+          continue;
+        }
+        if (
+          Translator.TAGS.BREAK_LINE.has(child.tagName?.toUpperCase()) ||
+          this.#isBlockNode(child)
+        ) {
+          return false;
+        }
+        if (!walk(child)) return false;
+      }
+      return true;
+    };
+
+    return walk(node) && hasKeptDescendant;
+  }
+
+  // 判断序列化后的文本在去除富文本包装标签和替换占位符后是否已无待翻译文本
+  // （若包含本地术语替换占位符则保留，确保术语译文仍能正常渲染）
+  #isPlaceholderOnlyText(text, placeholderMap, placeholderConfig) {
+    if (typeof text !== "string" || !placeholderConfig) return false;
+    if (placeholderMap) {
+      for (const value of placeholderMap.values()) {
+        if (
+          typeof value === "string" &&
+          value.includes(Translator.KISS_CLASS.term)
+        ) {
+          return false;
+        }
+      }
+    }
+    const { startDelimiter, endDelimiter, openRegex, closeRegex } =
+      placeholderConfig;
+    const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const replaceRegex = new RegExp(
+      `${escapeRegex(startDelimiter)}\\d+${escapeRegex(endDelimiter)}`,
+      "g"
+    );
+    const stripped = text
+      .replace(openRegex, "")
+      .replace(closeRegex, "")
+      .replace(replaceRegex, "")
+      .trim();
+    return stripped.length === 0;
+  }
+
   // 过滤文本
   #isInvalidText(text) {
     if (typeof text !== "string") {
@@ -3916,7 +3993,16 @@ export class Translator {
         terminology,
         placeholderConfig
       );
-      if (this.#isInvalidText(processedString)) return;
+      if (
+        this.#isInvalidText(processedString) ||
+        (placeholderMap.size > 0 &&
+          this.#isPlaceholderOnlyText(
+            processedString,
+            placeholderMap,
+            placeholderConfig
+          ))
+      )
+        return;
 
       wrapper = document.createElement(this.#translationTagName);
       wrapper.className = `${Translator.KISS_CLASS.warpper} notranslate`;
@@ -4508,7 +4594,7 @@ overflow-wrap: anywhere !important;`;
     if (!Translator.isElementOrFragment(node)) return;
     if (this.#hoverBubbleTarget === node && this.#hoverBubbleNode) return;
 
-    const text = this.#getSourceText(node);
+    const text = this.#getBubbleSourceText(node);
     if (this.#isInvalidText(text)) {
       this.#hideHoverBubble();
       return;
@@ -4609,6 +4695,7 @@ overflow-wrap: anywhere !important;`;
     let wrapCounter = 0; // <tagn>
     const placeholderMap = new Map();
     const { startDelimiter, endDelimiter } = placeholderConfig;
+    const newlinePreserveCache = new Map();
 
     const pushReplace = (html) => {
       replaceCounter++;
@@ -4628,7 +4715,7 @@ overflow-wrap: anywhere !important;`;
 
       // 文本节点
       if (node.nodeType === Node.TEXT_NODE) {
-        let text = node.textContent;
+        let text = normalizeRenderedTextNode(node, newlinePreserveCache);
 
         // 专业术语替换：matcher 一次物化（热路径零编译），applyTermReplace 内部重置 lastIndex
         if (termMatcher) {
@@ -4674,7 +4761,8 @@ overflow-wrap: anywhere !important;`;
           ).join("");
         }
 
-        const keptInline = contentRole === "keep";
+        const keptInline =
+          contentRole === "keep" || this.#isKeptOnlyInlineLink(node);
 
         if (
           (this.#rule.hasRichText === "true" &&
@@ -5479,7 +5567,6 @@ overflow-wrap: anywhere !important;`;
     this.#rootNodes.clear();
     this.#favoriteHighlightScopes.clear();
     this.#favoriteSourceGroups = new WeakMap();
-    this.#touchCandidates.clear();
     this.#observedNodes = new WeakSet();
     this.#translationNodes = new WeakMap();
     this.#processedNodes = new WeakMap();

@@ -3,7 +3,7 @@
     "message": "KISS Translator"
   },
   "app_description": {
-    "message": "Web sayfalarını, seçili metni ve video altyazılarını destekleyen minimalist iki dilli çeviri uzantısı."
+    "message": "Web sayfaları, YouTube altyazıları, PDF/EPUB, ekran görüntüsü ve çevrimdışı yerel yapay zeka için açık kaynaklı çevirmen."
   },
   "translate_selection": {
     "message": "\"%s\" ifadesini çevir"
@@ -32,7 +32,7 @@
   "image_screenshot_command": {
     "message": "Ekran Görüntüsü Çevirisi"
   },
-  "image_screenshot": {
-    "message": "Ekran Görüntüsü Çevirisi"
+  "translate_image": {
+    "message": "Görseli çevir"
   }
 }

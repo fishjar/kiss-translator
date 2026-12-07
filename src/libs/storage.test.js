@@ -11,6 +11,7 @@ const {
   STOKEY_SETTING_BACKUP_V1_BEFORE_V2,
   STOKEY_RULES,
   STOKEY_RULES_IGNORE_MIGRATED,
+  STOKEY_RULES_KEEP_CODE_LINK_MIGRATED,
   DEFAULT_IGNORE_SELECTOR,
   DEFAULT_KEEP_SELECTOR,
   STOKEY_SYNC,
@@ -289,6 +290,33 @@ describe("settings storage migration", () => {
         expect(readStoredJson(STOKEY_RULES)[0][field]).toContain(".repaired");
       }
     );
+
+    test("removes legacy a:has(code) from global keepSelector once while preserving custom rules and later edits", async () => {
+      const site = { pattern: "example.com", keepSelector: "a:has(code)" };
+      const globalRule = {
+        pattern: "*",
+        ignoreSelector: DEFAULT_IGNORE_SELECTOR,
+        keepSelector: "code, cite, math, .math, a:has(code), .MathJax",
+      };
+      localStorage.setItem(STOKEY_RULES, JSON.stringify([globalRule, site]));
+      localStorage.setItem(STOKEY_RULES_IGNORE_MIGRATED, JSON.stringify(true));
+
+      expect(await runDataMigration()).toBe(true);
+      const migrated = readStoredJson(STOKEY_RULES);
+      expect(migrated[0].keepSelector).toBe(
+        "code, cite, math, .math, .MathJax"
+      );
+      expect(migrated[1]).toEqual(site);
+      expect(readStoredJson(STOKEY_RULES_KEEP_CODE_LINK_MIGRATED)).toBe(true);
+
+      // Re-adding a:has(code) manually after migration must not be undone.
+      migrated[0].keepSelector = "code, a:has(code)";
+      localStorage.setItem(STOKEY_RULES, JSON.stringify(migrated));
+      expect(await runDataMigration()).toBe(true);
+      expect(readStoredJson(STOKEY_RULES)[0].keepSelector).toBe(
+        "code, a:has(code)"
+      );
+    });
   });
 
   test.each([
@@ -634,7 +662,7 @@ describe("settings storage migration", () => {
   );
 
   test("fills in new mouse hover hold defaults without overriding stored choices", async () => {
-    // 旧版本升级上来的设置：mouseHoverSetting 里没有本轮新增的键
+    // 旧版本升级上来的设置：mouseHoverSetting 里没有新增的悬停键
     window.localStorage.setItem(
       STOKEY_SETTING,
       JSON.stringify({
@@ -968,5 +996,66 @@ describe("settings storage migration", () => {
     expect(globalThis.GM_getValue).toHaveBeenCalledWith("legacy-gm-key");
     expect(globalThis.GM_deleteValue).toHaveBeenCalledWith("legacy-gm-key");
     expect(stored.has("legacy-gm-key")).toBe(false);
+  });
+});
+
+describe("stored icon appearance normalization", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  test("missing icon appearance keys resolve to the lucide defaults", () => {
+    const normalized = normalizeStoredSetting({
+      version: CURRENT_SETTINGS_VERSION,
+    });
+    expect(normalized.iconStyle).toBe("lucide");
+    expect(normalized.iconColor).toBe("#90b2ba");
+  });
+
+  test("invalid iconStyle and iconColor values fall back to the lucide defaults", () => {
+    const normalized = normalizeStoredSetting({
+      version: CURRENT_SETTINGS_VERSION,
+      iconStyle: "nope",
+      iconColor: "nope",
+    });
+    expect(normalized.iconStyle).toBe("lucide");
+    expect(normalized.iconColor).toBe("#90b2ba");
+  });
+
+  test("legacy stored md3 migrates to the lucide default", () => {
+    const normalized = normalizeStoredSetting({
+      version: CURRENT_SETTINGS_VERSION,
+      iconStyle: "md3",
+    });
+    expect(normalized.iconStyle).toBe("lucide");
+  });
+
+  test("a valid mui style is kept and hex colors are canonicalized", () => {
+    const normalized = normalizeStoredSetting({
+      version: CURRENT_SETTINGS_VERSION,
+      iconStyle: "mui",
+      iconColor: " #90B2BA ",
+    });
+    expect(normalized.iconStyle).toBe("mui");
+    expect(normalized.iconColor).toBe("#90b2ba");
+  });
+
+  test("storage reads normalize the persisted icon appearance", async () => {
+    window.localStorage.setItem(
+      STOKEY_SETTING,
+      JSON.stringify({
+        version: CURRENT_SETTINGS_VERSION,
+        iconStyle: "",
+        iconColor: "#fff",
+      })
+    );
+    const setting = await getSettingWithDefault();
+    expect(setting.iconStyle).toBe("lucide");
+    expect(setting.iconColor).toBe("#90b2ba");
+  });
+
+  test("a null stored setting resolves to the lucide defaults", () => {
+    const normalized = normalizeStoredSetting(null);
+    expect(normalized.iconStyle).toBe("lucide");
   });
 });

@@ -49,6 +49,7 @@ import {
   MSG_GET_FRAME_ID,
   MSG_VALIDATE_DOCUMENT,
   MSG_IMAGE_SCREENSHOT,
+  MSG_TRANSLATE_IMAGE,
 } from "../config/msg";
 
 /**
@@ -101,6 +102,7 @@ export default class TranslatorManager {
   #storageChangeHandler = null;
   #storageChanges = null;
   #storageRevision = 0;
+  #contextMenuImage = null;
 
   // 运行期子模块实例。它们可能挂载 DOM，因此随 restart 销毁并重建。
   _translator = null;
@@ -244,6 +246,11 @@ export default class TranslatorManager {
       window.removeEventListener("message", this.#innerMessageHandler);
     } else {
       browser.runtime.onMessage.removeListener(this.#browserMessageHandler);
+      window.removeEventListener(
+        "contextmenu",
+        this.#rememberContextMenuImage,
+        true
+      );
       if (this.#isIframe) {
         window.removeEventListener("message", this.#innerMessageHandler);
       }
@@ -346,6 +353,7 @@ export default class TranslatorManager {
    * restart 只调用本方法，避免重复注册全局入口。
    */
   #destroyRuntimeModules() {
+    this.#contextMenuImage = null;
     this._ruleEditorManager?.destroy();
     this._ruleEditorManager = null;
     this._popupManager?.destroy();
@@ -654,6 +662,13 @@ export default class TranslatorManager {
       window.addEventListener("message", this.#innerMessageHandler);
     } else {
       browser.runtime.onMessage.addListener(this.#browserMessageHandler);
+      if (!this.#transboxOnly) {
+        window.addEventListener(
+          "contextmenu",
+          this.#rememberContextMenuImage,
+          true
+        );
+      }
       if (this.#isIframe) {
         window.addEventListener("message", this.#innerMessageHandler);
       }
@@ -661,6 +676,17 @@ export default class TranslatorManager {
 
     window.addEventListener(EVENT_KISS_TRANSLATOR, this.#windowMessageHandler);
   }
+
+  #rememberContextMenuImage = (event) => {
+    if (!event.isTrusted) return;
+    // 浏览器回传图片 URL，但同一页面可能有多张图共用 URL，因此记录实际点击的元素。
+    const image = event
+      .composedPath()
+      .find((node) => node instanceof HTMLImageElement);
+    this.#contextMenuImage = image
+      ? { image, srcUrl: image.currentSrc || image.src }
+      : null;
+  };
 
   /** Keep the active document's API list current without recreating its UI. */
   #setupStorageListener() {
@@ -1141,6 +1167,26 @@ export default class TranslatorManager {
       case MSG_IMAGE_SCREENSHOT:
         this._imageTranslateManager?.startScreenshot();
         break;
+      case MSG_TRANSLATE_IMAGE: {
+        if (!fromExt || this.#transboxOnly) break;
+        const target = this.#contextMenuImage;
+        this.#contextMenuImage = null;
+        if (
+          !target?.image.isConnected ||
+          args?.srcUrl !== target.srcUrl ||
+          (target.image.currentSrc || target.image.src) !== target.srcUrl
+        ) {
+          break;
+        }
+        // 子 frame 仅在显式翻译图片时创建弹窗，不启动悬停按钮或截图框选。
+        this._imageTranslateManager ??= new ImageTranslateManager({
+          setting: this.#cloneConfig(this._translator.setting),
+          rule: this.#cloneConfig(this._translator.rule),
+          isIframe: this.#isIframe,
+        });
+        this._imageTranslateManager.openImage(target.image, "all");
+        break;
+      }
       case MSG_TRANSBOX_TOGGLE:
         if (typeof args?.enabled === "boolean") {
           args.enabled

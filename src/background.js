@@ -48,7 +48,9 @@ import {
   MSG_GET_FRAME_ID,
   MSG_VALIDATE_DOCUMENT,
   CMD_IMAGE_SCREENSHOT,
+  CMD_TRANSLATE_IMAGE,
   MSG_IMAGE_SCREENSHOT,
+  MSG_TRANSLATE_IMAGE,
   MSG_CAPTURE_VISIBLE_TAB,
   MSG_SCREENSHOT_SUPPORT,
   MSG_IMAGE_TRANSLATE_EXECUTE,
@@ -66,7 +68,7 @@ import { fetchHandle, fetchStreamNative } from "./libs/fetch";
 import { handleFetchPort } from "./libs/requestPort";
 import { PORT_FETCH } from "./config/msg";
 import { tryClearCaches, getHttpCache, putHttpCache } from "./libs/cache";
-import { sendTabMsg } from "./libs/msg";
+import { sendTabMsg, sendTopFrameMsg } from "./libs/msg";
 import { trySyncAllSubRules } from "./libs/subRules";
 import { saveRule } from "./libs/rules";
 import { getCurTabId } from "./libs/msg";
@@ -512,9 +514,14 @@ async function addContextMenus(contextMenuType = 1) {
     logger.child("background").info("remove contextMenus", err);
   }
 
+  const imageMenu = {
+    id: CMD_TRANSLATE_IMAGE,
+    title: browser.i18n.getMessage("translate_image"),
+    contexts: ["image"],
+  };
   switch (contextMenuType) {
     case 1:
-      // 简易模式：仅提供“双语对照翻译”与“翻译所选文本”，不添加截图翻译以避免 Chrome 自动折叠为二级菜单
+      // 简易模式按右键目标提供单项命令，避免截图翻译与其他命令同时可见而自动折叠。
       browser.contextMenus.create({
         id: CMD_TOGGLE_TRANSLATE,
         title: browser.i18n.getMessage("toggle_translate"),
@@ -525,45 +532,72 @@ async function addContextMenus(contextMenuType = 1) {
         title: browser.i18n.getMessage("translate_selection"),
         contexts: ["selection"],
       });
+      browser.contextMenus.create(imageMenu);
       break;
-    case 2:
-      // 完整模式：额外提供“仅显示翻译”、样式切换、打开独立翻译面板以及进入选项设置页
+    case 2: {
+      const parentId = "translation_menu";
+      const pageContexts = ["page", "selection"];
+      const webpageContexts = [
+        ...pageContexts,
+        "frame",
+        "link",
+        "editable",
+        "image",
+        "video",
+        "audio",
+      ];
+      // 截图可从任意网页目标发起。即使它是唯一可见项，也保留显式父菜单。
+      browser.contextMenus.create({
+        id: parentId,
+        title: browser.i18n.getMessage("app_name"),
+        contexts: webpageContexts,
+      });
       browser.contextMenus.create({
         id: CMD_TOGGLE_TRANSLATE,
+        parentId,
         title: browser.i18n.getMessage("toggle_translate"),
-        contexts: ["page", "selection"],
+        contexts: pageContexts,
       });
       browser.contextMenus.create({
         id: CMD_TOGGLE_TRANSLATE_ONLY,
+        parentId,
         title: browser.i18n.getMessage("toggle_translate_only"),
-        contexts: ["page", "selection"],
+        contexts: pageContexts,
       });
       browser.contextMenus.create({
         id: CMD_TOGGLE_STYLE,
+        parentId,
         title: browser.i18n.getMessage("toggle_style"),
-        contexts: ["page", "selection"],
+        contexts: pageContexts,
       });
       browser.contextMenus.create({
         id: CMD_OPEN_TRANBOX,
+        parentId,
         title: browser.i18n.getMessage("open_tranbox"),
-        contexts: ["page", "selection"],
+        contexts: pageContexts,
       });
+      browser.contextMenus.create({ ...imageMenu, parentId });
       browser.contextMenus.create({
         id: CMD_IMAGE_SCREENSHOT,
-        title: browser.i18n.getMessage("image_screenshot") || "截图翻译",
-        contexts: ["page", "selection", "image"],
+        parentId,
+        title:
+          browser.i18n.getMessage("image_screenshot_command") || "截图翻译",
+        contexts: webpageContexts,
       });
       browser.contextMenus.create({
         id: "options_separator",
+        parentId,
         type: "separator",
-        contexts: ["page", "selection"],
+        contexts: pageContexts,
       });
       browser.contextMenus.create({
         id: CMD_OPEN_OPTIONS,
+        parentId,
         title: browser.i18n.getMessage("open_options"),
-        contexts: ["page", "selection"],
+        contexts: pageContexts,
       });
       break;
+    }
     default:
   }
 }
@@ -927,7 +961,7 @@ browser.commands?.onCommand?.addListener?.((command) => {
  * 触发时，通过 Chrome 消息管道将对应指令转发给用户所点击页面的前台 Content Script。
  */
 browser?.contextMenus?.onClicked?.addListener?.(
-  ({ menuItemId, selectionText }) => {
+  ({ menuItemId, selectionText, frameId = 0, srcUrl }, tab) => {
     switch (menuItemId) {
       case CMD_TOGGLE_TRANSLATE:
         sendTabMsg(MSG_TRANS_TOGGLE);
@@ -948,7 +982,12 @@ browser?.contextMenus?.onClicked?.addListener?.(
         openOptionsPage();
         break;
       case CMD_IMAGE_SCREENSHOT:
-        sendTabMsg(MSG_IMAGE_SCREENSHOT);
+        if (tab?.id != null) sendTopFrameMsg(MSG_IMAGE_SCREENSHOT, {}, tab.id);
+        break;
+      case CMD_TRANSLATE_IMAGE:
+        if (tab?.id != null && srcUrl) {
+          sendTabMsg(MSG_TRANSLATE_IMAGE, { srcUrl }, { frameId }, tab.id);
+        }
         break;
       default:
     }
