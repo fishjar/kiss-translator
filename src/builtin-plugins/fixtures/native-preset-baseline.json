@@ -1,7 +1,7 @@
 {
   "capturedAt": "2026-10-20",
-  "presetCount": 35,
-  "sha256": "0a00f7e992c8e6d3fbedd9b50d5de35ce0f171d51debeff4cc6bb7935b944edd",
+  "presetCount": 36,
+  "sha256": "3495aecb3b432f15cecbb715ae8253729b26455f333464e0b90770da8e0ffabc",
   "purpose": "Compiled defaults after removing unreleased root capability tags; main-branch settings and language mappings remain protected.",
-  "languageMappingsSha256": "836c77816a25bdf47bfc6593b74f99ccc89e3d42341847972a87a45b1e52b485"
+  "languageMappingsSha256": "3ff10f90867d01606d531de95a38606562a85728b1d280167a0e9082a54b9ce9"
 }

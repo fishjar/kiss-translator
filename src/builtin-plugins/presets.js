@@ -35,6 +35,7 @@ import {
   OPT_TRANS_OPENROUTER,
   OPT_TRANS_ORCAROUTER,
   OPT_TRANS_REQUESTY,
+  OPT_TRANS_OPENDESIGNGO,
   OPT_TRANS_CUSTOMIZE,
 } from "../config/apiConstants";
 
@@ -227,6 +228,12 @@ export const NATIVE_PRESET_OVERRIDES = {
     url: "https://router.requesty.ai/v1/chat/completions",
     modelListUrl: "https://router.requesty.ai/v1/models",
     model: "openai/gpt-6-luna",
+    ...defaultAiApiOpts,
+  },
+  [OPT_TRANS_OPENDESIGNGO]: {
+    url: "https://amr-link.open-design.ai/v1/chat/completions",
+    modelListUrl: "https://amr-link.open-design.ai/v1/models",
+    model: "deepseek-v4.1-flash",
     ...defaultAiApiOpts,
   },
   [OPT_TRANS_CUSTOMIZE]: {

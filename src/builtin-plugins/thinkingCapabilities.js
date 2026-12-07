@@ -16,6 +16,7 @@ import {
   OPT_TRANS_OPENROUTER,
   OPT_TRANS_ORCAROUTER,
   OPT_TRANS_REQUESTY,
+  OPT_TRANS_OPENDESIGNGO,
 } from "../config/apiConstants";
 
 // Compiled vendor/model metadata shared by request adapters and settings.
@@ -564,6 +565,10 @@ export const THINKING_API_REGISTRY = {
     resolveCapability: ({ model }) => getOpenAIThinkingCapability(model),
   },
   [OPT_TRANS_REQUESTY]: {
+    adapter: "openai",
+    resolveCapability: ({ model }) => getOpenAIThinkingCapability(model),
+  },
+  [OPT_TRANS_OPENDESIGNGO]: {
     adapter: "openai",
     resolveCapability: ({ model }) => getOpenAIThinkingCapability(model),
   },

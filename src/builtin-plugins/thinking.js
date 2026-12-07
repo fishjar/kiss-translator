@@ -14,6 +14,7 @@ import {
   OPT_TRANS_APIMART,
   OPT_TRANS_ORCAROUTER,
   OPT_TRANS_REQUESTY,
+  OPT_TRANS_OPENDESIGNGO,
   OPT_TRANS_OPENROUTER,
   OPT_TRANS_XIAOMIMIMO,
   OPT_TRANS_OPENCODEGO,
@@ -161,6 +162,7 @@ const applyThinkingParameters = (body, options) => {
       OPT_TRANS_APIMART,
       OPT_TRANS_ORCAROUTER,
       OPT_TRANS_REQUESTY,
+      OPT_TRANS_OPENDESIGNGO,
       OPT_TRANS_OPENROUTER,
     ].includes(options.apiType) &&
     rejectsOpenAISampling(options.model, effort)

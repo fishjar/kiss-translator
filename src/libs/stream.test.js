@@ -24,6 +24,7 @@ import {
   OPT_TRANS_GEMINI,
   OPT_TRANS_ORCAROUTER,
   OPT_TRANS_REQUESTY,
+  OPT_TRANS_OPENDESIGNGO,
 } from "../config";
 
 describe("createRealtimeStreamParser", () => {
@@ -224,6 +225,16 @@ describe("getStreamDelta", () => {
 
     expect(getStreamDelta(chunk, OPT_TRANS_REQUESTY)).toBe("敏");
     expect(getStreamDelta({ choices: [] }, OPT_TRANS_REQUESTY)).toBe("");
+  });
+
+  test("extracts OpenDesignGo as an OpenAI-compatible stream", () => {
+    const chunk = {
+      choices: [{ delta: { content: "敏" }, finish_reason: null, index: 0 }],
+      object: "chat.completion.chunk",
+    };
+
+    expect(getStreamDelta(chunk, OPT_TRANS_OPENDESIGNGO)).toBe("敏");
+    expect(getStreamDelta({ choices: [] }, OPT_TRANS_OPENDESIGNGO)).toBe("");
   });
 
   test("extracts only text step deltas from Gemini interactions", () => {
