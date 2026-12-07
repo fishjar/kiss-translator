@@ -314,6 +314,7 @@ export class Translator {
   #glossary = {}; // AI词典
   #blockSelectorInvalid = false; // 自定义块级选择器是否已确认无效
   #ignoreSelectorInvalid = false; // 自定义忽略选择器是否已确认无效
+  #validatedIgnoreSelector = null; // 最近一次通过预检的自定义忽略选择器缓存
   #textClass = {}; // 译文样式class
   #textSheet = null; // CSSStyleSheet 实例（Firefox 内容脚本中不可用时为 null）
   #textStylesRaw = ""; // 原始 CSS 文本（Firefox adoptedStyleSheets 回退备用）
@@ -592,7 +593,7 @@ export class Translator {
       const element = document.elementFromPoint(x, y);
       let anchor = this.#normalizeViewportAnchor(element);
       // Descendants of removed or hidden originals are unstable anchors too.
-      for (let node = anchor; node; ) {
+      for (let node = anchor; node;) {
         const parent = node.parentElement || node.getRootNode?.()?.host || null;
         if (excludedElements?.has(node)) anchor = parent;
         node = parent;
@@ -684,20 +685,29 @@ export class Translator {
     return selectors.join(", ");
   }
 
-  // 预检用户自定义 ignoreSelector：畸形选择器首次命中时置闩锁并单次告警，剔除用户串以保证内置忽略与扫描链路正常继续
+  // 预检用户自定义 ignoreSelector：畸形选择器首次命中时置闩锁并单次告警，通过预检的字符串做单槽缓存避免热路径重复 probe.matches
   #isValidIgnoreSelector(selector, rule = this.#rule) {
-    if (rule === this.#rule && this.#ignoreSelectorInvalid) {
-      return false;
+    if (rule === this.#rule) {
+      if (this.#ignoreSelectorInvalid) {
+        return false;
+      }
+      if (this.#validatedIgnoreSelector === selector) {
+        return true;
+      }
     }
 
     try {
       const probe =
         document?.documentElement ?? document?.createElement?.("div");
       probe?.matches?.(selector);
+      if (rule === this.#rule) {
+        this.#validatedIgnoreSelector = selector;
+      }
       return true;
     } catch (err) {
       if (rule === this.#rule) {
         this.#ignoreSelectorInvalid = true;
+        this.#validatedIgnoreSelector = null;
       }
       logger.child("translator").warn("invalid ignoreSelector", err);
       return false;
@@ -3572,7 +3582,7 @@ export class Translator {
     if (this.#rule.autoScan === "true") return this.#isBlockNode(node);
     return Boolean(
       node.matches?.(this.#rule.selector) ||
-        node.querySelector?.(this.#rule.selector)
+      node.querySelector?.(this.#rule.selector)
     );
   }
 
@@ -5984,11 +5994,15 @@ overflow-wrap: anywhere !important;`;
     }
     const oldTransAllnow = apiState.oldTransAllnow ?? this.#transAllnow;
     const oldRootMargin = apiState.oldRootMargin ?? this.#rootMargin;
+    let ignoreSelectorChanged = false;
     for (const key in newRule) {
       if (
         Object.prototype.hasOwnProperty.call(this.#rule, key) &&
         this.#rule[key] !== newRule[key]
       ) {
+        if (key === "ignoreSelector") {
+          ignoreSelectorChanged = true;
+        }
         this.#rule[key] = newRule[key];
         if (
           key === "autoScan" ||
@@ -6011,7 +6025,10 @@ overflow-wrap: anywhere !important;`;
     // 配置变更时清空正则缓存
     this.#placeholderCache = null;
     this.#blockSelectorInvalid = false;
-    this.#ignoreSelectorInvalid = false;
+    if (ignoreSelectorChanged) {
+      this.#ignoreSelectorInvalid = false;
+      this.#validatedIgnoreSelector = null;
+    }
 
     if (
       !newRule.terminologySources &&
