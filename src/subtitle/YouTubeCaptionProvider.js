@@ -523,6 +523,11 @@ export class YouTubeCaptionProvider {
     if (cc !== this.#boundCc) {
       this.#boundCc = cc;
       this.#lastCc = cc?.getAttribute("aria-pressed") === "true";
+      // 视频载入时原生字幕处于关闭状态：只要没有配置 ASR 服务，就先不启动翻译，
+      // 等用户打开 CC 后再开始，否则 CC 关闭的视频也会显示译文（#1450）。
+      // 配置了 ASR 时保持原行为，字幕源仍需抓取供 ASR 等待期间展示。
+      if (!this.#asr && cc?.getAttribute("aria-pressed") === "false")
+        this.#ccBlocked = true;
       if (cc) this.#observeYtSubtitleState(cc);
     }
     if (this.#setting.autoTranslate && !this.#ccBlocked)

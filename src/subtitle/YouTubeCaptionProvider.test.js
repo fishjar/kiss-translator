@@ -1429,6 +1429,20 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(mockAcquire).toHaveBeenCalledTimes(2);
   });
 
+  test("does not translate while YouTube CC is off at startup and starts once CC is turned on", async () => {
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="false"></button></div></div>';
+    create();
+    await act(async () => flushPromises());
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("idle");
+    const cc = document.querySelector(".ytp-subtitles-button");
+    cc.setAttribute("aria-pressed", "true");
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(props().acquisition.phase).toBe("ready");
+  });
+
   test("YouTube changing CC during track initialization is not treated as a user stop", async () => {
     create();
     await act(async () => flushPromises());
