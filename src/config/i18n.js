@@ -13,6 +13,7 @@ import { SETTINGS_I18N } from "./locales/settings";
 import { ASR_I18N } from "./locales/asr";
 import { IMAGE_TRANSLATE_I18N } from "./locales/imageTranslate";
 import { RU_I18N } from "./i18n.ru";
+import { AR_I18N } from "./i18n.ar";
 
 export const UI_LANGS = [
   ["en", "English"],
@@ -23,6 +24,7 @@ export const UI_LANGS = [
   ["tr", "Türkçe"],
   ["vi", "Tiếng Việt"],
   ["ru", "Русский"],
+  ["ar", "العربية"],
 ];
 
 export const I18N = {
@@ -6648,11 +6650,19 @@ Object.keys(I18N).forEach((key) => {
   I18N[key].ru = RU_I18N[key] ?? I18N[key].ru ?? I18N[key].en;
 });
 
+// Merge Arabic translations the same way. Keys without an Arabic string fall back to English.
+Object.keys(I18N).forEach((key) => {
+  I18N[key].ar = AR_I18N[key] ?? I18N[key].ar ?? I18N[key].en;
+});
+
 export function registerI18n(dict) {
   if (!dict) return;
   for (const [key, val] of Object.entries(dict)) {
     if (val && !val.ru) {
       val.ru = RU_I18N[key] ?? val.en;
+    }
+    if (val && !val.ar) {
+      val.ar = AR_I18N[key] ?? val.en;
     }
   }
   Object.assign(I18N, dict);
