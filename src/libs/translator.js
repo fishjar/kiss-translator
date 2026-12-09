@@ -101,6 +101,41 @@ const MOUSE_HOLD_MOVING_FLOOR = 3;
  */
 // Only wrappers created by this runtime are trusted across instance recreation.
 const touchTranslationOwners = new WeakMap();
+const translatedLinkSources = new WeakMap();
+
+function forwardTranslatedLinkClick(event) {
+  if (
+    event.defaultPrevented ||
+    !event.cancelable ||
+    event.button !== 0 ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return;
+  }
+
+  const link = event.target.closest?.("a[href]");
+  const source = translatedLinkSources.get(link);
+  const host = event.currentTarget.parentNode?.parentNode;
+  if (
+    !source?.isConnected ||
+    !host?.contains(source) ||
+    source.href !== link.href ||
+    (source.protocol !== "http:" && source.protocol !== "https:") ||
+    source.hasAttribute("download") ||
+    (source.target && source.target.toLowerCase() !== "_self")
+  ) {
+    return;
+  }
+
+  // Let the original click reach site delegates without a second click
+  // bubbling through them from the translated copy.
+  event.preventDefault();
+  event.stopPropagation();
+  source.click();
+}
 
 function getRuntimeApiSettings(api) {
   if (!api) return api;
@@ -3987,12 +4022,13 @@ export class Translator {
         (options.valid && !options.valid())
       )
         return;
-      const [processedString, placeholderMap] = this.#serializeForTranslation(
-        nodes,
-        termsStyle,
-        terminology,
-        placeholderConfig
-      );
+      const [processedString, placeholderMap, sourceLinks] =
+        this.#serializeForTranslation(
+          nodes,
+          termsStyle,
+          terminology,
+          placeholderConfig
+        );
       if (
         this.#isInvalidText(processedString) ||
         (placeholderMap.size > 0 &&
@@ -4011,6 +4047,9 @@ export class Translator {
       const inner = document.createElement(transTag);
       inner.lang = toLang;
       inner.className = `${Translator.KISS_CLASS.inner} ${this.#textClass[textStyle] || ""}`;
+      if (sourceLinks.length) {
+        inner.addEventListener("click", forwardTranslatedLinkClick, true);
+      }
       if (textExtStyle?.trim()) {
         inner.style.cssText = textExtStyle; // 附加内联样式
       }
@@ -4082,6 +4121,16 @@ export class Translator {
           selectedApi.apiType
         );
         inner.innerHTML = trustedTypesHelper.createHTML(html);
+        if (sourceLinks.length) {
+          const attr = this.#linkSourceAttribute;
+          inner.querySelectorAll(`a[${attr}]`).forEach((link) => {
+            const source = sourceLinks[Number(link.getAttribute(attr))];
+            link.removeAttribute(attr);
+            if (source && link.hasAttribute("href")) {
+              translatedLinkSources.set(link, source);
+            }
+          });
+        }
         renderedText = text;
       };
 
@@ -4681,6 +4730,10 @@ overflow-wrap: anywhere !important;`;
     }
   }
 
+  get #linkSourceAttribute() {
+    return `data-${this.#eventName.toLowerCase().replace(/[^a-z0-9-]/g, "")}-link`;
+  }
+
   // 处理节点转为翻译字符串
   #serializeForTranslation(nodes, termsStyle, terminology, placeholderConfig) {
     const preserveFavoriteHighlights =
@@ -4696,6 +4749,17 @@ overflow-wrap: anywhere !important;`;
     const placeholderMap = new Map();
     const { startDelimiter, endDelimiter } = placeholderConfig;
     const newlinePreserveCache = new Map();
+    const sourceLinks = [];
+    const linkSourceAttribute = this.#linkSourceAttribute;
+    const saveSourceLink = (node) => {
+      if (node instanceof HTMLAnchorElement && node.hasAttribute("href")) {
+        return sourceLinks.push(node) - 1;
+      }
+    };
+    const markClonedLink = (source, copy) => {
+      const index = saveSourceLink(source);
+      if (index !== undefined) copy.setAttribute(linkSourceAttribute, index);
+    };
 
     const pushReplace = (html) => {
       replaceCounter++;
@@ -4771,7 +4835,7 @@ overflow-wrap: anywhere !important;`;
           // node.matches(this.#ignoreSelector) ||
           !node.textContent.trim()
         ) {
-          const serializedNode = cloneWithoutInlineHidden(node);
+          const serializedNode = cloneWithoutInlineHidden(node, markClonedLink);
           serializedNode
             .querySelectorAll(
               `${Translator.KISS_IGNORE_SELECTOR}, ${NON_CONTENT_SELECTOR}`
@@ -4818,12 +4882,19 @@ overflow-wrap: anywhere !important;`;
           const { tagName, format } = placeholderConfig;
 
           // Snapshot the shell before an asynchronous request or DOM update.
+          const attributes = Array.from(node.attributes, ({ name, value }) => [
+            name,
+            value,
+          ]);
+          const linkIndex = saveSourceLink(node);
+          if (linkIndex !== undefined) {
+            // The marker travels only in locally reconstructed HTML, including
+            // across sanitization and the final parse into the page.
+            attributes.push([linkSourceAttribute, String(linkIndex)]);
+          }
           placeholderMap.set(`TAG_${wrapCounter}`, {
             tagName: node.localName,
-            attributes: Array.from(node.attributes, ({ name, value }) => [
-              name,
-              value,
-            ]),
+            attributes,
           });
 
           // 生成占位符
@@ -4856,7 +4927,7 @@ overflow-wrap: anywhere !important;`;
     // 不能逐个 trim 文本节点，否则会破坏行内元素之间的必要空格。
     processedString = processedString.replace(/\t/g, () => pushReplace("&#9;"));
 
-    return [processedString, placeholderMap];
+    return [processedString, placeholderMap, sourceLinks];
   }
 
   // 将翻译后的文本与之前序列化时抽离的 HTML 占位符、标签和术语映射进行合并还原，恢复原网页的富文本格式与 DOM 结构

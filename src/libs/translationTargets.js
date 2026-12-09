@@ -333,7 +333,7 @@ export function getRenderedVisibleText(node, shouldSkipElement) {
   return parts.join("");
 }
 
-export function cloneWithoutInlineHidden(node) {
+export function cloneWithoutInlineHidden(node, onClone) {
   if (!node) return node;
   const clone = node.cloneNode(true);
   const stack = [[node, clone]];
@@ -343,6 +343,7 @@ export function cloneWithoutInlineHidden(node) {
       target.remove();
       continue;
     }
+    onClone?.(source, target);
     Array.from(source.childNodes).forEach((child, index) => {
       const copy = target.childNodes[index];
       stack.push([child, copy]);

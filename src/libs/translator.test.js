@@ -4247,6 +4247,85 @@ describe("Translator rule styles", () => {
     expect(requestedTexts.every((text) => text.trim())).toBe(true);
   });
 
+  describe("translated link activation", () => {
+    test("forwards reordered links with the same href to their own source nodes", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Open <a href="#topic">the topic</a> or <a href="#topic"><code>the alias</code></a>.</p></main>';
+      const root = document.getElementById("root");
+      const sources = [...root.querySelectorAll("a")];
+      const directClick = jest.fn();
+      sources[0].addEventListener("click", directClick);
+      const delegatedClick = jest.fn((event) => event.preventDefault());
+      root.addEventListener("click", delegatedClick);
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text.replace(/^Open (.*?) or (.*?)\.$/, "打开 $2 或 $1。"),
+      }));
+
+      createTranslator();
+      await flushAsync();
+
+      const inner = root.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      const [alias, topic] = inner.querySelectorAll("a");
+      expect(alias.textContent).toBe("the alias");
+      expect(topic.textContent).toBe("the topic");
+      expect(alias.getAttributeNames()).toEqual(["href"]);
+      expect(topic.getAttributeNames()).toEqual(["href"]);
+      alias.querySelector("code").click();
+      topic.click();
+      expect(delegatedClick.mock.calls.map(([event]) => event.target)).toEqual([
+        sources[1],
+        sources[0],
+      ]);
+      expect(directClick).toHaveBeenCalledTimes(1);
+    });
+
+    test("uses the native translated link when modified or the source is unavailable", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const root = document.getElementById("root");
+      const source = root.querySelector("a");
+      const events = [];
+      root.addEventListener("click", (event) => {
+        events.push([event.target, event.defaultPrevented]);
+        event.preventDefault();
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text.replace("Read", "阅读"),
+      }));
+
+      const translator = createTranslator();
+      await flushAsync();
+
+      const link = root.querySelector(`.${Translator.KISS_CLASS.inner} a`);
+      link.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+        })
+      );
+      source.setAttribute("href", "#different-details");
+      link.click();
+      source.setAttribute("href", "#details");
+
+      translator.updateRule({ transOnly: "true" });
+      await flushAsync();
+      expect(source.isConnected).toBe(false);
+      link.click();
+
+      translator.updateRule({ transOnly: "false" });
+      await flushAsync();
+      expect(source.isConnected).toBe(true);
+      link.click();
+      expect(events).toEqual([
+        [link, false],
+        [link, false],
+        [link, false],
+        [source, false],
+      ]);
+    });
+  });
+
   describe("inline preservation and configurable ignores", () => {
     test.each(["true", "false"])(
       "preserves ignored inline keep elements in autoScan=%s",
