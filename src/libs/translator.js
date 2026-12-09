@@ -102,40 +102,8 @@ const MOUSE_HOLD_MOVING_FLOOR = 3;
 // Only wrappers created by this runtime are trusted across instance recreation.
 const touchTranslationOwners = new WeakMap();
 const translatedLinkSources = new WeakMap();
-
-function forwardTranslatedLinkClick(event) {
-  if (
-    event.defaultPrevented ||
-    !event.cancelable ||
-    event.button !== 0 ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.shiftKey ||
-    event.altKey
-  ) {
-    return;
-  }
-
-  const link = event.target.closest?.("a[href]");
-  const source = translatedLinkSources.get(link);
-  const host = event.currentTarget.parentNode?.parentNode;
-  if (
-    !source?.isConnected ||
-    !host?.contains(source) ||
-    source.href !== link.href ||
-    (source.protocol !== "http:" && source.protocol !== "https:") ||
-    source.hasAttribute("download") ||
-    (source.target && source.target.toLowerCase() !== "_self")
-  ) {
-    return;
-  }
-
-  // Let the original click reach site delegates without a second click
-  // bubbling through them from the translated copy.
-  event.preventDefault();
-  event.stopPropagation();
-  source.click();
-}
+const translatedLinkOwners = new WeakMap();
+const temporarySourceMoves = new WeakMap();
 
 function getRuntimeApiSettings(api) {
   if (!api) return api;
@@ -154,6 +122,50 @@ function hasFavoriteHighlights(mode) {
 }
 
 export class Translator {
+  static #forwardTranslatedLinkClick(event) {
+    if (
+      event.defaultPrevented ||
+      !event.cancelable ||
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+
+    const link = event.target.closest?.("a[href]");
+    const source = translatedLinkSources.get(link);
+    const wrapper = event.currentTarget.parentNode;
+    const host = wrapper?.parentNode;
+    if (
+      !host?.isConnected ||
+      !source?.hasAttribute("href") ||
+      (link.protocol !== "http:" && link.protocol !== "https:") ||
+      source.hasAttribute("download") ||
+      (source.target && source.target.toLowerCase() !== "_self")
+    ) {
+      return;
+    }
+
+    const activate = () => {
+      if (!host.contains(source) || source.href !== link.href) return;
+
+      // Let site delegates handle the original click once.
+      event.preventDefault();
+      event.stopPropagation();
+      source.click();
+    };
+    if (source.isConnected) {
+      activate();
+    } else if (source.getAttribute("href") === link.getAttribute("href")) {
+      translatedLinkOwners
+        .get(wrapper)
+        ?.#activateBackedUpLink(wrapper, source, activate);
+    }
+  }
+
   // HTML 元素标签分类
   static TAGS = {
     // 强制换行标签
@@ -1562,6 +1574,15 @@ export class Translator {
 
   #isIgnoredMutation(mutation) {
     const target = mutation.target;
+    const moves = temporarySourceMoves.get(target);
+    if (
+      moves &&
+      mutation.type === "childList" &&
+      Array.from(mutation.addedNodes).every((node) => moves.added.has(node)) &&
+      Array.from(mutation.removedNodes).every((node) => moves.removed.has(node))
+    ) {
+      return true;
+    }
     return (
       this.#ignoredMutationTargets.has(target) ||
       (mutation.type === "characterData" &&
@@ -4048,7 +4069,12 @@ export class Translator {
       inner.lang = toLang;
       inner.className = `${Translator.KISS_CLASS.inner} ${this.#textClass[textStyle] || ""}`;
       if (sourceLinks.length) {
-        inner.addEventListener("click", forwardTranslatedLinkClick, true);
+        translatedLinkOwners.set(wrapper, this);
+        inner.addEventListener(
+          "click",
+          Translator.#forwardTranslatedLinkClick,
+          true
+        );
       }
       if (textExtStyle?.trim()) {
         inner.style.cssText = textExtStyle; // 附加内联样式
@@ -5252,6 +5278,50 @@ overflow-wrap: anywhere !important;`;
     );
   }
 
+  #activateBackedUpLink(wrapper, source, activate) {
+    const data = this.#translationNodes.get(wrapper);
+    const backup = this.#getTranslationBackup(wrapper);
+    if (!data?.isHide || !backup?.content.contains(source)) return;
+
+    const host = wrapper.parentNode;
+    const content = backup.content;
+    const units = Array.from(content.childNodes);
+    const pending = temporarySourceMoves.get(host);
+    const moves = pending || { added: new Set(), removed: new Set() };
+    if (!pending) temporarySourceMoves.set(host, moves);
+    units.forEach((node) => moves.added.add(node));
+
+    // Delegated listeners need the source's page ancestors during dispatch.
+    // Track only our inserts/removals so site edits in the handler are observed.
+    try {
+      if (this.#rule.transOrder === "translation-first") {
+        wrapper.after(content);
+      } else {
+        wrapper.before(content);
+      }
+      activate();
+    } finally {
+      if (!pending) queueMicrotask(() => temporarySourceMoves.delete(host));
+      if (
+        wrapper.parentNode === host &&
+        backup.parentNode === wrapper &&
+        this.#translationNodes.get(wrapper) === data
+      ) {
+        for (const node of units) {
+          if (node.parentNode !== host) continue;
+          moves.removed.add(node);
+          content.appendChild(node);
+        }
+        // A site handler may have removed or moved part of the source.
+        // Later cleanup must restore only what is still in the backup.
+        data.nodes = data.nodes.filter((node) => content.contains(node));
+        if (data.originalWrapper && !content.contains(data.originalWrapper)) {
+          data.originalWrapper = null;
+        }
+      }
+    }
+  }
+
   #getOrCreateTranslationBackup(wrapper) {
     let backup = this.#getTranslationBackup(wrapper);
     if (!backup) {
@@ -5325,6 +5395,8 @@ overflow-wrap: anywhere !important;`;
     wrappers.forEach((wrapper) => {
       if (touchTranslationOwners.has(wrapper))
         touchTranslationOwners.set(wrapper, hostNode);
+      if (translatedLinkOwners.has(wrapper))
+        translatedLinkOwners.set(wrapper, this);
       const backup = this.#getTranslationBackup(wrapper);
       const backupNodes = backup ? Array.from(backup.content.childNodes) : [];
       const hasBackupNodes = backupNodes.length > 0;
@@ -5374,6 +5446,7 @@ overflow-wrap: anywhere !important;`;
 
     this.#translationNodes.delete(el);
     touchTranslationOwners.delete(el);
+    translatedLinkOwners.delete(el);
     el.remove();
 
     this.#cleanupSourceArtifacts(parentElement);

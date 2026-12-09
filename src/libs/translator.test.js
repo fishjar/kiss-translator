@@ -4279,7 +4279,7 @@ describe("Translator rule styles", () => {
       expect(directClick).toHaveBeenCalledTimes(1);
     });
 
-    test("uses the native translated link when modified or the source is unavailable", async () => {
+    test("uses the native translated link when modified or the source href changes", async () => {
       document.body.innerHTML =
         '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
       const root = document.getElementById("root");
@@ -4293,7 +4293,7 @@ describe("Translator rule styles", () => {
         trText: text.replace("Read", "阅读"),
       }));
 
-      const translator = createTranslator();
+      createTranslator();
       await flushAsync();
 
       const link = root.querySelector(`.${Translator.KISS_CLASS.inner} a`);
@@ -4308,21 +4308,100 @@ describe("Translator rule styles", () => {
       link.click();
       source.setAttribute("href", "#details");
 
-      translator.updateRule({ transOnly: "true" });
-      await flushAsync();
-      expect(source.isConnected).toBe(false);
-      link.click();
-
-      translator.updateRule({ transOnly: "false" });
-      await flushAsync();
-      expect(source.isConnected).toBe(true);
       link.click();
       expect(events).toEqual([
         [link, false],
         [link, false],
-        [link, false],
         [source, false],
       ]);
+    });
+
+    test.each([
+      ["original-first", "false"],
+      ["translation-first", "true"],
+    ])(
+      "activates a link in translation-only mode (%s, wrapped: %s)",
+      async (transOrder, wrapOriginal) => {
+        document.body.innerHTML =
+          '<main id="root"><p>Read <a href="/details">the details</a> before continuing.</p></main>';
+        const host = document.querySelector("p");
+        const source = host.querySelector("a");
+        const events = [];
+        host.addEventListener("click", (event) => {
+          events.push([event.target, host.contains(source), source.href]);
+          event.preventDefault();
+        });
+        apiTranslate.mockImplementation(async ({ text }) => ({
+          trText: text.replace("Read", "阅读"),
+        }));
+        createTranslator({ transOnly: "true", transOrder, wrapOriginal });
+        await flushAsync();
+
+        const link = host.querySelector(`.${Translator.KISS_CLASS.inner} a`);
+        const backup = host.querySelector(
+          `template.${Translator.KISS_CLASS.backup}`
+        );
+        expect(backup.content.contains(source)).toBe(true);
+        link.click();
+        expect(events).toEqual([[source, true, link.href]]);
+        expect(backup.content.contains(source)).toBe(true);
+        expect(source.isConnected).toBe(false);
+        await flushMutations();
+        expect(apiTranslate).toHaveBeenCalledTimes(1);
+        expect(host.querySelector(`.${Translator.KISS_CLASS.inner} a`)).toBe(
+          link
+        );
+      }
+    );
+
+    test("observes source changes made by a link handler in translation-only mode", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const host = document.querySelector("p");
+      host.addEventListener("click", (event) => {
+        event.preventDefault();
+        host.append(" More details are now available.");
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text.replace("Read", "阅读"),
+      }));
+      const translator = createTranslator();
+      await flushAsync();
+
+      translator.updateRule({ transOnly: "true" });
+      await flushAsync();
+      host.querySelector(`.${Translator.KISS_CLASS.inner} a`).click();
+      await flushMutations();
+      expect(apiTranslate).toHaveBeenCalledTimes(2);
+      expect(apiTranslate.mock.calls[1][0].text).toContain(
+        "More details are now available."
+      );
+      expect(
+        host.querySelectorAll(`.${Translator.KISS_CLASS.inner}`)
+      ).toHaveLength(1);
+    });
+
+    test("leaves a source link removed by its click handler out of the backup", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const host = document.querySelector("p");
+      const source = host.querySelector("a");
+      source.addEventListener("click", (event) => {
+        event.preventDefault();
+        source.remove();
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text.replace("Read", "阅读"),
+      }));
+      const translator = createTranslator({ transOnly: "true" });
+      await flushAsync();
+
+      host.querySelector(`.${Translator.KISS_CLASS.inner} a`).click();
+      await flushMutations();
+      translator.disable();
+      expect(host.querySelector("a")).toBeNull();
+      expect(source.parentNode).toBeNull();
+      expect(host.textContent).toBe("Read  before continuing.");
     });
   });
 
