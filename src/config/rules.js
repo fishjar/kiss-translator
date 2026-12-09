@@ -208,9 +208,10 @@ const RULES_MAP = {
     autoScan: `false`,
   },
   "://twitter.com/, https://x.com/": {
-    selector: `[data-testid='tweetText'], [data-testid='twitter-article-title'], [data-testid='UserDescription'], .public-DraftStyleDefault-block, span.text-body, div.css-175oi2r.r-3pj75a div.css-175oi2r>span, div.css-175oi2r.r-3pj75a li>span, div.r-1s2bzr4>div.r-16dba41, div.r-16y2uox>div.r-1jeg54m`,
+    selector: `[data-testid='tweetText'], [data-testid='twitter-article-title'], [data-testid='UserDescription'], .public-DraftStyleDefault-block, span.text-body, div.css-175oi2r.r-3pj75a div.css-175oi2r>span, div.css-175oi2r.r-3pj75a li>span, div.r-1s2bzr4>div.r-16dba41, div.r-16y2uox>div.r-1jeg54m, article div[lang].whitespace-pre-wrap`,
     keepSelector: `img, svg, a, span:has(a), div:has(a)`,
     ignoreSelector: `[data-testid='videoPlayer'], [data-testid^='tweetTextarea']`,
+    blockSelector: `div.contents:has(article)`,
     autoScan: `false`,
     selectStyle: `-webkit-line-clamp: unset; max-height: none; height: auto;`,
     injectCss: `[data-testid='tweetPhoto'] img, [data-testid='card.layoutLarge.media'] img { --kt-image-hover: 1; }`,
