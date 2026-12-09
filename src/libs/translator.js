@@ -101,13 +101,22 @@ const MOUSE_HOLD_MOVING_FLOOR = 3;
  */
 // Only wrappers created by this runtime are trusted across instance recreation.
 const touchTranslationOwners = new WeakMap();
+const translatedLinkSources = new WeakMap();
+const temporarySourceMoves = new WeakMap();
+const TRANSLATED_LINK_EVENTS = ["click", "auxclick", "contextmenu"];
+
+function isCustomElement(node) {
+  return node.localName?.includes("-") || node.hasAttribute?.("is");
+}
 
 function getLinkBranches(sourceLinks, host) {
   const branches = new Set();
   for (const link of sourceLinks) {
+    let keepConnected = isCustomElement(host);
     for (let node = link; node && node !== host; node = node.parentElement) {
+      keepConnected ||= isCustomElement(node);
       if (node.parentNode === host) {
-        branches.add(node);
+        if (keepConnected) branches.add(node);
         break;
       }
     }
@@ -325,6 +334,8 @@ export class Translator {
   #placeholderCache = null; // 缓存正则对象
   #translationTagName = APP_LCNAME; // 翻译容器的标签名
   #eventName = ""; // 通信事件名称
+  #boundTranslatedLinkActivation = (event) =>
+    this.#handleTranslatedLinkActivation(event);
   #docInfo = {}; // 网页信息
   #terminologyWarning = null;
   #terminologyTables = [];
@@ -1171,6 +1182,7 @@ export class Translator {
     );
     document.addEventListener("mouseover", this.#boundFavoriteMouseOver);
     document.addEventListener("mouseout", this.#boundFavoriteMouseOut);
+    this.#observeTranslatedLinkActivation();
     this.#debouncedFindShadowRoot = debounce(
       this.#findAndObserveShadowRoot.bind(this),
       300
@@ -1545,6 +1557,15 @@ export class Translator {
 
   #isIgnoredMutation(mutation) {
     const target = mutation.target;
+    const moves = temporarySourceMoves.get(target);
+    if (
+      moves &&
+      mutation.type === "childList" &&
+      Array.from(mutation.addedNodes).every((node) => moves.added.has(node)) &&
+      Array.from(mutation.removedNodes).every((node) => moves.removed.has(node))
+    ) {
+      return true;
+    }
     return (
       this.#ignoredMutationTargets.has(target) ||
       (mutation.type === "characterData" &&
@@ -2900,6 +2921,7 @@ export class Translator {
   #startObserveRoot(root) {
     if (this.#rootNodes.has(root)) return;
     this.#rootNodes.add(root);
+    if (root instanceof ShadowRoot) this.#observeTranslatedLinkActivation(root);
     this.#mo.observe(root, {
       childList: true,
       subtree: true,
@@ -3071,6 +3093,7 @@ export class Translator {
     );
     document.addEventListener("mouseover", this.#boundFavoriteMouseOver);
     document.addEventListener("mouseout", this.#boundFavoriteMouseOut);
+    this.#observeTranslatedLinkActivation();
     if (state.mouseHover) this.#enableMouseHover();
     this.#syncTransOnlyRevert();
     this.#run();
@@ -4065,13 +4088,14 @@ export class Translator {
           nodes,
           termsStyle,
           terminology,
-          placeholderConfig
+          placeholderConfig,
+          isPageScan(options)
         );
-      if (sourceLinks.size && isPageScan(options)) {
+      if (sourceLinks.length) {
         const branches = getLinkBranches(sourceLinks, hostNode);
         if (branches.size) {
-          // Translate inside the original link so native clicks reach the
-          // site's listeners and the link's ancestors stay connected.
+          // Moving a custom element to the original-text backup can run its
+          // disconnectedCallback and destroy the link or its page state.
           branches.forEach((node) => this.#linkBoundaries.add(node));
           this.#translateChildGroups(nodes, hostNode, deLang, options);
           return;
@@ -4183,6 +4207,16 @@ export class Translator {
         inner.innerHTML = trustedTypesHelper.createHTML(
           `${leadingSpace}${html}${trailingSpace}`
         );
+        if (sourceLinks.length) {
+          const attribute = this.#linkSourceAttribute;
+          inner.querySelectorAll(`a[${attribute}]`).forEach((link) => {
+            const source = sourceLinks[Number(link.getAttribute(attribute))];
+            link.removeAttribute(attribute);
+            if (source && link.hasAttribute("href")) {
+              translatedLinkSources.set(link, source);
+            }
+          });
+        }
         renderedText = text;
       };
 
@@ -4782,8 +4816,18 @@ overflow-wrap: anywhere !important;`;
     }
   }
 
+  get #linkSourceAttribute() {
+    return `data-${this.#eventName.toLowerCase().replace(/[^a-z0-9-]/g, "")}-link`;
+  }
+
   // 处理节点转为翻译字符串
-  #serializeForTranslation(nodes, termsStyle, terminology, placeholderConfig) {
+  #serializeForTranslation(
+    nodes,
+    termsStyle,
+    terminology,
+    placeholderConfig,
+    preserveLinks
+  ) {
     const preserveFavoriteHighlights =
       this.#rule.highlightWords === OPT_HIGHLIGHT_WORDS_BOTH &&
       this.#rule.hasRichText === "true";
@@ -4797,10 +4841,16 @@ overflow-wrap: anywhere !important;`;
     const placeholderMap = new Map();
     const { startDelimiter, endDelimiter } = placeholderConfig;
     const newlinePreserveCache = new Map();
-    const sourceLinks = new Set();
-    const saveSourceLink = (node) => {
-      if (node instanceof HTMLAnchorElement && node.hasAttribute("href")) {
-        sourceLinks.add(node);
+    const sourceLinks = [];
+    const linkSourceAttribute = this.#linkSourceAttribute;
+    const markClonedLink = (source, clone) => {
+      if (
+        preserveLinks &&
+        source instanceof HTMLAnchorElement &&
+        source.hasAttribute("href")
+      ) {
+        clone.setAttribute(linkSourceAttribute, sourceLinks.length);
+        sourceLinks.push(source);
       }
     };
 
@@ -4847,7 +4897,10 @@ overflow-wrap: anywhere !important;`;
       if (node.nodeType === Node.ELEMENT_NODE) {
         const contentRole = this.#getContentRole(node);
         if (contentRole === "skip") return "";
-        saveSourceLink(node);
+        const preserveLink =
+          preserveLinks &&
+          node instanceof HTMLAnchorElement &&
+          node.hasAttribute("href");
 
         // Atomic inline boxes share the surrounding sentence, but their inner
         // layout must survive reconstruction (e.g. Google's counter-flips).
@@ -4879,7 +4932,7 @@ overflow-wrap: anywhere !important;`;
           // node.matches(this.#ignoreSelector) ||
           !node.textContent.trim()
         ) {
-          const serializedNode = cloneWithoutInlineHidden(node, saveSourceLink);
+          const serializedNode = cloneWithoutInlineHidden(node, markClonedLink);
           serializedNode
             .querySelectorAll(
               `${Translator.KISS_IGNORE_SELECTOR}, ${NON_CONTENT_SELECTOR}`
@@ -4918,9 +4971,10 @@ overflow-wrap: anywhere !important;`;
         });
 
         if (
-          this.#rule.hasRichText === "true" &&
-          (preserveStructure ||
-            Translator.TAGS.WARP.has(node.tagName?.toUpperCase()))
+          preserveLink ||
+          (this.#rule.hasRichText === "true" &&
+            (preserveStructure ||
+              Translator.TAGS.WARP.has(node.tagName?.toUpperCase())))
         ) {
           wrapCounter++;
           const { tagName, format } = placeholderConfig;
@@ -4930,6 +4984,12 @@ overflow-wrap: anywhere !important;`;
             name,
             value,
           ]);
+          if (preserveLink) {
+            // The source ID stays in local reconstruction data, outside the
+            // translation request. It remains stable even if labels reorder.
+            attributes.push([linkSourceAttribute, String(sourceLinks.length)]);
+            sourceLinks.push(node);
+          }
           placeholderMap.set(`TAG_${wrapCounter}`, {
             tagName: node.localName,
             attributes,
@@ -5290,6 +5350,121 @@ overflow-wrap: anywhere !important;`;
     );
   }
 
+  #observeTranslatedLinkActivation(root = window) {
+    for (const type of TRANSLATED_LINK_EVENTS) {
+      root.addEventListener(type, this.#boundTranslatedLinkActivation, true);
+    }
+  }
+
+  #removeTranslatedLinkActivation(root = window) {
+    for (const type of TRANSLATED_LINK_EVENTS) {
+      root.removeEventListener(type, this.#boundTranslatedLinkActivation, true);
+    }
+  }
+
+  #handleTranslatedLinkActivation(event) {
+    const target = event.composedPath()[0];
+    const link = target?.closest?.("a");
+    if (!(link instanceof HTMLAnchorElement)) return;
+
+    const wrapper = target.closest(`.${Translator.KISS_CLASS.warpper}`);
+    const host = touchTranslationOwners.get(wrapper);
+    const data = this.#translationNodes.get(wrapper);
+    if (!data || !host?.isConnected || wrapper.parentNode !== host) return;
+
+    const source = translatedLinkSources.get(link) || (link === host && link);
+    if (!source) return;
+    const backup = this.#getTranslationBackup(wrapper);
+    const isBackedUp = backup?.content.contains(source);
+    if (!isBackedUp && !host.contains(source)) return;
+
+    const href = source.getAttribute("href");
+    let url;
+    try {
+      if (href !== null) url = new URL(href, host.baseURI);
+    } catch {
+      // A malformed or removed destination cannot be proxied.
+    }
+    const isWebLink = url?.protocol === "http:" || url?.protocol === "https:";
+    if (source !== link) {
+      if (!isWebLink) {
+        if (href !== link.getAttribute("href")) link.removeAttribute("href");
+        return;
+      }
+      for (const attribute of ["href", "target", "download", "rel"]) {
+        const value = source.getAttribute(attribute);
+        if (value === null) link.removeAttribute(attribute);
+        else if (value !== link.getAttribute(attribute))
+          link.setAttribute(attribute, value);
+      }
+    }
+
+    if (
+      !isWebLink ||
+      event.type !== "click" ||
+      event.defaultPrevented ||
+      !event.cancelable ||
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey ||
+      source.hasAttribute("download") ||
+      (source.target && source.target.toLowerCase() !== "_self")
+    ) {
+      return;
+    }
+
+    // Capture before page ancestors receive the translated click. Both
+    // direct listeners and delegates then see the same source anchor.
+    const activate = () => {
+      if (!host.contains(source) || source.href !== url.href) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      source.click();
+    };
+    if (isBackedUp) this.#activateBackedUpLink(wrapper, backup, activate);
+    else activate();
+  }
+
+  #activateBackedUpLink(wrapper, backup, activate) {
+    const host = wrapper.parentNode;
+    const { content } = backup;
+    const units = new Set(content.childNodes);
+    const pending = temporarySourceMoves.get(host);
+    const moves = pending || { added: new Set(), removed: new Set() };
+    if (!pending) temporarySourceMoves.set(host, moves);
+    units.forEach((node) => moves.added.add(node));
+
+    // Give the original anchor its page ancestry for activation. Suppress
+    // only the backup's own DOM moves so new content from the site is scanned.
+    const data = this.#translationNodes.get(wrapper);
+    try {
+      if (this.#rule.transOrder === "translation-first") wrapper.after(content);
+      else wrapper.before(content);
+      activate();
+    } finally {
+      if (!pending) queueMicrotask(() => temporarySourceMoves.delete(host));
+      if (
+        wrapper.parentNode === host &&
+        backup.parentNode === wrapper &&
+        this.#translationNodes.get(wrapper) === data
+      ) {
+        for (const node of Array.from(host.childNodes)) {
+          if (!units.has(node)) continue;
+          moves.removed.add(node);
+          content.appendChild(node);
+        }
+        if (data.originalWrapper?.parentNode === content) {
+          data.nodes = Array.from(data.originalWrapper.childNodes);
+        } else {
+          data.nodes = Array.from(content.childNodes);
+          data.originalWrapper = null;
+        }
+      }
+    }
+  }
+
   #getOrCreateTranslationBackup(wrapper) {
     let backup = this.#getTranslationBackup(wrapper);
     if (!backup) {
@@ -5423,7 +5598,7 @@ overflow-wrap: anywhere !important;`;
     const originalUnits = content
       ? Array.from(content.childNodes)
       : this.#getOriginalUnits(data);
-    if (content && el !== this.#transOnlyRevertTarget) {
+    if (content?.hasChildNodes() && el !== this.#transOnlyRevertTarget) {
       // Restore the live backup in DOM order. A site may have already moved
       // individual source nodes to another position while the group was hidden.
       const { originalWrapper } = data;
@@ -5687,6 +5862,10 @@ overflow-wrap: anywhere !important;`;
     this.#mo.disconnect();
     this.#restorePendingPlainTextPreSources();
     this.#viewNodes.clear();
+    this.#rootNodes.forEach((root) => {
+      if (root instanceof ShadowRoot)
+        this.#removeTranslatedLinkActivation(root);
+    });
     this.#rootNodes.clear();
     this.#favoriteHighlightScopes.clear();
     this.#favoriteSourceGroups = new WeakMap();
@@ -6124,6 +6303,7 @@ overflow-wrap: anywhere !important;`;
     );
     document.removeEventListener("mouseover", this.#boundFavoriteMouseOver);
     document.removeEventListener("mouseout", this.#boundFavoriteMouseOut);
+    this.#removeTranslatedLinkActivation();
     this.#hideHoverBubble();
     this.disable();
     this.#resetOptions();
