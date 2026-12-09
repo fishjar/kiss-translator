@@ -105,6 +105,23 @@ const translatedLinkSources = new WeakMap();
 const translatedLinkOwners = new WeakMap();
 const temporarySourceMoves = new WeakMap();
 
+function linkedComponentBranches(sourceLinks, host) {
+  const branches = new Set();
+  for (const link of sourceLinks) {
+    let containsComponent = false;
+    for (let node = link; node && node !== host; node = node.parentElement) {
+      containsComponent ||=
+        node.localName.includes("-") || node.hasAttribute("is");
+      if (node.parentNode === host && containsComponent) branches.add(node);
+    }
+  }
+  return branches;
+}
+
+function isPageScan(options) {
+  return !options.touch && !("generation" in options);
+}
+
 function getRuntimeApiSettings(api) {
   if (!api) return api;
   const settings = { ...api };
@@ -373,6 +390,7 @@ export class Translator {
   #favoriteSourceGroups = new WeakMap(); // 高亮替换节点时同步翻译组持有的原文
 
   #observedNodes = new WeakSet(); // 存储所有被识别出的、可翻译的 DOM 节点单元
+  #linkedComponentBoundaries = new WeakSet();
   #translationNodes = new WeakMap(); // 存储所有插入到页面的译文节点
   #viewNodes = new Set(); // 当前在可视范围内的单元
   #processedNodes = new WeakMap(); // 已处理（已执行翻译DOM操作）的单元
@@ -3004,8 +3022,14 @@ export class Translator {
 
   #scanNode(rootNode) {
     if (this.#editorPaused) return;
-    visitTranslationTargets(rootNode, this.#targetOptions(), (node) =>
-      this.#startObserveNode(node)
+    visitTranslationTargets(
+      rootNode,
+      {
+        ...this.#targetOptions(),
+        isComponentBoundary: (node) =>
+          this.#linkedComponentBoundaries.has(node),
+      },
+      (node) => this.#startObserveNode(node)
     );
   }
 
@@ -3175,29 +3199,45 @@ export class Translator {
     }
 
     if (options.valid && !options.valid()) return;
+    const translations = this.#translateChildGroups(
+      Array.from(node.childNodes),
+      node,
+      deLang,
+      options
+    );
+    if (options.touch) await Promise.all(translations);
+  }
+
+  #translateChildGroups(children, host, deLang, options) {
     const translations = [];
     let nodeGroup = [];
-    [...node.childNodes].forEach((child) => {
+    const flushGroup = () => {
+      if (!nodeGroup.length) return;
+      translations.push(
+        this.#translateNodeGroup(nodeGroup, host, deLang, options)
+      );
+      nodeGroup = [];
+    };
+    for (const child of children) {
       const shouldBreak = this.#shouldBreak(child);
       const shouldGroup =
         child.nodeType === Node.ELEMENT_NODE ||
         child.nodeType === Node.TEXT_NODE;
-      if (!shouldBreak && shouldGroup) {
+      if (shouldBreak) {
+        flushGroup();
+        if (
+          this.#linkedComponentBoundaries.has(child) &&
+          isPageScan(options) &&
+          this.#getContentRole(child) === "translate"
+        ) {
+          this.#startObserveNode(child);
+        }
+      } else if (shouldGroup) {
         nodeGroup.push(child);
-      } else if (shouldBreak && nodeGroup.length) {
-        translations.push(
-          this.#translateNodeGroup(nodeGroup, node, deLang, options)
-        );
-        nodeGroup = [];
       }
-    });
-
-    if (nodeGroup.length) {
-      translations.push(
-        this.#translateNodeGroup(nodeGroup, node, deLang, options)
-      );
     }
-    if (options.touch) await Promise.all(translations);
+    flushGroup();
+    return translations;
   }
 
   // 高亮词汇
@@ -3538,6 +3578,7 @@ export class Translator {
   }
 
   #isIndependentTranslationSubtree(node) {
+    if (this.#linkedComponentBoundaries.has(node)) return true;
     if (!Translator.isElementOrFragment(node) || !this.#shouldBreak(node))
       return false;
     if (this.#rule.autoScan === "true") return this.#isBlockNode(node);
@@ -3595,6 +3636,7 @@ export class Translator {
   // Group boundaries and recursion stops differ: skipped inline subtrees are
   // retained in the source group, but cleanup must never enter them.
   #shouldBreak(node, breakAtAuxiliary = false) {
+    if (this.#linkedComponentBoundaries.has(node)) return true;
     if (!Translator.isElementOrFragment(node)) return false;
     const auxiliaryRole = this.#getParagraphAuxiliaryRole(node);
     if (auxiliaryRole) return breakAtAuxiliary || auxiliaryRole === "boundary";
@@ -4060,6 +4102,17 @@ export class Translator {
           ))
       )
         return;
+
+      if (sourceLinks.length && isPageScan(options)) {
+        const branches = linkedComponentBranches(sourceLinks, hostNode);
+        if (branches.size) {
+          // Descend into link-owning components before wrapping or backing up
+          // originals. Disconnecting a component can destroy its source links.
+          branches.forEach((node) => this.#linkedComponentBoundaries.add(node));
+          this.#translateChildGroups(nodes, hostNode, deLang, options);
+          return;
+        }
+      }
 
       wrapper = document.createElement(this.#translationTagName);
       wrapper.className = `${Translator.KISS_CLASS.warpper} notranslate`;
@@ -5712,6 +5765,7 @@ overflow-wrap: anywhere !important;`;
     this.#favoriteHighlightScopes.clear();
     this.#favoriteSourceGroups = new WeakMap();
     this.#observedNodes = new WeakSet();
+    this.#linkedComponentBoundaries = new WeakSet();
     this.#translationNodes = new WeakMap();
     this.#processedNodes = new WeakMap();
     this.#holdProcessGenerations = new WeakMap();

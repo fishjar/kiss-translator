@@ -370,6 +370,7 @@ export function visitTranslationTargets(root, options, visit) {
     isBlock,
     hasText,
     wrapperClass,
+    isComponentBoundary,
     isPreservedInline,
     getLayout = getNodeLayout,
   } = options;
@@ -384,7 +385,7 @@ export function visitTranslationTargets(root, options, visit) {
     return;
   if (autoScan === "false") {
     if (!selector?.trim()) return;
-    if (root.matches?.(selector)) visit(root);
+    if (root.matches?.(selector) || isComponentBoundary?.(root)) visit(root);
     root.querySelectorAll(selector).forEach((node) => {
       if (
         !isInInlineHidden(node) &&
@@ -409,7 +410,9 @@ export function visitTranslationTargets(root, options, visit) {
     const children = Array.from(node.children).filter(
       (child) => !isHidden(child)
     );
+    const componentBoundary = isComponentBoundary?.(node);
     if (
+      !componentBoundary &&
       !text &&
       children.length === 1 &&
       !isPreservedInline?.(children[0]) &&
@@ -419,7 +422,7 @@ export function visitTranslationTargets(root, options, visit) {
       continue;
     }
     const block = children.some(isBlock);
-    if (text || !block) visit(node);
+    if (componentBoundary || text || !block) visit(node);
     if (block) {
       for (let i = children.length - 1; i >= 0; i--) {
         if (!text || isBlock(children[i])) stack.push(children[i]);

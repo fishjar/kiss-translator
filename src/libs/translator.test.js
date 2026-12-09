@@ -4403,6 +4403,94 @@ describe("Translator rule styles", () => {
       expect(source.parentNode).toBeNull();
       expect(host.textContent).toBe("Read  before continuing.");
     });
+
+    test("keeps a link-owning custom element connected under a manual ancestor selector", async () => {
+      const disconnected = jest.fn();
+      customElements.define(
+        "test-link-renderer",
+        class extends HTMLElement {
+          disconnectedCallback() {
+            disconnected();
+            this.replaceChildren();
+          }
+        }
+      );
+      document.body.innerHTML =
+        '<main id="root"><p id="target">Before the widget <span><test-link-renderer><a href="/details">Read the details</a>.</test-link-renderer></span> after the widget.</p></main>';
+      const target = document.getElementById("target");
+      const component = target.querySelector("test-link-renderer");
+      const original = component.querySelector("a");
+      const originalText = target.textContent;
+      const siteClick = jest.fn((event) => event.preventDefault());
+      original.addEventListener("click", siteClick);
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      const translator = createTranslator({
+        autoScan: "false",
+        selector: "#target",
+        transOnly: "true",
+        wrapOriginal: "true",
+      });
+      await flushMutations();
+
+      expect(component.isConnected).toBe(true);
+      const link = component.querySelector(`.${Translator.KISS_CLASS.inner} a`);
+      expect(link.getAttribute("href")).toBe("/details");
+      link.click();
+      expect(siteClick).toHaveBeenCalledTimes(1);
+      expect(disconnected).not.toHaveBeenCalled();
+      expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual(
+        expect.arrayContaining([
+          "Before the widget",
+          expect.stringContaining("Read the details"),
+          "after the widget.",
+        ])
+      );
+
+      translator.updateRule({ transOnly: "false" });
+      await flushMutations();
+      expect(original.isConnected).toBe(true);
+      translator.updateRule({ transOnly: "true" });
+      await flushMutations();
+      link.click();
+      expect(siteClick).toHaveBeenCalledTimes(2);
+
+      translator.disable();
+      expect(component.querySelector("a")).toBe(original);
+      expect(target.textContent).toBe(originalText);
+      expect(disconnected).not.toHaveBeenCalled();
+    });
+
+    test("retranslates the updated contents of an implicit custom element target", async () => {
+      customElements.define("test-link-refresh", class extends HTMLElement {});
+      document.body.innerHTML =
+        '<main id="root"><section id="target"><test-link-refresh>Read <a href="/first">the first article</a>.</test-link-refresh></section></main>';
+      const component = document.querySelector("test-link-refresh");
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      createTranslator({
+        autoScan: "false",
+        selector: "#target",
+        transOnly: "true",
+      });
+      await flushMutations();
+      expect(
+        component.querySelector(`.${Translator.KISS_CLASS.inner} a`).href
+      ).toContain("/first");
+
+      component.innerHTML = 'Read <a href="/second">the next article</a>.';
+      const newSource = component.querySelector("a");
+      const siteClick = jest.fn((event) => event.preventDefault());
+      newSource.addEventListener("click", siteClick);
+      await flushMutations();
+      const link = component.querySelector(`.${Translator.KISS_CLASS.inner} a`);
+      expect(link.getAttribute("href")).toBe("/second");
+      link.click();
+      expect(siteClick).toHaveBeenCalledTimes(1);
+      expect(apiTranslate).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe("inline preservation and configurable ignores", () => {
