@@ -82,4 +82,28 @@ describe("aiResponseParser", () => {
       )
     ).toEqual([{ id: 0, translation: ["XML译文", "en"] }]);
   });
+
+  test("rejects blank string and boolean ids in normalizeTranslationItem", () => {
+    expect(normalizeTranslationItem({ id: "", text: "译文" }, NaN)).toBeNull();
+    expect(
+      normalizeTranslationItem({ id: "   ", text: "译文" }, NaN)
+    ).toBeNull();
+    expect(
+      normalizeTranslationItem({ id: false, text: "译文" }, NaN)
+    ).toBeNull();
+  });
+
+  test("extracts JSON segments when surrounding text contains brackets or braces", () => {
+    expect(
+      parseJsonTranslationSegments(
+        'Here is the translation [zh-CN]:\n[{"id":0,"text":"你好 [React]"}]\nNote: kept [React] as-is.'
+      )
+    ).toEqual([{ id: 0, translation: ["你好 [React]", ""] }]);
+
+    expect(
+      parseJsonTranslationSegments(
+        'Unclosed [ note\n{"translations":[{"id":1,"text":"世界"}]}\nTrailing {note}'
+      )
+    ).toEqual([{ id: 1, translation: ["世界", ""] }]);
+  });
 });

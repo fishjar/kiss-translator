@@ -44,6 +44,12 @@ export const normalizeTranslationItem = (
 
   // id 必须最终是整数。流式路径依赖 id 做段落映射和去重，不能接受无法映射的片段。
   const rawId = item.id ?? fallbackId;
+  if (
+    typeof rawId === "boolean" ||
+    (typeof rawId === "string" && rawId.trim() === "")
+  ) {
+    return null;
+  }
   const id = Number(rawId);
   if (!Number.isInteger(id)) {
     return null;
@@ -71,41 +77,106 @@ export const normalizeTranslationItem = (
  * @param {Function} options.decodeText 译文文本解码函数
  * @returns {Array<{id: number, translation: [string, string]}>} 解析出的段落列表
  */
+const extractJsonSegments = (parsed, decodeText) => {
+  if (!parsed || typeof parsed !== "object") {
+    return [];
+  }
+  // 兼容三类完整 JSON 输出：
+  // 1. 数组：[{ id, text }]
+  // 2. 包装对象：{ translations: [{ id, text }] }
+  // 3. 单对象：{ id, text }
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed.translations || (parsed.result ? [parsed.result] : [parsed]);
+
+  if (!Array.isArray(list) || list.length === 0) {
+    return [];
+  }
+
+  const segments = list
+    .map((item, index) => normalizeTranslationItem(item, index, { decodeText }))
+    .filter(Boolean)
+    .map((segment, order) => ({ ...segment, order }));
+
+  return sortSegments(segments);
+};
+
+const findBalancedJsonEnd = (content, start) => {
+  const open = content[start];
+  const close = open === "{" ? "}" : "]";
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < content.length; i++) {
+    const ch = content[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === open) {
+      depth++;
+    } else if (ch === close) {
+      depth--;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+
+  return -1;
+};
+
 export const parseJsonTranslationSegments = (
   content,
   { decodeText = identity } = {}
 ) => {
   const start = content.search(/(\{|\[)/);
   const end = Math.max(content.lastIndexOf("}"), content.lastIndexOf("]"));
-  if (start < 0 || end < 0) {
+  if (start < 0 || end < start) {
     return [];
   }
 
   try {
     const parsed = JSON.parse(content.substring(start, end + 1));
-    // 兼容三类完整 JSON 输出：
-    // 1. 数组：[{ id, text }]
-    // 2. 包装对象：{ translations: [{ id, text }] }
-    // 3. 单对象：{ id, text }
-    const list = Array.isArray(parsed)
-      ? parsed
-      : parsed.translations || (parsed.result ? [parsed.result] : [parsed]);
-
-    if (!Array.isArray(list) || list.length === 0) {
-      return [];
+    const segments = extractJsonSegments(parsed, decodeText);
+    if (segments.length > 0) {
+      return segments;
     }
-
-    const segments = list
-      .map((item, index) =>
-        normalizeTranslationItem(item, index, { decodeText })
-      )
-      .filter(Boolean)
-      .map((segment, order) => ({ ...segment, order }));
-
-    return sortSegments(segments);
   } catch {
-    return [];
+    // Fall through to balanced-block scan when surrounding text contains braces/brackets.
   }
+
+  for (let i = start; i <= end; i++) {
+    const ch = content[i];
+    if (ch !== "{" && ch !== "[") {
+      continue;
+    }
+    const closeIdx = findBalancedJsonEnd(content, i);
+    if (closeIdx < 0) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(content.substring(i, closeIdx + 1));
+      const segments = extractJsonSegments(parsed, decodeText);
+      if (segments.length > 0) {
+        return segments;
+      }
+      i = closeIdx;
+    } catch {
+      // Try next opening delimiter.
+    }
+  }
+
+  return [];
 };
 
 /**
