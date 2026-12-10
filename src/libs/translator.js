@@ -2793,7 +2793,7 @@ export class Translator {
       const queue = this.#rescanQueue;
       scheduleIdle(() => {
         if (queue !== this.#rescanQueue || this.#editorPaused) return;
-        const scanContext = this.#createScanContext();
+        const cleanupContext = this.#createScanContext();
         const containers = new Set();
         const cleanedContainers = new Set();
         // Invalidate the entire batch before scanning. An ancestor scan can
@@ -2804,16 +2804,20 @@ export class Translator {
               target,
               preserveTranslations,
               preserveDescendants,
-              scanContext,
+              cleanupContext,
               cleanedContainers
             );
             if (container) containers.add(container);
           }
         );
         queue.clear();
-        containers.forEach((container) =>
-          this.#scanNode(container, scanContext.targetOptions)
-        );
+        if (containers.size) {
+          // 清理译文可能改变相邻节点的样式，重扫需要重新读取布局。
+          const targetOptions = this.#targetOptions();
+          containers.forEach((container) =>
+            this.#scanNode(container, targetOptions)
+          );
+        }
         this.#isQueueProcessing = false;
       }, 100);
     }

@@ -272,6 +272,8 @@ test("normalizeRenderedTextNode collapses lone CR to space in pre-line and keeps
   const p = document.querySelector("p");
   p.textContent = "First\rSecond\r\nThird";
   expect(getRenderedVisibleText(p)).toBe("First Second\nThird");
+});
+
 test("hasBlockLayout with a shared cache avoids quadratic layout reads on deep inline trees", () => {
   const depth = 40;
   document.body.innerHTML = `${"<span>".repeat(depth)}Deep inline text${"</span>".repeat(depth)}`;

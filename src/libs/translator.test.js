@@ -1836,6 +1836,41 @@ describe("Translator rule styles", () => {
       ).toBe(true);
     });
 
+    test("rescans content revealed by removing an adjacent translation wrapper", async () => {
+      document.head.innerHTML = `<style>.${Translator.KISS_CLASS.warpper} + #revealed { display: none; }</style>`;
+      document.body.innerHTML =
+        '<main id="root"><div id="host">Original source</div></main>';
+      const host = document.getElementById("host");
+      const source = host.firstChild;
+      createTranslator({
+        autoScan: "false",
+        selector: "#host, #revealed",
+        wrapOriginal: "false",
+      });
+      await flushMutations();
+
+      const wrapper = host.querySelector(`.${Translator.KISS_CLASS.warpper}`);
+      expect(wrapper).not.toBeNull();
+      const revealed = document.createElement("p");
+      revealed.id = "revealed";
+      revealed.textContent = "Newly visible source";
+      wrapper.after(revealed);
+      expect(getComputedStyle(revealed).display).toBe("none");
+
+      apiTranslate.mockClear();
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: "Translated",
+        isSame: text === "Updated source",
+      }));
+      source.nodeValue = "Updated source";
+      await flushMutations();
+
+      expect(wrapper.isConnected).toBe(false);
+      expect(apiTranslate).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "Newly visible source" })
+      );
+    });
+
     test("plain-text preprocessing preserves hidden descendants", async () => {
       document.body.innerHTML = `<main id="root"><pre>Visible source<span style="display:none">SECRET</span></pre></main>`;
       createPlainTextTranslator();
