@@ -1,10 +1,6 @@
 import { useEffect, useState } from "react";
 import { TextField, MenuItem } from "@mui/material";
 import { useI18n } from "../../hooks/I18n";
-import {
-  localTtsVoiceOptions,
-  defaultLocalTtsVoice,
-} from "../../localAi/core/ttsVoices";
 import { getSpeechVoices } from "../../libs/speech";
 import { OPT_TRANS_SYSTEM_TTS } from "../../config/apiConstants";
 
@@ -31,11 +27,16 @@ export default function TtsVoiceSelect({ api, onChange }) {
       synth?.removeEventListener("voiceschanged", refresh);
     };
   }, [system]);
+  const localVoice =
+    process.env.REACT_APP_NO_LOCAL_AI === "true" || system
+      ? null
+      : require("../../localAi/core/ttsVoices");
   const options = system
     ? [{ value: "", label: "" }, ...systemVoices]
-    : localTtsVoiceOptions(api.modelRef);
+    : localVoice?.localTtsVoiceOptions(api.modelRef) || [];
   if (!options.length) return null;
-  const voice = api.voice || (system ? "" : defaultLocalTtsVoice(api.modelRef));
+  const voice =
+    api.voice || localVoice?.defaultLocalTtsVoice(api.modelRef) || "";
   return (
     <TextField
       select

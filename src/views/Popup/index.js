@@ -193,7 +193,7 @@ export function Trantab({ isSeparate = false, isVisible = true }) {
   const lastClipboardTextRef = useRef("");
   const textRef = useRef(text);
 
-  const separateWindowTitle = `${i18n("popup_text_translation")} · ${process.env.REACT_APP_NAME}`;
+  const separateWindowTitle = `${i18n("popup_text_translation")} · ${process.env.REACT_APP_NAME}${process.env.REACT_APP_NO_LOCAL_AI === "true" ? " Lite" : ""}`;
   useEffect(() => {
     if (!isSeparate) return undefined;
     const previousTitle = document.title;

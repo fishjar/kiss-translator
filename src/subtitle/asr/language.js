@@ -4,7 +4,6 @@ import {
   mapAsrLanguage,
   normalizeAsrLanguage,
 } from "../../localAi/core/asrLanguages";
-import { getCatalogModel } from "../../localAi/core/catalog";
 import { isHostedLocalAsr } from "../../providers/localAsrRouting";
 import { OPT_LANGS_TO } from "../../providers/sdk/languageDictionary";
 
@@ -12,10 +11,15 @@ export const translationLanguageOptions = OPT_LANGS_TO.map(
   ([value, label]) => ({ value, label })
 );
 
+const getAsrModel = (service) =>
+  process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
+  isHostedLocalAsr(service, "transcribe")
+    ? require("../../localAi/core/catalog").getCatalogModel(service.modelRef)
+    : null;
+
 export const ASR_LANGUAGE_POLICY_VERSION = 2;
 export const isWhisperAsrService = (service) =>
-  isHostedLocalAsr(service, "transcribe") &&
-  getCatalogModel(service.modelRef)?.runtime === "transformers";
+  getAsrModel(service)?.runtime === "transformers";
 const codes = {
   cantonese: "yue",
   english: "en",
@@ -31,9 +35,7 @@ const codes = {
   hindi: "hi",
 };
 export const asrLanguageOptions = (service) => {
-  const model = isHostedLocalAsr(service, "transcribe")
-    ? getCatalogModel(service.modelRef)
-    : null;
+  const model = getAsrModel(service);
   return (model ? getSupportedAsrLanguages(model) : ASR_LANGUAGES)
     .filter(
       (option) =>
@@ -47,9 +49,7 @@ export const asrLanguageOptions = (service) => {
     }));
 };
 export function resolveAsrLanguage(identity, selected, service) {
-  const model = isHostedLocalAsr(service, "transcribe")
-    ? getCatalogModel(service.modelRef)
-    : null;
+  const model = getAsrModel(service);
   const language =
     selected === "auto"
       ? normalizeAsrLanguage(identity.sourceLanguage || "auto")

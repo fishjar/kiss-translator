@@ -275,7 +275,10 @@ export const fetchPatcher = async (input, init = {}, opts) => {
  * @returns {Promise<*>} 解析后的响应数据。
  */
 export const fetchHandle = async ({ input, init, opts = {} }) => {
-  if (input === "local-ai://chat") {
+  if (
+    process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
+    input === "local-ai://chat"
+  ) {
     const { requestLocalChat } = await import("./localAiTransport");
     return requestLocalChat(init, opts);
   }

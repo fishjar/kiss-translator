@@ -103,6 +103,11 @@ A simple, open-source [bilingual translation extension & userscript](https://git
 - **Thunderbird**: [GitHub Releases (.xpi)](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**: Not yet supported (Mac / iOS planned)
 
+Under **Assets** on [GitHub Releases](https://github.com/fishjar/kiss-translator/releases), Chrome, Edge, and Firefox have full ZIPs and **Lite** ZIPs ending in `-no-local-ai.zip`. Lite omits the on-device model runtime and still supports online translation, OCR, and speech recognition. Local models require the full edition.
+
+- **Chrome / Edge**: Extract the Lite ZIP, enable Developer mode on the extensions page, select **Load unpacked**, and choose the folder containing `manifest.json`.
+- **Firefox**: Open `about:debugging#/runtime/this-firefox`, select **Load Temporary Add-on**, and choose the Lite ZIP. Firefox removes temporarily loaded add-ons when it closes.
+
 ### Userscripts
 
 - **Desktop (Chrome / Edge / Firefox)**: Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/), then click to install:
@@ -194,6 +199,7 @@ pnpm install
 # 3. Common development and build commands
 pnpm build:chrome      # Build Chrome/Edge extension (output: build/chrome)
 pnpm build:firefox     # Build Firefox extension (output: build/firefox)
+pnpm build:lite        # Build and package the Lite editions for Chrome, Edge, and Firefox
 pnpm start             # Start local Web dev server (http://localhost:3000)
 pnpm check:pr          # Code formatting and build check before submitting a PR
 pnpm build             # Full build for all target platforms

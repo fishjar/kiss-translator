@@ -66,6 +66,25 @@ test("installed native models only appear in scenes matching their actual task",
   ).toBe(false);
 });
 
+test("Lite ignores a saved LocalAI scene selection without changing its record", () => {
+  const original = process.env.REACT_APP_NO_LOCAL_AI;
+  const saved = Object.freeze({
+    apiSlug: "local-custom",
+    apiType: "LocalAI",
+    modelRef: "hy-mt2-1.8b",
+  });
+  const scene = { apiSlug: saved.apiSlug };
+  process.env.REACT_APP_NO_LOCAL_AI = "true";
+  try {
+    expect(supportsApiCapability(saved, "translate")).toBe(false);
+    expect(availableApiForScene(scene, [saved])).toBeUndefined();
+  } finally {
+    if (original === undefined) delete process.env.REACT_APP_NO_LOCAL_AI;
+    else process.env.REACT_APP_NO_LOCAL_AI = original;
+  }
+  expect(availableApiForScene(scene, [saved])).toBe(saved);
+});
+
 test("an installed layout model offers layout analysis on both supported backends", () => {
   const api = {
     apiType: "LocalAI",

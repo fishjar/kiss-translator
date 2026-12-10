@@ -83,7 +83,11 @@ export function resolvedAsrServices(setting) {
 }
 
 export async function effectiveAsrLimits(service) {
-  if (service.apiType !== "LocalAI") return { maxBytes: ASR_MAX_WAV_BYTES };
+  if (
+    process.env.REACT_APP_NO_LOCAL_AI === "true" ||
+    service.apiType !== "LocalAI"
+  )
+    return { maxBytes: ASR_MAX_WAV_BYTES };
   const { DEFAULT_SETTINGS } = await import("../../localAi/core/types");
   const saved =
     (await browser.storage.local.get("kiss-ai-settings"))["kiss-ai-settings"] ||

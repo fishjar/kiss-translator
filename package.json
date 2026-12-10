@@ -74,6 +74,7 @@
     "check:pr:build": "pnpm run build:web && pnpm run build:rules && pnpm run build:chrome",
     "build": "pnpm sync-version && pnpm format && pnpm build:chrome && pnpm build:edge && pnpm build:thunderbird && pnpm build:firefox && pnpm build:web && pnpm build:rules",
     "zip": "zx src/scripts/archive.mjs",
+    "build:lite": "pnpm build:chrome --no-local-ai && pnpm build:edge --no-local-ai && pnpm build:firefox --no-local-ai && pnpm zip --no-local-ai",
     "build+zip": "cross-env CI=true pnpm build && pnpm zip",
     "test": "react-app-rewired test",
     "test:local-ai": "vitest run src/localAi",

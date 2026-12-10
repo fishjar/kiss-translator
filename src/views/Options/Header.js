@@ -17,7 +17,10 @@ export default function Header({ onDrawerToggle, navigationOpen }) {
         <MenuRoundedIcon />
       </IconButton>
       <Logo size={25} />
-      <span className="kt-options-mobile-header__name">{i18n("app_name")}</span>
+      <span className="kt-options-mobile-header__name">
+        {i18n("app_name")}
+        {process.env.REACT_APP_NO_LOCAL_AI === "true" && " Lite"}
+      </span>
       <DarkModeButton />
     </header>
   );

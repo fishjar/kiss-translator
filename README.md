@@ -103,6 +103,11 @@
 - **Thunderbird**：[GitHub Releases 下载 xpi](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**：暂未支持（Mac / iOS 规划中）
 
+在 [GitHub Releases](https://github.com/fishjar/kiss-translator/releases) 的 **Assets** 中，Chrome、Edge 和 Firefox 提供完整版 ZIP 和以 `-no-local-ai.zip` 结尾的 **Lite** ZIP。Lite 省去端侧模型运行时，仍可使用网络翻译、网络 OCR 和网络 ASR。本地模型需要完整版。
+
+- **Chrome / Edge**：解压对应的 Lite ZIP，在扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，再选中包含 `manifest.json` 的目录。
+- **Firefox**：在 `about:debugging#/runtime/this-firefox` 中选择「临时载入附加组件」，选中 Lite ZIP。临时加载在关闭 Firefox 后失效。
+
 ### 油猴脚本
 
 - **桌面端（Chrome / Edge / Firefox）**：安装 [Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/) 后点击安装：
@@ -194,6 +199,7 @@ pnpm install
 # 3. 常用开发与构建命令
 pnpm build:chrome      # 构建 Chrome/Edge 扩展（输出至 build/chrome）
 pnpm build:firefox     # 构建 Firefox 扩展（输出至 build/firefox）
+pnpm build:lite        # 构建 Chrome、Edge、Firefox 的 Lite 版并打包
 pnpm start             # 启动 Web 端本地开发调试（http://localhost:3000）
 pnpm check:pr          # 提交 PR 前代码格式化与构建自检
 pnpm build             # 全量打包构建所有平台

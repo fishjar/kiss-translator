@@ -32,10 +32,7 @@ import {
 } from "../libs/storage";
 import { executeFileTranslation } from "../libs/fileTranslationService";
 import { isApiAvailableFor } from "../config/serviceSelection";
-import { ALL_OCR_MODELS } from "../localAi/fileOperations";
-import { runtimeHost } from "../localAi/runtime/runtimeHostAdapter";
 import { normalizeSettings } from "../localAi/core/settings";
-import { CATALOG, DOC_MODEL_ID } from "../localAi/core/catalog";
 import {
   FILE_CHANNEL,
   FILE_PROTOCOL,
@@ -145,7 +142,9 @@ export function validateScenePatch(kind, patch) {
   return patch;
 }
 
-async function modelRecords(setting, signal) {
+async function modelRecords(signal) {
+  if (process.env.REACT_APP_NO_LOCAL_AI === "true") return [];
+  const { runtimeHost } = require("../localAi/runtime/runtimeHostAdapter");
   const result = await runtimeHost.request(
     { id: crypto.randomUUID(), service: "model", method: "init", payload: {} },
     { signal }
@@ -182,7 +181,7 @@ export async function getFileContext(signal) {
   let records = [],
     modelError = "";
   try {
-    records = await modelRecords(setting, signal);
+    records = await modelRecords(signal);
   } catch (error) {
     if (signal?.aborted) throw error;
     modelError = error.message;
@@ -217,7 +216,10 @@ export async function getFileContext(signal) {
         })
       )
     ),
-    features: { structuredImageResults: true },
+    features: {
+      structuredImageResults: true,
+      localAi: process.env.REACT_APP_NO_LOCAL_AI !== "true",
+    },
     visualSignatures: Object.fromEntries(
       await Promise.all(
         ["image", "pdf"].map(async (kind) => {
@@ -356,7 +358,10 @@ export async function getFileContext(signal) {
       task: record.manifest.task,
       backend: record.manifest.backend,
     })),
-    ocrModels: ALL_OCR_MODELS,
+    ocrModels:
+      process.env.REACT_APP_NO_LOCAL_AI === "true"
+        ? []
+        : require("../localAi/fileOperations").ALL_OCR_MODELS,
     modelError,
     limits: {
       maxImageFileMB: limits.maxImageFileMB,
@@ -424,6 +429,10 @@ export async function executeFileMethod(
         device: api.device || "wasm",
       };
     }
+    if (process.env.REACT_APP_NO_LOCAL_AI === "true")
+      throw fileError("SERVICE_UNAVAILABLE", "当前版本不提供本地版面分析");
+    const { CATALOG, DOC_MODEL_ID } = require("../localAi/core/catalog");
+    const { runtimeHost } = require("../localAi/runtime/runtimeHostAdapter");
     const modelId = params.modelId || DOC_MODEL_ID;
     const model = CATALOG.find(
       (m) => m.id === modelId && m.task === "doc-layout"
@@ -456,6 +465,10 @@ export async function executeFileMethod(
   }
 
   if (method === "decideDocumentStructure") {
+    if (process.env.REACT_APP_NO_LOCAL_AI === "true")
+      throw fileError("SERVICE_UNAVAILABLE", "当前版本不提供本地文档判断");
+    const { CATALOG } = require("../localAi/core/catalog");
+    const { runtimeHost } = require("../localAi/runtime/runtimeHostAdapter");
     const model = CATALOG.find(
       (m) => m.id === params.modelId && m.task === "decision"
     );
@@ -546,14 +559,7 @@ export async function executeFileMethod(
     const patch = validateScenePatch(params.kind, params.scene);
     const setting = await getSettingWithDefault();
     const scene = { ...setting.fileTranslateSetting[params.kind], ...patch };
-    const records = await modelRecords(
-      {
-        transApis: setting.transApis.filter(
-          (api) => scene.apiSlug === api.apiSlug
-        ),
-      },
-      signal
-    ).catch((error) => {
+    const records = await modelRecords(signal).catch((error) => {
       if (signal?.aborted || error?.name === "AbortError") throw error;
       return [];
     });
@@ -603,7 +609,7 @@ export async function executeFileMethod(
       coordinates: params.requireCoordinates === true,
     };
     const records =
-      api?.apiType === "LocalAI" ? await modelRecords(setting, signal) : [];
+      api?.apiType === "LocalAI" ? await modelRecords(signal) : [];
     if (
       !isApiAvailableFor(api, capability, {
         requirements,
@@ -725,7 +731,10 @@ export function attachFileSession(port, execute = executeFileMethod) {
     if (area === "local" && ready) send({ type: "contextChanged", sessionId });
   };
   let modelChannel;
-  if (typeof BroadcastChannel !== "undefined") {
+  if (
+    process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
+    typeof BroadcastChannel !== "undefined"
+  ) {
     modelChannel = new BroadcastChannel("kiss-ai-runtime-rpc");
     modelChannel.onmessage = ({ data }) => {
       if (ready && ["model-broadcast", "service-state"].includes(data?.kind))
@@ -764,7 +773,9 @@ export function attachFileSession(port, execute = executeFileMethod) {
               "ocr",
               "settings",
               "doc",
-              "doc-decision",
+              ...(process.env.REACT_APP_NO_LOCAL_AI !== "true"
+                ? ["doc-decision"]
+                : []),
             ],
             imageChunkBytes: IMAGE_CHUNK_BYTES,
           },

@@ -95,7 +95,10 @@ export default function About() {
     <Box className="kt-about-page">
       <section className="kt-about-hero">
         <Logo size={72} className="kt-about-hero__logo" />
-        <h2>{i18n("app_name")}</h2>
+        <h2>
+          {i18n("app_name")}
+          {process.env.REACT_APP_NO_LOCAL_AI === "true" && " Lite"}
+        </h2>
         <div className="kt-about-hero__version">
           v{process.env.REACT_APP_VERSION}
         </div>

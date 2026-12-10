@@ -58,27 +58,38 @@ async function main() {
    * @property {string} source - 要打包的源（文件或目录名）
    * @property {string} [cwd]  - (可选) 执行打包命令时所在的目录。
    */
-  const tasks = [
-    { output: "chrome.zip", source: "chrome" },
-    { output: "edge.zip", source: "edge" },
-    { output: "userscript.zip", source: "userscript" },
-    {
-      output: "../firefox.zip",
-      source: "*",
-      cwd: "firefox",
-    },
-    {
-      output: "../thunderbird.zip",
-      source: "*",
-      cwd: "thunderbird",
-    },
-  ];
+  const tasks =
+    argv["local-ai"] === false
+      ? [
+          { output: "chrome-no-local-ai.zip", source: "chrome-no-local-ai" },
+          { output: "edge-no-local-ai.zip", source: "edge-no-local-ai" },
+          {
+            output: "../firefox-no-local-ai.zip",
+            source: "*",
+            cwd: "firefox-no-local-ai",
+          },
+        ]
+      : [
+          { output: "chrome.zip", source: "chrome" },
+          { output: "edge.zip", source: "edge" },
+          { output: "userscript.zip", source: "userscript" },
+          {
+            output: "../firefox.zip",
+            source: "*",
+            cwd: "firefox",
+          },
+          {
+            output: "../thunderbird.zip",
+            source: "*",
+            cwd: "thunderbird",
+          },
+        ];
 
   await assertZipSourcesReady(tasks);
 
-  // 1. 清理旧的 zip 文件：必须在进入 build/ 之前按 cwd 相对 build/ 删除本任务
-  //    五个输出名（chrome/edge/userscript 由本目录 bestzip 产，firefox/thunderbird
-  //    由子目录 bestzip 写到 build/ 根）。前置位若晚于 cd("build")，相对路径会
+  // 1. 清理旧的 zip 文件：进入 build/ 之前只删除本次规格的输出。
+  //    Firefox 和 Thunderbird 由子目录 bestzip 写到 build/ 根。
+  //    前置位若晚于 cd("build")，相对路径会
   //    解析成 build/build/*.zip 并因 force 吞 ENOENT 静默空转，旧 zip 残留
   //    会让中途失败的打包看起来仍完整。不得走 npx（shx 非本仓声明依赖，干净/
   //    离线环境必炸且引入网络腿）。

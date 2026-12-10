@@ -1,5 +1,4 @@
 import { getBuiltinServiceDefinition } from "./definitions";
-import localModelTasks from "../config/localModelTasks.json";
 import { OPT_TRANS_LOCALAI, OPT_TRANS_GEMINI } from "../config/apiConstants";
 import { isGeminiInteractionsUrl } from "./thinkingCapabilities";
 
@@ -12,7 +11,11 @@ export function resolveBuiltinCapabilities(api) {
   let capabilities = JSON.parse(JSON.stringify(definition.capabilities));
   if (api.apiType === OPT_TRANS_GEMINI && isGeminiInteractionsUrl(api.url))
     delete capabilities.parseImage;
-  if (api.apiType === OPT_TRANS_LOCALAI) {
+  if (
+    process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
+    api.apiType === OPT_TRANS_LOCALAI
+  ) {
+    const localModelTasks = require("../config/localModelTasks.json");
     const task = localModelTasks.models[api.modelRef];
     const ocr = localModelTasks.ocrGroups.some(
       (group) => group.id === api.modelRef

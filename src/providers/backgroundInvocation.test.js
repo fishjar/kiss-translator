@@ -133,6 +133,48 @@ test("background connects to host directly with the captured instance", async ()
   expect(providerHostBusy()).toBe(false);
   expect(browser.storage.onChanged.removeListener).toHaveBeenCalled();
 });
+
+test("Chromium Lite shares a plugin-only Offscreen document across concurrent calls", async () => {
+  jest.useFakeTimers();
+  const originalLite = process.env.REACT_APP_NO_LOCAL_AI;
+  process.env.REACT_APP_NO_LOCAL_AI = "true";
+  const createDocument = jest.fn().mockResolvedValue(undefined);
+  global.chrome = {
+    runtime: {},
+    offscreen: {
+      Reason: { WORKERS: "WORKERS" },
+      createDocument,
+    },
+  };
+  invokeProviderPort.mockImplementation(() => ({
+    result: Promise.resolve({ text: "ok" }),
+    events: (async function* () {})(),
+    cancel: jest.fn(),
+  }));
+  try {
+    const tasks = [
+      invokeBackgroundPlugin(instance, "parseImage", {}),
+      invokeBackgroundPlugin(instance, "transcribe", {}),
+    ];
+    await expect(
+      Promise.all(tasks.map((task) => task.result))
+    ).resolves.toEqual([{ text: "ok" }, { text: "ok" }]);
+    expect(createDocument).toHaveBeenCalledTimes(1);
+    expect(createDocument).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: "provider-host.html",
+        reasons: ["WORKERS"],
+      })
+    );
+    expect(invokeProviderPort).toHaveBeenCalledTimes(2);
+    expect(providerHostBusy()).toBe(false);
+    expect(localAiHost).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+    if (originalLite === undefined) delete process.env.REACT_APP_NO_LOCAL_AI;
+    else process.env.REACT_APP_NO_LOCAL_AI = originalLite;
+  }
+});
 test("disabling during host startup prevents a late host call", async () => {
   let answer;
   localAiHost.mockReturnValueOnce(

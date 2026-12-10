@@ -14,11 +14,13 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let mockPathname = "/";
 let mockCheckUpdate = true;
 let mockIsGm = false;
+const mockNavigate = jest.fn();
 
 beforeEach(() => {
   mockPathname = "/";
   mockCheckUpdate = true;
   mockIsGm = false;
+  mockNavigate.mockClear();
 });
 
 test("uses the wide content rail for dense workspace pages", () => {
@@ -50,12 +52,35 @@ test("shows the current plugin API next to the plugin page description", () => {
   act(() => root.unmount());
 });
 
+test("Lite redirects the old Local AI route and displays the availability dialog", () => {
+  const previousLite = process.env.REACT_APP_NO_LOCAL_AI;
+  process.env.REACT_APP_NO_LOCAL_AI = "true";
+  mockPathname = "/local-ai";
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  try {
+    act(() => root.render(<Layout />));
+    expect(mockNavigate).toHaveBeenCalledWith("/", { replace: true });
+    mockPathname = "/";
+    act(() => root.render(<Layout />));
+    const dialog = document.getElementById("lite-local-ai-message");
+    expect(dialog.closest('[role="dialog"]')).not.toBeNull();
+    expect(dialog.textContent).toBe("lite_local_ai_unavailable");
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    if (previousLite === undefined) delete process.env.REACT_APP_NO_LOCAL_AI;
+    else process.env.REACT_APP_NO_LOCAL_AI = previousLite;
+  }
+});
+
 jest.mock("react-router-dom", () => ({
   Outlet: () => {
     const React = require("react");
     return React.createElement("a", { href: "#content" }, "content");
   },
   useLocation: () => ({ pathname: mockPathname }),
+  useNavigate: () => mockNavigate,
 }));
 jest.mock("../../hooks/I18n", () => ({ useI18n: () => (key) => key }));
 jest.mock("../../libs/client", () => ({

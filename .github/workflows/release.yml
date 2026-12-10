@@ -27,6 +27,9 @@ jobs:
           '
       - run: pnpm install
       - run: pnpm build+zip
+      - run: pnpm build:lite
+        env:
+          CI: "true"
       - uses: actions/upload-artifact@v4
         with:
           name: build-artifacts
@@ -89,7 +92,15 @@ jobs:
     needs: [build, create-release]
     strategy:
       matrix:
-        client: ["chrome", "edge", "firefox", "userscript", "thunderbird"]
+        client:
+          - chrome
+          - edge
+          - firefox
+          - userscript
+          - thunderbird
+          - chrome-no-local-ai
+          - edge-no-local-ai
+          - firefox-no-local-ai
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

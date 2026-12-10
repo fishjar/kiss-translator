@@ -268,7 +268,9 @@ export const nativeResponseParsers = {
   [OPT_TRANS_TENCENT]: parseTencentResponse,
   [OPT_TRANS_VOLCENGINE]: parseVolcengineResponse,
   [OPT_TRANS_QWENMT]: parseQwenmtResponse,
-  [OPT_TRANS_LOCALAI]: parseLocalaiResponse,
+  ...(process.env.REACT_APP_NO_LOCAL_AI !== "true" && {
+    [OPT_TRANS_LOCALAI]: parseLocalaiResponse,
+  }),
   [OPT_TRANS_EPHONEAI]: parseEphoneaiResponse,
   [OPT_TRANS_APIMART]: parseEphoneaiResponse,
   [OPT_TRANS_OPENAI]: parseEphoneaiResponse,

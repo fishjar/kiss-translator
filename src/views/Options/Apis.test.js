@@ -108,7 +108,7 @@ jest.mock("../../libs/modelList", () => ({
 
 jest.mock("./LocalModelSelect", () => {
   const React = require("react");
-  return function LocalModelSelect({ value, onChange }) {
+  function LocalModelSelect({ value, onChange }) {
     return React.createElement(
       "div",
       null,
@@ -119,7 +119,8 @@ jest.mock("./LocalModelSelect", () => {
         onChange: (event) => onChange(event.target.value),
       })
     );
-  };
+  }
+  return { __esModule: true, default: LocalModelSelect };
 });
 
 jest.mock("./ReusableAutocomplete", () => {
