@@ -106,4 +106,49 @@ describe("aiResponseParser", () => {
       )
     ).toEqual([{ id: 1, translation: ["世界", ""] }]);
   });
+
+  test("prefers full payload over a leading JSON example", () => {
+    const content =
+      'Example: [{"id":0,"text":"example"}]\n\nOutput:\n[{"id":0,"text":"你好"},{"id":1,"text":"世界"}]';
+    expect(parseJsonTranslationSegments(content, { expectedCount: 2 })).toEqual(
+      [
+        { id: 0, translation: ["你好", ""] },
+        { id: 1, translation: ["世界", ""] },
+      ]
+    );
+    expect(parseJsonTranslationSegments(content)).toEqual([
+      { id: 0, translation: ["你好", ""] },
+      { id: 1, translation: ["世界", ""] },
+    ]);
+
+    const fenced =
+      'Example: [{"id":0,"text":"example"}]\n```json\n[{"id":0,"text":"真实译文"}]\n```';
+    expect(parseJsonTranslationSegments(fenced, { expectedCount: 1 })).toEqual([
+      { id: 0, translation: ["真实译文", ""] },
+    ]);
+  });
+
+  test("preserves valid XML containing a literal JSON example", () => {
+    const xmlWithJson =
+      '<root><t id="0">[zh] [{"id":0,"text":"example"}]</t><t id="1">第二段</t></root>';
+    expect(parseCompleteTranslationSegments(xmlWithJson)).toEqual([
+      { id: 0, translation: ['[zh] [{"id":0,"text":"example"}]', ""] },
+      { id: 1, translation: ["第二段", ""] },
+    ]);
+    expect(
+      parseCompleteTranslationSegments(`Here is the XML:\n${xmlWithJson}`, {
+        protocol: "xml",
+      })
+    ).toEqual([
+      { id: 0, translation: ['[zh] [{"id":0,"text":"example"}]', ""] },
+      { id: 1, translation: ["第二段", ""] },
+    ]);
+  });
+
+  test("handles long malformed delimiter sequences without quadratic blowup", () => {
+    const malformed = "[".repeat(16000) + "{".repeat(16000);
+    const start = Date.now();
+    expect(parseJsonTranslationSegments(malformed)).toEqual([]);
+    expect(Date.now() - start).toBeLessThan(200);
+  });
 });

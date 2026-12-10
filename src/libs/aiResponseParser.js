@@ -101,82 +101,202 @@ const extractJsonSegments = (parsed, decodeText) => {
   return sortSegments(segments);
 };
 
-const findBalancedJsonEnd = (content, start) => {
-  const open = content[start];
-  const close = open === "{" ? "}" : "]";
-  let depth = 0;
+const MAX_JSON_PARSE_ATTEMPTS = 32;
+const XML_LEADING_TAG_RE = /^<(?:root|t|item|seg)\b/i;
+const FENCED_JSON_BLOCK_RE = /```(?:json\d*)?\s*\n?([\s\S]*?)```/gi;
+
+const collectBalancedJsonSpans = (content) => {
+  const spans = [];
+  const stack = [];
   let inString = false;
   let escaped = false;
 
-  for (let i = start; i < content.length; i++) {
+  for (let i = 0; i < content.length; i++) {
     const ch = content[i];
-    if (inString) {
+
+    if (stack.length > 0 && inString) {
       if (escaped) {
         escaped = false;
       } else if (ch === "\\") {
         escaped = true;
       } else if (ch === '"') {
         inString = false;
+      } else if (ch === "\n" || ch === "\r") {
+        inString = false;
+        escaped = false;
       }
       continue;
     }
-    if (ch === '"') {
+
+    if (ch === '"' && stack.length > 0) {
       inString = true;
-    } else if (ch === open) {
-      depth++;
-    } else if (ch === close) {
-      depth--;
-      if (depth === 0) {
-        return i;
+    } else if (ch === "{" || ch === "[") {
+      stack.push({ open: ch, start: i });
+    } else if (ch === "}" || ch === "]") {
+      const expectedOpen = ch === "}" ? "{" : "[";
+      if (stack.length > 0 && stack[stack.length - 1].open === expectedOpen) {
+        const entry = stack.pop();
+        spans.push({ start: entry.start, end: i });
       }
     }
   }
 
-  return -1;
+  return spans;
 };
 
-export const parseJsonTranslationSegments = (
-  content,
-  { decodeText = identity } = {}
-) => {
+const isLineBoundaryStart = (content, start) => {
+  const prevNewline = content.lastIndexOf("\n", start - 1);
+  return content.slice(prevNewline + 1, start).trim() === "";
+};
+
+const scoreJsonCandidate = (segments, expectedCount) => {
+  const uniqueIds = new Set();
+  let matchedExpected = 0;
+  let outOfRange = 0;
+
+  for (const seg of segments) {
+    if (seg.id >= 0) {
+      if (!uniqueIds.has(seg.id)) {
+        uniqueIds.add(seg.id);
+        if (expectedCount > 0 && seg.id < expectedCount) {
+          matchedExpected++;
+        }
+      }
+      if (expectedCount > 0 && seg.id >= expectedCount) {
+        outOfRange++;
+      }
+    } else if (expectedCount > 0) {
+      outOfRange++;
+    }
+  }
+
+  return {
+    matchedExpected,
+    outOfRange,
+    uniqueCount: uniqueIds.size,
+    totalCount: segments.length,
+  };
+};
+
+const isBetterJsonCandidate = (next, best, expectedCount) => {
+  if (!best) return true;
+  if (expectedCount > 0) {
+    if (next.score.matchedExpected !== best.score.matchedExpected) {
+      return next.score.matchedExpected > best.score.matchedExpected;
+    }
+    if (next.score.outOfRange !== best.score.outOfRange) {
+      return next.score.outOfRange < best.score.outOfRange;
+    }
+  } else if (next.score.uniqueCount !== best.score.uniqueCount) {
+    return next.score.uniqueCount > best.score.uniqueCount;
+  }
+  if (next.score.totalCount !== best.score.totalCount) {
+    return next.score.totalCount > best.score.totalCount;
+  }
+  if (next.explicitBoundary !== best.explicitBoundary) {
+    return next.explicitBoundary;
+  }
+  return next.start > best.start;
+};
+
+const tryParseJsonSegments = (raw, decodeText) => {
+  try {
+    const parsed = JSON.parse(raw);
+    return extractJsonSegments(parsed, decodeText);
+  } catch {
+    return [];
+  }
+};
+
+const parseDirectJsonTranslationSegments = (content, decodeText) => {
   const start = content.search(/(\{|\[)/);
   const end = Math.max(content.lastIndexOf("}"), content.lastIndexOf("]"));
   if (start < 0 || end < start) {
     return [];
   }
+  return tryParseJsonSegments(content.substring(start, end + 1), decodeText);
+};
 
-  try {
-    const parsed = JSON.parse(content.substring(start, end + 1));
-    const segments = extractJsonSegments(parsed, decodeText);
-    if (segments.length > 0) {
-      return segments;
-    }
-  } catch {
-    // Fall through to balanced-block scan when surrounding text contains braces/brackets.
+export const parseJsonTranslationSegments = (
+  content,
+  { decodeText = identity, expectedCount = 0 } = {}
+) => {
+  if (!content) {
+    return [];
   }
 
-  for (let i = start; i <= end; i++) {
-    const ch = content[i];
-    if (ch !== "{" && ch !== "[") {
-      continue;
+  let bestCandidate = null;
+  const considerCandidate = (segments, start, explicitBoundary) => {
+    if (segments.length === 0) return;
+    const candidate = {
+      segments,
+      start,
+      explicitBoundary,
+      score: scoreJsonCandidate(segments, expectedCount),
+    };
+    if (isBetterJsonCandidate(candidate, bestCandidate, expectedCount)) {
+      bestCandidate = candidate;
     }
-    const closeIdx = findBalancedJsonEnd(content, i);
-    if (closeIdx < 0) {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(content.substring(i, closeIdx + 1));
-      const segments = extractJsonSegments(parsed, decodeText);
-      if (segments.length > 0) {
-        return segments;
+  };
+
+  if (content.includes("```")) {
+    FENCED_JSON_BLOCK_RE.lastIndex = 0;
+    let match;
+    let attempts = 0;
+    while (
+      (match = FENCED_JSON_BLOCK_RE.exec(content)) !== null &&
+      attempts < MAX_JSON_PARSE_ATTEMPTS
+    ) {
+      const inner = match[1].trim();
+      if (!inner || !inner.includes('"') || !inner.includes(":")) {
+        continue;
       }
-      i = closeIdx;
-    } catch {
-      // Try next opening delimiter.
+      attempts++;
+      const segments = tryParseJsonSegments(inner, decodeText);
+      considerCandidate(segments, match.index, true);
+    }
+    if (bestCandidate) {
+      return bestCandidate.segments;
     }
   }
 
-  return [];
+  const directSegments = parseDirectJsonTranslationSegments(
+    content,
+    decodeText
+  );
+  if (directSegments.length > 0) {
+    return directSegments;
+  }
+
+  const spans = collectBalancedJsonSpans(content);
+  spans.sort((a, b) => a.start - b.start || b.end - a.end);
+
+  let coveredEnd = -1;
+  let attempts = 0;
+  for (const span of spans) {
+    if (span.start <= coveredEnd && span.end <= coveredEnd) {
+      continue;
+    }
+    if (attempts >= MAX_JSON_PARSE_ATTEMPTS) {
+      break;
+    }
+    const slice = content.substring(span.start, span.end + 1);
+    if (!slice.includes('"') || !slice.includes(":")) {
+      continue;
+    }
+    attempts++;
+    const segments = tryParseJsonSegments(slice, decodeText);
+    if (segments.length > 0) {
+      coveredEnd = Math.max(coveredEnd, span.end);
+      considerCandidate(
+        segments,
+        span.start,
+        isLineBoundaryStart(content, span.start)
+      );
+    }
+  }
+
+  return bestCandidate ? bestCandidate.segments : [];
 };
 
 /**
@@ -273,15 +393,46 @@ export const parseLineTranslationSegments = (
  */
 export const parseCompleteTranslationSegments = (
   content,
-  { decodeText = identity } = {}
+  { decodeText = identity, protocol = "", expectedCount = 0 } = {}
 ) => {
-  const jsonSegments = parseJsonTranslationSegments(content, { decodeText });
-  if (jsonSegments.length > 0) return jsonSegments;
+  const trimmed = content.trimStart();
+
+  if (protocol === "xml" || XML_LEADING_TAG_RE.test(trimmed)) {
+    const xmlSegments = parseXmlTranslationSegments(content);
+    if (xmlSegments.length > 0) return xmlSegments;
+  }
+
+  if (protocol === "line") {
+    const lineSegments = parseLineTranslationSegments(content, { decodeText });
+    if (lineSegments.length > 0) return lineSegments;
+  }
+
+  if (protocol === "json") {
+    const jsonSegments = parseJsonTranslationSegments(content, {
+      decodeText,
+      expectedCount,
+    });
+    if (jsonSegments.length > 0) return jsonSegments;
+  }
+
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    const directJsonSegments = parseDirectJsonTranslationSegments(
+      content,
+      decodeText
+    );
+    if (directJsonSegments.length > 0) return directJsonSegments;
+  }
 
   const xmlSegments = parseXmlTranslationSegments(content);
   // 注意：XML 解析故意不传入 decodeText(decodeHTMLEntities)
   // 因为 decodeHTMLEntities 底层使用 textContent 会剥离掉译文保留的富文本标签(如 <b>)，应保持原样
   if (xmlSegments.length > 0) return xmlSegments;
+
+  const fallbackJsonSegments = parseJsonTranslationSegments(content, {
+    decodeText,
+    expectedCount,
+  });
+  if (fallbackJsonSegments.length > 0) return fallbackJsonSegments;
 
   return parseLineTranslationSegments(content, { decodeText });
 };
