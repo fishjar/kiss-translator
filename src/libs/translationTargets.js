@@ -80,31 +80,37 @@ export function hasBlockLayout(
   if (canCache && blockCache.has(node)) return blockCache.get(node);
   const stack = [node];
   const visited = canCache ? [] : null;
+  let block;
   while (stack.length) {
     const current = stack.pop();
     if (canCache && current && typeof current === "object") {
       if (blockCache.has(current)) {
         if (blockCache.get(current)) {
-          blockCache.set(node, true);
-          return true;
+          block = current;
+          break;
         }
         continue;
       }
       visited.push(current);
     }
-    if (isForcedBlock?.(current)) {
-      if (canCache) blockCache.set(node, true);
-      return true;
-    }
-    const layout = readLayout(current);
+    const layout = isForcedBlock?.(current) ? "block" : readLayout(current);
     if (layout === "hidden" || layout === "atomic") continue;
     if (layout === "block") {
-      if (canCache) blockCache.set(node, true);
-      return true;
+      if (!canCache) return true;
+      block = current;
+      break;
     }
     const children = current.children;
     if (!children?.length || isPreservedInline?.(current)) continue;
     for (const child of children) stack.push(child);
+  }
+  if (block) {
+    // 只有命中节点到本次查询根之间的祖先包含该块，已访问的旁支不能标为 true。
+    for (let ancestor = block; ancestor; ancestor = ancestor.parentNode) {
+      blockCache.set(ancestor, true);
+      if (ancestor === node) break;
+    }
+    return true;
   }
   if (visited) {
     for (const item of visited) blockCache.set(item, false);

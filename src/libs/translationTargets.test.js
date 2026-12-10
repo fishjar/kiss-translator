@@ -291,3 +291,21 @@ test("hasBlockLayout with a shared cache avoids quadratic layout reads on deep i
 
   expect(readLayout).toHaveBeenCalledTimes(depth);
 });
+
+test("hasBlockLayout caches the path to a block without marking its siblings", () => {
+  const depth = 40;
+  document.body.innerHTML = `<span>${"<span>Text".repeat(depth)}<b style="display:block"></b>${"</span>".repeat(depth)}<i>Sibling</i></span>`;
+  const root = document.body.firstElementChild;
+  const readLayout = jest.fn(getNodeLayout);
+  const blockCache = new WeakMap();
+  const isBlock = (node) =>
+    hasBlockLayout(node, null, null, readLayout, blockCache);
+
+  expect(isBlock(root)).toBe(true);
+  readLayout.mockClear();
+  for (let node = root.firstElementChild; node; node = node.firstElementChild) {
+    expect(isBlock(node)).toBe(true);
+  }
+  expect(readLayout).not.toHaveBeenCalled();
+  expect(isBlock(root.lastElementChild)).toBe(false);
+});

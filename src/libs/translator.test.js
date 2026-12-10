@@ -412,6 +412,22 @@ describe("Translator rule styles", () => {
     expect(tryDetectLang).not.toHaveBeenCalled();
   });
 
+  test("preview skips the KISS UI ancestor lookup for a nonmatching keep selector", () => {
+    document.body.innerHTML = '<main id="root"><p>Plain paragraph</p></main>';
+    const translator = createTranslator(
+      { transOpen: "false", keepSelector: "code" },
+      { preInit: false }
+    );
+    const paragraph = document.querySelector("p");
+    const closest = jest.spyOn(paragraph, "closest");
+    try {
+      expect(translator.previewRule().targets).toEqual([paragraph]);
+      expect(closest).not.toHaveBeenCalledWith(Translator.KISS_IGNORE_SELECTOR);
+    } finally {
+      closest.mockRestore();
+    }
+  });
+
   test("translation does not force unloaded inline images to zero size", async () => {
     document.body.innerHTML =
       '<main id="root"><p>Mod description <img id="preview" src="preview.jpg"></p></main>';

@@ -3589,13 +3589,13 @@ export class Translator {
   ) {
     if (!Translator.isElement(node)) return false;
     try {
-      const ignoredByKiss = isKissIgnoredFn
-        ? isKissIgnoredFn(node)
-        : this.#isKissIgnoredNode(node);
       return (
         node.matches(rule.keepSelector) &&
         !node.matches(NON_CONTENT_SELECTOR) &&
-        !ignoredByKiss &&
+        // 只对保留候选查找 UI 祖先，普通节点在扫描热路径上直接短路。
+        !(isKissIgnoredFn
+          ? isKissIgnoredFn(node)
+          : this.#isKissIgnoredNode(node)) &&
         !["hidden", "block"].includes(readLayout(node)) &&
         !this.#matchesBlockSelector(node, rule)
       );
