@@ -920,6 +920,35 @@ describe("Translator rule styles", () => {
       }
     );
 
+    test("checks the UI ancestor once per mutation batch and refreshes it on the next delivery", async () => {
+      document.body.innerHTML =
+        '<main id="root"><section data-kiss-ui><p>Initial text</p></section></main>';
+      createTranslator();
+      await flushMutations();
+      const paragraph = document.querySelector("p");
+      const source = paragraph.firstChild;
+      const closest = jest.spyOn(paragraph, "closest");
+      try {
+        for (let i = 0; i < 20; i++) source.nodeValue = `UI update ${i}`;
+        await flushMutations();
+        expect(
+          closest.mock.calls.filter(
+            ([selector]) => selector === Translator.KISS_IGNORE_SELECTOR
+          )
+        ).toHaveLength(1);
+        expect(apiTranslate).not.toHaveBeenCalled();
+
+        paragraph.parentElement.removeAttribute("data-kiss-ui");
+        source.nodeValue = "Visible page update";
+        await flushMutations();
+        expect(apiTranslate).toHaveBeenCalledWith(
+          expect.objectContaining({ text: "Visible page update" })
+        );
+      } finally {
+        closest.mockRestore();
+      }
+    });
+
     test("rescans content edited while detached across observer deliveries", async () => {
       document.body.innerHTML =
         '<main id="root"><p>Original paragraph.</p><p>Other paragraph.</p></main>';

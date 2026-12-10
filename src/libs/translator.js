@@ -1418,12 +1418,13 @@ export class Translator {
   // 监控页面动态变化
   #createMutationObserver() {
     return new MutationObserver((mutations) => {
+      // 两轮遍历共用本次回调的 UI 祖先判断；下次 DOM 变更重新检查。
       const scanContext = this.#createScanContext();
       const removedParents = new Map();
       const insertedBeforeRemoval = new Set();
       const changedTargets = new Set();
       for (const mutation of mutations) {
-        if (this.#isIgnoredMutation(mutation)) continue;
+        if (this.#isIgnoredMutation(mutation, scanContext)) continue;
         if (mutation.type === "characterData") {
           if (mutation.oldValue !== mutation.target.nodeValue) {
             changedTargets.add(mutation.target);
@@ -1451,7 +1452,7 @@ export class Translator {
       }
 
       for (const mutation of mutations) {
-        if (this.#isIgnoredMutation(mutation)) continue;
+        if (this.#isIgnoredMutation(mutation, scanContext)) continue;
 
         if (mutation.type === "characterData") {
           if (
@@ -1532,7 +1533,7 @@ export class Translator {
     );
   }
 
-  #isIgnoredMutation(mutation) {
+  #isIgnoredMutation(mutation, scanContext) {
     const target = mutation.target;
     return (
       this.#ignoredMutationTargets.has(target) ||
@@ -1540,7 +1541,7 @@ export class Translator {
         this.#ignoredMutationTargets.has(target.parentNode)) ||
       this.#skipMoNodes.has(target) ||
       this.#plainTextPreprocessingNodes.has(target) ||
-      this.#isKissIgnoredNode(
+      scanContext.isKissIgnored(
         target.nodeType === Node.TEXT_NODE ? target.parentElement : target
       )
     );
