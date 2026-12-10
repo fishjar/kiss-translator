@@ -102,7 +102,7 @@ const extractJsonSegments = (parsed, decodeText) => {
 };
 
 const MAX_JSON_PARSE_ATTEMPTS = 32;
-const XML_LEADING_TAG_RE = /^<(?:root|t|item|seg)\b/i;
+const XML_OPENING_TAG_RE = /^[ \t]*<(?:root|t|item|seg)\b/im;
 const FENCED_JSON_BLOCK_RE = /```(?:json\d*)?\s*\n?([\s\S]*?)```/gi;
 
 const collectBalancedJsonSpans = (content) => {
@@ -193,8 +193,11 @@ const isBetterJsonCandidate = (next, best, expectedCount) => {
   if (next.score.totalCount !== best.score.totalCount) {
     return next.score.totalCount > best.score.totalCount;
   }
-  if (next.explicitBoundary !== best.explicitBoundary) {
-    return next.explicitBoundary;
+  if (next.fenced !== best.fenced) {
+    return next.fenced;
+  }
+  if (next.lineBoundary !== best.lineBoundary) {
+    return next.lineBoundary;
   }
   return next.start > best.start;
 };
@@ -226,12 +229,17 @@ export const parseJsonTranslationSegments = (
   }
 
   let bestCandidate = null;
-  const considerCandidate = (segments, start, explicitBoundary) => {
+  const considerCandidate = (
+    segments,
+    start,
+    { fenced = false, lineBoundary = false } = {}
+  ) => {
     if (segments.length === 0) return;
     const candidate = {
       segments,
       start,
-      explicitBoundary,
+      fenced,
+      lineBoundary,
       score: scoreJsonCandidate(segments, expectedCount),
     };
     if (isBetterJsonCandidate(candidate, bestCandidate, expectedCount)) {
@@ -253,10 +261,10 @@ export const parseJsonTranslationSegments = (
       }
       attempts++;
       const segments = tryParseJsonSegments(inner, decodeText);
-      considerCandidate(segments, match.index, true);
-    }
-    if (bestCandidate) {
-      return bestCandidate.segments;
+      considerCandidate(segments, match.index, {
+        fenced: true,
+        lineBoundary: true,
+      });
     }
   }
 
@@ -265,7 +273,12 @@ export const parseJsonTranslationSegments = (
     decodeText
   );
   if (directSegments.length > 0) {
-    return directSegments;
+    const directStart = content.search(/(\{|\[)/);
+    considerCandidate(directSegments, directStart, {
+      fenced: false,
+      lineBoundary: isLineBoundaryStart(content, directStart),
+    });
+    return bestCandidate.segments;
   }
 
   const spans = collectBalancedJsonSpans(content);
@@ -288,11 +301,10 @@ export const parseJsonTranslationSegments = (
     const segments = tryParseJsonSegments(slice, decodeText);
     if (segments.length > 0) {
       coveredEnd = Math.max(coveredEnd, span.end);
-      considerCandidate(
-        segments,
-        span.start,
-        isLineBoundaryStart(content, span.start)
-      );
+      considerCandidate(segments, span.start, {
+        fenced: false,
+        lineBoundary: isLineBoundaryStart(content, span.start),
+      });
     }
   }
 
@@ -395,9 +407,7 @@ export const parseCompleteTranslationSegments = (
   content,
   { decodeText = identity, protocol = "", expectedCount = 0 } = {}
 ) => {
-  const trimmed = content.trimStart();
-
-  if (protocol === "xml" || XML_LEADING_TAG_RE.test(trimmed)) {
+  if (protocol === "xml") {
     const xmlSegments = parseXmlTranslationSegments(content);
     if (xmlSegments.length > 0) return xmlSegments;
   }
@@ -415,24 +425,29 @@ export const parseCompleteTranslationSegments = (
     if (jsonSegments.length > 0) return jsonSegments;
   }
 
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    const directJsonSegments = parseDirectJsonTranslationSegments(
-      content,
-      decodeText
-    );
-    if (directJsonSegments.length > 0) return directJsonSegments;
+  if (protocol !== "xml" && XML_OPENING_TAG_RE.test(content)) {
+    const xmlSegments = parseXmlTranslationSegments(content);
+    if (xmlSegments.length > 0) return xmlSegments;
   }
 
-  const xmlSegments = parseXmlTranslationSegments(content);
-  // 注意：XML 解析故意不传入 decodeText(decodeHTMLEntities)
-  // 因为 decodeHTMLEntities 底层使用 textContent 会剥离掉译文保留的富文本标签(如 <b>)，应保持原样
-  if (xmlSegments.length > 0) return xmlSegments;
+  if (protocol !== "json") {
+    const jsonSegments = parseJsonTranslationSegments(content, {
+      decodeText,
+      expectedCount,
+    });
+    if (jsonSegments.length > 0) return jsonSegments;
+  }
 
-  const fallbackJsonSegments = parseJsonTranslationSegments(content, {
-    decodeText,
-    expectedCount,
-  });
-  if (fallbackJsonSegments.length > 0) return fallbackJsonSegments;
+  if (protocol !== "xml") {
+    const xmlSegments = parseXmlTranslationSegments(content);
+    // 注意：XML 解析故意不传入 decodeText(decodeHTMLEntities)
+    // 因为 decodeHTMLEntities 底层使用 textContent 会剥离掉译文保留的富文本标签(如 <b>)，应保持原样
+    if (xmlSegments.length > 0) return xmlSegments;
+  }
+
+  if (protocol === "line") {
+    return [];
+  }
 
   return parseLineTranslationSegments(content, { decodeText });
 };

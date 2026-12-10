@@ -126,6 +126,23 @@ describe("aiResponseParser", () => {
     expect(parseJsonTranslationSegments(fenced, { expectedCount: 1 })).toEqual([
       { id: 0, translation: ["真实译文", ""] },
     ]);
+
+    const fencedExampleBeforeBatch = [
+      "Example:",
+      "```json",
+      '[{"id":0,"text":"example"}]',
+      "```",
+      "Output:",
+      '[{"id":0,"text":"first"},{"id":1,"text":"second"}]',
+    ].join("\n");
+    expect(
+      parseJsonTranslationSegments(fencedExampleBeforeBatch, {
+        expectedCount: 2,
+      })
+    ).toEqual([
+      { id: 0, translation: ["first", ""] },
+      { id: 1, translation: ["second", ""] },
+    ]);
   });
 
   test("preserves valid XML containing a literal JSON example", () => {
@@ -142,6 +159,21 @@ describe("aiResponseParser", () => {
     ).toEqual([
       { id: 0, translation: ['[zh] [{"id":0,"text":"example"}]', ""] },
       { id: 1, translation: ["第二段", ""] },
+    ]);
+    expect(
+      parseCompleteTranslationSegments(`Here is the XML:\n${xmlWithJson}`)
+    ).toEqual([
+      { id: 0, translation: ['[zh] [{"id":0,"text":"example"}]', ""] },
+      { id: 1, translation: ["第二段", ""] },
+    ]);
+  });
+
+  test("preserves JSON payload containing XML tags after a preamble", () => {
+    const jsonWithXml =
+      'Here is the translation:\n[{"id":0,"text":"Keep <t>sample</t> here"},{"id":1,"text":"second"}]';
+    expect(parseCompleteTranslationSegments(jsonWithXml)).toEqual([
+      { id: 0, translation: ["Keep <t>sample</t> here", ""] },
+      { id: 1, translation: ["second", ""] },
     ]);
   });
 
