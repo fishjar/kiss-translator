@@ -273,3 +273,39 @@ test("normalizeRenderedTextNode collapses lone CR to space in pre-line and keeps
   p.textContent = "First\rSecond\r\nThird";
   expect(getRenderedVisibleText(p)).toBe("First Second\nThird");
 });
+
+test("hasBlockLayout with a shared cache avoids quadratic layout reads on deep inline trees", () => {
+  const depth = 40;
+  document.body.innerHTML = `${"<span>".repeat(depth)}Deep inline text${"</span>".repeat(depth)}`;
+  const root = document.body.firstElementChild;
+  const readLayout = jest.fn(getNodeLayout);
+  const blockCache = new WeakMap();
+
+  let current = root;
+  while (current) {
+    expect(hasBlockLayout(current, null, null, readLayout, blockCache)).toBe(
+      false
+    );
+    current = current.firstElementChild;
+  }
+
+  expect(readLayout).toHaveBeenCalledTimes(depth);
+});
+
+test("hasBlockLayout caches the path to a block without marking its siblings", () => {
+  const depth = 40;
+  document.body.innerHTML = `<span>${"<span>Text".repeat(depth)}<b style="display:block"></b>${"</span>".repeat(depth)}<i>Sibling</i></span>`;
+  const root = document.body.firstElementChild;
+  const readLayout = jest.fn(getNodeLayout);
+  const blockCache = new WeakMap();
+  const isBlock = (node) =>
+    hasBlockLayout(node, null, null, readLayout, blockCache);
+
+  expect(isBlock(root)).toBe(true);
+  readLayout.mockClear();
+  for (let node = root.firstElementChild; node; node = node.firstElementChild) {
+    expect(isBlock(node)).toBe(true);
+  }
+  expect(readLayout).not.toHaveBeenCalled();
+  expect(isBlock(root.lastElementChild)).toBe(false);
+});

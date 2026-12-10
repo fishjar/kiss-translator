@@ -73,18 +73,47 @@ export function hasBlockLayout(
   node,
   isForcedBlock,
   isPreservedInline,
-  readLayout = getNodeLayout
+  readLayout = getNodeLayout,
+  blockCache = null
 ) {
+  const canCache = Boolean(blockCache && node && typeof node === "object");
+  if (canCache && blockCache.has(node)) return blockCache.get(node);
   const stack = [node];
+  const visited = canCache ? [] : null;
+  let block;
   while (stack.length) {
     const current = stack.pop();
-    if (isForcedBlock?.(current)) return true;
-    const layout = readLayout(current);
+    if (canCache && current && typeof current === "object") {
+      if (blockCache.has(current)) {
+        if (blockCache.get(current)) {
+          block = current;
+          break;
+        }
+        continue;
+      }
+      visited.push(current);
+    }
+    const layout = isForcedBlock?.(current) ? "block" : readLayout(current);
     if (layout === "hidden" || layout === "atomic") continue;
-    if (layout === "block") return true;
+    if (layout === "block") {
+      if (!canCache) return true;
+      block = current;
+      break;
+    }
     const children = current.children;
     if (!children?.length || isPreservedInline?.(current)) continue;
     for (const child of children) stack.push(child);
+  }
+  if (block) {
+    // 只有命中节点到本次查询根之间的祖先包含该块，已访问的旁支不能标为 true。
+    for (let ancestor = block; ancestor; ancestor = ancestor.parentNode) {
+      blockCache.set(ancestor, true);
+      if (ancestor === node) break;
+    }
+    return true;
+  }
+  if (visited) {
+    for (const item of visited) blockCache.set(item, false);
   }
   return false;
 }
@@ -100,10 +129,11 @@ export function isInlineHidden(node) {
   return win.getComputedStyle(node).display === "none";
 }
 
-export function isInInlineHidden(node) {
+export function isInInlineHidden(node, readLayout) {
   let current = node?.nodeType === 3 ? node.parentNode : node;
   while (current) {
-    if (isInlineHidden(current)) return true;
+    if (readLayout ? readLayout(current) === "hidden" : isInlineHidden(current))
+      return true;
     current = current.parentNode || current.host;
   }
   return false;
@@ -376,7 +406,7 @@ export function visitTranslationTargets(root, options, visit) {
   if (
     !root ||
     ![1, 11].includes(root.nodeType) ||
-    isInInlineHidden(root) ||
+    isInInlineHidden(root, getLayout) ||
     root.closest?.(ignoreSelector) ||
     getPreservedInlineAncestor(root, isPreservedInline)
   )
@@ -386,7 +416,7 @@ export function visitTranslationTargets(root, options, visit) {
     if (root.matches?.(selector)) visit(root);
     root.querySelectorAll(selector).forEach((node) => {
       if (
-        !isInInlineHidden(node) &&
+        !isInInlineHidden(node, getLayout) &&
         !node.closest(ignoreSelector) &&
         !getPreservedInlineAncestor(node, isPreservedInline)
       )
