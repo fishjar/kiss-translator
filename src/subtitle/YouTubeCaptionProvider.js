@@ -523,11 +523,19 @@ export class YouTubeCaptionProvider {
     if (cc !== this.#boundCc) {
       this.#boundCc = cc;
       this.#lastCc = cc?.getAttribute("aria-pressed") === "true";
-      // 视频载入时原生字幕处于关闭状态：只要没有配置 ASR 服务，就先不启动翻译，
-      // 等用户打开 CC 后再开始，否则 CC 关闭的视频也会显示译文（#1450）。
-      // 配置了 ASR 时保持原行为，字幕源仍需抓取供 ASR 等待期间展示。
-      if (!this.#asr && cc?.getAttribute("aria-pressed") === "false")
-        this.#ccBlocked = true;
+      // 原生字幕开关首次出现或控件被重建时，如果 CC 处于关闭状态且没有可用的
+      // ASR 服务，就停止正在进行的抓取/渲染，等用户打开 CC 后再开始，否则
+      // CC 关闭的视频也会显示译文（#1450）。配置了 ASR 服务时保持原行为，
+      // 字幕源仍需抓取供 ASR 等待期间展示。
+      if (cc?.getAttribute("aria-pressed") === "false" && !this.#asr?.service()) {
+        const active =
+          this.#acquirer?.inFlight ||
+          this.#managerInstance ||
+          this.#subtitleListManager ||
+          this.#subtitles.length;
+        if (active) this.#stopForDisabledCc();
+        else this.#ccBlocked = true;
+      }
       if (cc) this.#observeYtSubtitleState(cc);
     }
     if (this.#setting.autoTranslate && !this.#ccBlocked)
@@ -967,22 +975,7 @@ export class YouTubeCaptionProvider {
       this.#ccIntentAt &&
       Date.now() - this.#ccIntentAt < 1500
     ) {
-      this.#ccBlocked = true;
-      this.#playerUi.resetTaskFeedback();
-      this.#acquisitionVersion++;
-      this.#acquirer?.cancel();
-      this.#bridge?.clear();
-      this.#processingVersion++;
-      this.#processingId = null;
-      this.#subtitleAbortController?.abort();
-      this.#aiChunkScheduler = null;
-      this.#destroyManager();
-      this.#acquisitionState = {
-        ...this.#acquisitionState,
-        phase: "cc_off",
-        code: null,
-        cooldownUntil: this.#captionCooldownUntil,
-      };
+      this.#stopForDisabledCc();
     }
     this.#ccIntentAt = 0;
     this.#playerUi.updateMenuProps();
@@ -2260,6 +2253,31 @@ export class YouTubeCaptionProvider {
    * @private
    * @returns {void}
    */
+  /**
+   * 原生 CC 已关闭且不应继续翻译时，统一取消抓取/处理并销毁渲染器。
+   *
+   * @private
+   * @returns {void}
+   */
+  #stopForDisabledCc() {
+    this.#ccBlocked = true;
+    this.#playerUi.resetTaskFeedback();
+    this.#acquisitionVersion++;
+    this.#acquirer?.cancel();
+    this.#bridge?.clear();
+    this.#processingVersion++;
+    this.#processingId = null;
+    this.#subtitleAbortController?.abort();
+    this.#aiChunkScheduler = null;
+    this.#destroyManager();
+    this.#acquisitionState = {
+      ...this.#acquisitionState,
+      phase: "cc_off",
+      code: null,
+      cooldownUntil: this.#captionCooldownUntil,
+    };
+  }
+
   #destroyManager({ destroyList = false } = {}) {
     this.#playerUi.showYtCaption();
 
