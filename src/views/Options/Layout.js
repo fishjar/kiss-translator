@@ -1,7 +1,14 @@
 import { SDK_VERSION } from "../../providers/sdk/version";
 import { logger } from "../../libs/log";
 import { isGm } from "../../libs/client";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
@@ -119,10 +126,10 @@ export default function Layout() {
     : process.env.REACT_APP_VERSION;
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [liteDialogOpen, setLiteDialogOpen] = useState(false);
-  const showLiteDialog = () => {
+  const showLiteDialog = useCallback(() => {
     setNavigationOpen(false);
     setLiteDialogOpen(true);
-  };
+  }, []);
   const navigationTriggerRef = useRef(null);
   const backgroundRef = useRef(null);
   const [latestVersion, setLatestVersion] = useState("");

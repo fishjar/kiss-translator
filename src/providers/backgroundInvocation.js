@@ -39,13 +39,16 @@ export function invokeBackgroundPlugin(
       const available = changes[STOKEY_SETTING]
         ? availableServiceIds(changes[STOKEY_SETTING].newValue)
         : null;
-      if (available && !available.has(instance.apiSlug))
+      if (available && !available.has(instance.apiSlug)) {
+        // Origin 规则同步可能在 finally 清理前恢复，先阻止它获取宿主。
+        stopped = true;
         invalidate(
           providerError(
             "SERVICE_UNAVAILABLE",
             "Service was disabled or deleted."
           )
         );
+      }
     };
     browser.storage.onChanged.addListener(changed);
     try {
@@ -60,6 +63,7 @@ export function invokeBackgroundPlugin(
             await ensurePluginOriginRules(instance);
             if (ctx.signal.aborted) throw ctx.signal.reason;
           }
+          if (stopped) return;
           const lease = acquireExternalProviderHost();
           if (lease) {
             release = lease.release;

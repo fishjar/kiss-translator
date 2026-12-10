@@ -175,6 +175,46 @@ test("Chromium Lite shares a plugin-only Offscreen document across concurrent ca
     else process.env.REACT_APP_LITE = originalLite;
   }
 });
+test.each([false, true])(
+  "disabling during Origin synchronization prevents a late host lease (wait for rejection: %p)",
+  async (waitForRejection) => {
+    let finishOriginSync;
+    ensurePluginOriginRules.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOriginSync = resolve;
+        })
+    );
+    const declared = {
+      ...instance,
+      provider: {
+        ...instance.provider,
+        permissions: { originRewrite: ["https://api.example"] },
+      },
+    };
+    const task = invokeBackgroundPlugin(declared, "parseImage", {});
+    await flush();
+    expect(ensurePluginOriginRules).toHaveBeenCalledWith(declared);
+    browser.storage.onChanged.addListener.mock.calls[0][0](
+      {
+        [STOKEY_SETTING]: {
+          newValue: { transApis: [{ ...declared, isDisabled: true }] },
+        },
+      },
+      "local"
+    );
+    if (!waitForRejection) finishOriginSync();
+    await expect(task.result).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+    if (waitForRejection) finishOriginSync();
+    await flush();
+    expect(providerHostBusy()).toBe(false);
+    expect(localAiHost).not.toHaveBeenCalled();
+    expect(invokeProviderPort).not.toHaveBeenCalled();
+  }
+);
+
 test("disabling during host startup prevents a late host call", async () => {
   let answer;
   localAiHost.mockReturnValueOnce(
