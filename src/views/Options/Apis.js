@@ -82,13 +82,8 @@ import { useConfirm } from "../../hooks/Confirm";
 import { fetchModelCatalog } from "../../libs/modelList";
 import Box from "@mui/material/Box";
 import ReusableAutocomplete from "./ReusableAutocomplete";
-import LocalModelSelect from "./LocalModelSelect";
 import TtsVoiceSelect from "./TtsVoiceSelect";
 import { OPT_TRANS_SYSTEM_TTS } from "../../config/apiConstants";
-import {
-  localTtsVoiceOptions,
-  defaultLocalTtsVoice,
-} from "../../localAi/core/ttsVoices";
 import ShowMoreButton from "./ShowMoreButton";
 import {
   OPT_TRANS_DEEPLX,
@@ -352,13 +347,18 @@ function LegacyApiFields({
         [name]: value,
       };
 
-      if (
-        name === "modelRef" &&
-        !localTtsVoiceOptions(value).some(
-          (voice) => voice.value === baseData.voice
+      if (process.env.REACT_APP_LITE !== "true" && name === "modelRef") {
+        const {
+          localTtsVoiceOptions,
+          defaultLocalTtsVoice,
+        } = require("../../localAi/core/ttsVoices");
+        if (
+          !localTtsVoiceOptions(value).some(
+            (voice) => voice.value === baseData.voice
+          )
         )
-      )
-        newData.voice = defaultLocalTtsVoice(value);
+          newData.voice = defaultLocalTtsVoice(value);
+      }
 
       if (["model", "modelRef", "device", "url"].includes(name)) {
         const supported = supportedApiCapabilities(newData);
@@ -621,6 +621,10 @@ function LegacyApiFields({
     subtitlePromptSlug = "",
     dictPromptSlug = "",
   } = activeFormData;
+  const LocalModelSelect =
+    process.env.REACT_APP_LITE !== "true"
+      ? require("./LocalModelSelect").default
+      : null;
   const hasCapability = (cap) => supportsApiCapability(activeFormData, cap);
   const { batch: hasBatch, stream: hasStreaming } =
     serviceTransportFeatures(activeFormData);
@@ -890,7 +894,7 @@ function LegacyApiFields({
             />
           </Box>
 
-          {sourceType === "local" && (
+          {process.env.REACT_APP_LITE !== "true" && sourceType === "local" && (
             <>
               <Stack spacing={2} sx={{ gridColumn: "1 / -1" }}>
                 <LocalModelSelect
@@ -1990,7 +1994,13 @@ export default function Apis() {
   const detailPanelRef = useRef(null);
 
   const apiItems = useMemo(
-    () => transApis.map((api) => ({ api })),
+    () =>
+      transApis
+        .filter(
+          (api) =>
+            process.env.REACT_APP_LITE !== "true" || api.apiType !== "LocalAI"
+        )
+        .map((api) => ({ api })),
     [transApis]
   );
 

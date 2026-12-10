@@ -94,7 +94,9 @@ const genLocalAI = ({
 };
 
 const genReqFuncs = {
-  [OPT_TRANS_LOCALAI]: genLocalAI,
+  ...(process.env.REACT_APP_LITE !== "true" && {
+    [OPT_TRANS_LOCALAI]: genLocalAI,
+  }),
   [OPT_TRANS_GOOGLE]: genGoogle,
   [OPT_TRANS_GOOGLE_2]: genGoogle2,
   [OPT_TRANS_GOOGLE_CLOUD]: genGoogleCloud,

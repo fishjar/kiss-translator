@@ -141,66 +141,88 @@ test("zx CLI entry executes archive main and fails loudly on missing build", asy
   }
 });
 
-test("zx CLI entry produces five zips when sources are ready", async (t) => {
-  let bestzipMain = null;
-  try {
-    bestzipMain = require.resolve("bestzip/bin/cli.js");
-  } catch {
-    bestzipMain = null;
-  }
-  if (!bestzipMain) {
-    // 显式跳因须点明判据：本地 devDep 缺席才跳，绝不因网络/开关文案跳。
-    t.skip("bestzip not installed locally; offline zip contract unchecked");
-    return;
-  }
-  // 就绪相：本地 devDep 在场即实跑完整 zip 合同，绝不因网络/开关文案跳过。
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "archive-ready-"));
-  try {
-    const build = path.join(tmp, "build");
-    for (const dir of ["chrome", "edge", "firefox", "thunderbird"]) {
-      await fs.mkdir(path.join(build, dir), { recursive: true });
-      await fs.writeFile(path.join(build, dir, "index.html"), "<html></html>");
+for (const { edition, flags, clients } of [
+  {
+    edition: "full",
+    flags: [],
+    clients: ["chrome", "edge", "userscript", "firefox", "thunderbird"],
+  },
+  {
+    edition: "Lite",
+    flags: ["--lite"],
+    clients: ["chrome-lite", "edge-lite", "firefox-lite"],
+  },
+])
+  test(`zx CLI entry packages only the ${edition} build outputs`, async (t) => {
+    let bestzipMain = null;
+    try {
+      bestzipMain = require.resolve("bestzip/bin/cli.js");
+    } catch {
+      bestzipMain = null;
     }
-    await fs.mkdir(path.join(build, "userscript"), { recursive: true });
-    await fs.writeFile(
-      path.join(build, "userscript", "kiss-translator.user.js"),
-      "// userscript\n"
-    );
-    await fs.writeFile(
-      path.join(build, "userscript", "icons-license.txt"),
-      "ISC\n"
-    );
-    const zxEntry = require.resolve("zx/cli");
-    const archivePath = fileURLToPath(
-      new URL("./archive.mjs", import.meta.url)
-    );
-    const run = await new Promise((resolve) => {
-      execFile(
-        process.execPath,
-        [zxEntry, archivePath],
-        { cwd: tmp, encoding: "utf8" },
-        (error, stdout, stderr) =>
-          resolve({
-            code: error ? (error.code ?? 1) : 0,
-            output: `${stdout ?? ""}${stderr ?? ""}`,
-          })
+    if (!bestzipMain) {
+      // 显式跳因须点明判据：本地 devDep 缺席才跳，绝不因网络/开关文案跳。
+      t.skip("bestzip not installed locally; offline zip contract unchecked");
+      return;
+    }
+    // 就绪相：本地 devDep 在场即实跑完整 zip 合同，绝不因网络/开关文案跳过。
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "archive-ready-"));
+    try {
+      const build = path.join(tmp, "build");
+      for (const dir of clients) {
+        await fs.mkdir(path.join(build, dir), { recursive: true });
+        await fs.writeFile(
+          path.join(build, dir, "index.html"),
+          "<html></html>"
+        );
+      }
+      if (clients.includes("userscript")) {
+        await fs.writeFile(
+          path.join(build, "userscript", "kiss-translator.user.js"),
+          "// userscript\n"
+        );
+        await fs.writeFile(
+          path.join(build, "userscript", "icons-license.txt"),
+          "ISC\n"
+        );
+      }
+      const untouchedZip =
+        edition === "Lite" ? "chrome.zip" : "chrome-lite.zip";
+      await fs.writeFile(path.join(build, untouchedZip), "existing archive");
+      const zxEntry = require.resolve("zx/cli");
+      const archivePath = fileURLToPath(
+        new URL("./archive.mjs", import.meta.url)
       );
-    });
-    assert.equal(run.code, 0, run.output);
-    for (const zip of [
-      path.join(build, "chrome.zip"),
-      path.join(build, "edge.zip"),
-      path.join(build, "userscript.zip"),
-      path.join(build, "firefox.zip"),
-      path.join(build, "thunderbird.zip"),
-    ]) {
-      const stat = await fs.stat(zip);
-      assert.ok(stat.size > 0, `${zip} must be a non-empty zip`);
+      const run = await new Promise((resolve) => {
+        execFile(
+          process.execPath,
+          [zxEntry, archivePath, ...flags],
+          { cwd: tmp, encoding: "utf8" },
+          (error, stdout, stderr) =>
+            resolve({
+              code: error ? (error.code ?? 1) : 0,
+              output: `${stdout ?? ""}${stderr ?? ""}`,
+            })
+        );
+      });
+      assert.equal(run.code, 0, run.output);
+      const outputNames = clients.map((client) => client + ".zip");
+      const zips = (await fs.readdir(build)).filter((file) =>
+        file.endsWith(".zip")
+      );
+      assert.deepEqual(zips.sort(), [...outputNames, untouchedZip].sort());
+      assert.equal(
+        await fs.readFile(path.join(build, untouchedZip), "utf8"),
+        "existing archive"
+      );
+      for (const zip of outputNames) {
+        const stat = await fs.stat(path.join(build, zip));
+        assert.ok(stat.size > 0, `${zip} must be a non-empty zip`);
+      }
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
     }
-  } finally {
-    await fs.rm(tmp, { recursive: true, force: true });
-  }
-});
+  });
 
 test("bare node entry refuses to run silently (must go loud, not zero-output)", async () => {
   // 契约（C-4）：只应经 zx 运行。裸 node 直跑必须非零退出且在 stderr

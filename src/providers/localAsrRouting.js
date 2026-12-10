@@ -7,6 +7,7 @@ import { OPT_TRANS_LOCALAI } from "../config/apiConstants";
 export function isHostedLocalAsr(instance, capability) {
   const provider = instance?.provider;
   return (
+    process.env.REACT_APP_LITE !== "true" &&
     capability === "transcribe" &&
     instance?.apiType === OPT_TRANS_LOCALAI &&
     (!provider ||

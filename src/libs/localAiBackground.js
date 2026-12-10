@@ -1,5 +1,6 @@
 /* global chrome */
 import { providerHostBusy } from "../providers/hostLease";
+import { ensureOffscreenDocument } from "../providers/offscreenDocument";
 const CHANNEL = "kiss-ai-runtime-rpc";
 let creating;
 let closing;
@@ -63,28 +64,10 @@ async function ensureHost() {
   if (typeof chrome === "undefined" || !chrome.offscreen?.createDocument)
     return;
   if (creating) return creating;
-  creating = (async () => {
-    const url = chrome.runtime.getURL("offscreen.html");
-    if (chrome.runtime.getContexts) {
-      const contexts = await chrome.runtime.getContexts({
-        contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
-        documentUrls: [url],
-      });
-      if (contexts.length) return;
-    } else if (await chrome.offscreen.hasDocument?.()) {
-      return;
-    }
-    try {
-      await chrome.offscreen.createDocument({
-        url: "offscreen.html",
-        reasons: [chrome.offscreen.Reason.WORKERS],
-        justification: "Run locally installed AI models",
-      });
-    } catch (error) {
-      if (!/already exists|Only a single offscreen/i.test(error?.message || ""))
-        throw error;
-    }
-  })().finally(() => {
+  creating = ensureOffscreenDocument(
+    "offscreen.html",
+    "Run locally installed AI models"
+  ).finally(() => {
     creating = null;
   });
   return creating;

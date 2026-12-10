@@ -2,8 +2,7 @@ import { serviceInvocationOptions } from "./timeout";
 import { browser } from "../libs/browser";
 import { createInvocation } from "./invocation";
 import { invokeProviderPort, PROVIDER_HOST_PORT } from "./bridge";
-import { acquireProviderHost } from "./hostLease";
-import { localAiHost } from "../libs/localAiBackground";
+import { acquireExternalProviderHost } from "./hostLease";
 import { STOKEY_SETTING } from "../config/storage";
 import { availableServiceIds } from "./lifecycle";
 import { providerError } from "./capabilities";
@@ -28,7 +27,7 @@ export function invokeBackgroundPlugin(
     if (ctx.signal.aborted) throw ctx.signal.reason;
     let call;
     let stopped = false;
-    const release = acquireProviderHost();
+    let release;
     let invalidate;
     const invalidated = new Promise((_, reject) => {
       invalidate = reject;
@@ -40,13 +39,16 @@ export function invokeBackgroundPlugin(
       const available = changes[STOKEY_SETTING]
         ? availableServiceIds(changes[STOKEY_SETTING].newValue)
         : null;
-      if (available && !available.has(instance.apiSlug))
+      if (available && !available.has(instance.apiSlug)) {
+        // Origin 规则同步可能在 finally 清理前恢复，先阻止它获取宿主。
+        stopped = true;
         invalidate(
           providerError(
             "SERVICE_UNAVAILABLE",
             "Service was disabled or deleted."
           )
         );
+      }
     };
     browser.storage.onChanged.addListener(changed);
     try {
@@ -61,8 +63,11 @@ export function invokeBackgroundPlugin(
             await ensurePluginOriginRules(instance);
             if (ctx.signal.aborted) throw ctx.signal.reason;
           }
-          if (globalThis.chrome?.offscreen?.createDocument) {
-            await localAiHost({ action: "ensure" });
+          if (stopped) return;
+          const lease = acquireExternalProviderHost();
+          if (lease) {
+            release = lease.release;
+            await lease.ready;
             if (stopped) return;
             if (ctx.signal.aborted) throw ctx.signal.reason;
             call = invokeProviderPort(
@@ -95,7 +100,7 @@ export function invokeBackgroundPlugin(
       ctx.signal.removeEventListener("abort", aborted);
       browser.storage.onChanged.removeListener(changed);
       call?.cancel();
-      release();
+      release?.();
     }
   }, options);
 }
