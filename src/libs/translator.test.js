@@ -4366,6 +4366,31 @@ describe("Translator rule styles", () => {
       ]);
     });
 
+    test.each(["false", "true"])(
+      "lets a source link with target=_blank cancel navigation (translation only: %s)",
+      async (transOnly) => {
+        document.body.innerHTML =
+          '<main id="root"><p>Read <a href="/details" target="_blank">the details</a> before continuing.</p></main>';
+        const source = document.querySelector("a");
+        const siteClick = jest.fn((event) => event.preventDefault());
+        source.addEventListener("click", siteClick);
+        apiTranslate.mockImplementation(async ({ text }) => ({
+          trText: `译文 ${text}`,
+        }));
+
+        createTranslator({ transOnly });
+        await flushMutations();
+
+        const translatedLink = document.querySelector(translatedLinkSelector);
+        translatedLink.click();
+        expect(siteClick).toHaveBeenCalledTimes(1);
+        expect(translatedLink.target).toBe("_blank");
+        const [[event]] = siteClick.mock.calls;
+        expect(event.target).toBe(source);
+        expect(event.defaultPrevented).toBe(true);
+      }
+    );
+
     test("forwards translated clicks inside a closed shadow root", async () => {
       document.body.innerHTML =
         '<main id="root"><div id="widget"></div></main>';
@@ -4554,8 +4579,16 @@ describe("Translator rule styles", () => {
       expect(inner.textContent).toBe("译文 Read the details");
       expect(label.isConnected).toBe(false);
       expect(observed.mock.calls).not.toContainEqual([component]);
-      inner.click();
+      const click = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        detail: 1,
+      });
+      inner.dispatchEvent(click);
       expect(siteClick).toHaveBeenCalledTimes(1);
+      const [[receivedClick]] = siteClick.mock.calls;
+      expect(receivedClick.detail).toBe(1);
+      expect(receivedClick === click).toBe(true);
       expect(disconnected).not.toHaveBeenCalled();
       expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual(
         expect.arrayContaining([

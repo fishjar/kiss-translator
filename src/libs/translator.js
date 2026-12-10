@@ -5367,13 +5367,16 @@ overflow-wrap: anywhere !important;`;
     const link = target?.closest?.("a");
     if (!(link instanceof HTMLAnchorElement)) return;
 
+    // A click inside the original anchor already reaches its listeners with
+    // the original event. Only translated copies need to forward it.
+    const source = translatedLinkSources.get(link);
+    if (!source) return;
+
     const wrapper = target.closest(`.${Translator.KISS_CLASS.warpper}`);
     const host = touchTranslationOwners.get(wrapper);
     const data = this.#translationNodes.get(wrapper);
     if (!data || !host?.isConnected || wrapper.parentNode !== host) return;
 
-    const source = translatedLinkSources.get(link) || (link === host && link);
-    if (!source) return;
     const backup = this.#getTranslationBackup(wrapper);
     const isBackedUp = backup?.content.contains(source);
     if (!isBackedUp && !host.contains(source)) return;
@@ -5386,21 +5389,18 @@ overflow-wrap: anywhere !important;`;
       // A malformed or removed destination cannot be proxied.
     }
     const isWebLink = url?.protocol === "http:" || url?.protocol === "https:";
-    if (source !== link) {
-      if (!isWebLink) {
-        if (href !== link.getAttribute("href")) link.removeAttribute("href");
-        return;
-      }
-      for (const attribute of ["href", "target", "download", "rel"]) {
-        const value = source.getAttribute(attribute);
-        if (value === null) link.removeAttribute(attribute);
-        else if (value !== link.getAttribute(attribute))
-          link.setAttribute(attribute, value);
-      }
+    if (!isWebLink) {
+      if (href !== link.getAttribute("href")) link.removeAttribute("href");
+      return;
+    }
+    for (const attribute of ["href", "target", "download", "rel"]) {
+      const value = source.getAttribute(attribute);
+      if (value === null) link.removeAttribute(attribute);
+      else if (value !== link.getAttribute(attribute))
+        link.setAttribute(attribute, value);
     }
 
     if (
-      !isWebLink ||
       event.type !== "click" ||
       event.defaultPrevented ||
       !event.cancelable ||
@@ -5409,14 +5409,13 @@ overflow-wrap: anywhere !important;`;
       event.metaKey ||
       event.shiftKey ||
       event.altKey ||
-      source.hasAttribute("download") ||
-      (source.target && source.target.toLowerCase() !== "_self")
+      source.hasAttribute("download")
     ) {
       return;
     }
 
-    // Capture before page ancestors receive the translated click. Both
-    // direct listeners and delegates then see the same source anchor.
+    // Let the site's listeners cancel navigation on the original anchor,
+    // including when the link would otherwise open another tab.
     const activate = () => {
       if (!host.contains(source) || source.href !== url.href) return;
       event.preventDefault();
