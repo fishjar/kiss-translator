@@ -4328,6 +4328,38 @@ describe("Translator rule styles", () => {
   });
 
   describe("inline preservation and configurable ignores", () => {
+    test.each([
+      ["true", ""],
+      ["false", ""],
+      ["true", "  "],
+      ["false", "  "],
+    ])(
+      "skips a blank keepSelector in autoScan=%s (%j)",
+      async (autoScan, keepSelector) => {
+        document.body.innerHTML =
+          '<main id="root"><p id="target">Read <span>this guide</span> first.</p></main>';
+        const matches = jest.spyOn(Element.prototype, "matches");
+        try {
+          createTranslator({
+            autoScan,
+            selector: "#target",
+            keepSelector,
+          });
+          await flushAsync();
+
+          expect(matches).not.toHaveBeenCalledWith(keepSelector);
+          expect(apiTranslate).toHaveBeenCalledWith(
+            expect.objectContaining({
+              text: "Read <i1>this guide</i1> first.",
+              textFormat: "html",
+            })
+          );
+        } finally {
+          matches.mockRestore();
+        }
+      }
+    );
+
     test.each(["true", "false"])(
       "preserves ignored inline keep elements in autoScan=%s",
       async (autoScan) => {
