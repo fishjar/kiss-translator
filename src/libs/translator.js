@@ -3496,9 +3496,12 @@ export class Translator {
   // Only inline keep elements may bypass configurable ignores inside a paragraph.
   #isKeptInline(node, rule = this.#rule, readLayout = getNodeLayout) {
     if (!Translator.isElement(node)) return false;
+    const selector = rule.keepSelector;
+    // 规则合并后可能没有需要保留的元素，避免遍历时反复匹配空选择器并抛异常。
+    if (typeof selector !== "string" || !selector.trim()) return false;
     try {
       return (
-        node.matches(rule.keepSelector) &&
+        node.matches(selector) &&
         !node.matches(NON_CONTENT_SELECTOR) &&
         !this.#isKissIgnoredNode(node) &&
         !["hidden", "block"].includes(readLayout(node)) &&
@@ -3507,7 +3510,7 @@ export class Translator {
     } catch (err) {
       logger
         .child("translator")
-        .warn("keepSelector match error", rule.keepSelector, err);
+        .warn("keepSelector match error", selector, err);
       return false;
     }
   }
