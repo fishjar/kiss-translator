@@ -28,7 +28,7 @@ export default function TtsVoiceSelect({ api, onChange }) {
     };
   }, [system]);
   const localVoice =
-    process.env.REACT_APP_NO_LOCAL_AI === "true" || system
+    process.env.REACT_APP_LITE === "true" || system
       ? null
       : require("../../localAi/core/ttsVoices");
   const options = system

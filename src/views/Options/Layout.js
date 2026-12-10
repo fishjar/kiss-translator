@@ -133,10 +133,7 @@ export default function Layout() {
   const prerequisite = getSettingsSearchPrerequisite(pathname, searchTarget);
 
   useEffect(() => {
-    if (
-      process.env.REACT_APP_NO_LOCAL_AI === "true" &&
-      pathname === "/local-ai"
-    ) {
+    if (process.env.REACT_APP_LITE === "true" && pathname === "/local-ai") {
       // 旧链接仍可解释这个入口，但不保留空白的本地 AI 设置路由。
       navigate("/", { replace: true });
       setLiteDialogOpen(true);
@@ -415,7 +412,7 @@ export default function Layout() {
           </main>
         </div>
       </div>
-      {process.env.REACT_APP_NO_LOCAL_AI === "true" && liteDialogOpen && (
+      {process.env.REACT_APP_LITE === "true" && liteDialogOpen && (
         <Dialog
           open
           onClose={() => setLiteDialogOpen(false)}

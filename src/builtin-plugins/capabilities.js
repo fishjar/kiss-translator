@@ -12,7 +12,7 @@ export function resolveBuiltinCapabilities(api) {
   if (api.apiType === OPT_TRANS_GEMINI && isGeminiInteractionsUrl(api.url))
     delete capabilities.parseImage;
   if (
-    process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
+    process.env.REACT_APP_LITE !== "true" &&
     api.apiType === OPT_TRANS_LOCALAI
   ) {
     const localModelTasks = require("../config/localModelTasks.json");

@@ -12,7 +12,7 @@ export const translationLanguageOptions = OPT_LANGS_TO.map(
 );
 
 const getAsrModel = (service) =>
-  process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
+  process.env.REACT_APP_LITE !== "true" &&
   isHostedLocalAsr(service, "transcribe")
     ? require("../../localAi/core/catalog").getCatalogModel(service.modelRef)
     : null;

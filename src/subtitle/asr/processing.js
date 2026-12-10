@@ -83,10 +83,7 @@ export function resolvedAsrServices(setting) {
 }
 
 export async function effectiveAsrLimits(service) {
-  if (
-    process.env.REACT_APP_NO_LOCAL_AI === "true" ||
-    service.apiType !== "LocalAI"
-  )
+  if (process.env.REACT_APP_LITE === "true" || service.apiType !== "LocalAI")
     return { maxBytes: ASR_MAX_WAV_BYTES };
   const { DEFAULT_SETTINGS } = await import("../../localAi/core/types");
   const saved =

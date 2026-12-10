@@ -53,8 +53,8 @@ test("shows the current plugin API next to the plugin page description", () => {
 });
 
 test("Lite redirects the old Local AI route and displays the availability dialog", () => {
-  const previousLite = process.env.REACT_APP_NO_LOCAL_AI;
-  process.env.REACT_APP_NO_LOCAL_AI = "true";
+  const previousLite = process.env.REACT_APP_LITE;
+  process.env.REACT_APP_LITE = "true";
   mockPathname = "/local-ai";
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
@@ -69,8 +69,8 @@ test("Lite redirects the old Local AI route and displays the availability dialog
   } finally {
     act(() => root.unmount());
     container.remove();
-    if (previousLite === undefined) delete process.env.REACT_APP_NO_LOCAL_AI;
-    else process.env.REACT_APP_NO_LOCAL_AI = previousLite;
+    if (previousLite === undefined) delete process.env.REACT_APP_LITE;
+    else process.env.REACT_APP_LITE = previousLite;
   }
 });
 

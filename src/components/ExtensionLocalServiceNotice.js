@@ -11,13 +11,13 @@ export default function ExtensionLocalServiceNotice({
 }) {
   const [records, setRecords] = useState(null);
   const hasLocal =
-    process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
+    process.env.REACT_APP_LITE !== "true" &&
     apis.some((api) => api?.apiType === "LocalAI");
   useEffect(() => {
     if (!hasLocal || models !== undefined) return;
     let active = true;
     let unsubscribe;
-    if (process.env.REACT_APP_NO_LOCAL_AI === "true") return;
+    if (process.env.REACT_APP_LITE === "true") return;
     import("../localAi/core/modelManager")
       .then(async ({ sharedModelManager: manager }) => {
         if (!active) return;

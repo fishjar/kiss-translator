@@ -103,7 +103,7 @@ A simple, open-source [bilingual translation extension & userscript](https://git
 - **Thunderbird**: [GitHub Releases (.xpi)](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**: Not yet supported (Mac / iOS planned)
 
-Under **Assets** on [GitHub Releases](https://github.com/fishjar/kiss-translator/releases), Chrome, Edge, and Firefox have full ZIPs and **Lite** ZIPs ending in `-no-local-ai.zip`. Lite omits the on-device model runtime and still supports online translation, OCR, and speech recognition. Local models require the full edition.
+Under **Assets** on [GitHub Releases](https://github.com/fishjar/kiss-translator/releases), Chrome, Edge, and Firefox have full ZIPs and **Lite** ZIPs ending in `-lite.zip`. Lite omits the on-device model runtime and still supports online translation, OCR, and speech recognition. Local models require the full edition.
 
 - **Chrome / Edge**: Extract the Lite ZIP, enable Developer mode on the extensions page, select **Load unpacked**, and choose the folder containing `manifest.json`.
 - **Firefox**: Open `about:debugging#/runtime/this-firefox`, select **Load Temporary Add-on**, and choose the Lite ZIP. Firefox removes temporarily loaded add-ons when it closes.

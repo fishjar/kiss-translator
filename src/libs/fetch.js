@@ -47,10 +47,7 @@ export const fetchData = async (
     }
   }
 
-  if (
-    process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
-    input === "local-ai://chat"
-  ) {
+  if (process.env.REACT_APP_LITE !== "true" && input === "local-ai://chat") {
     const run = async () => {
       let content = "";
       for await (const chunk of requestStream(input, init, opts))

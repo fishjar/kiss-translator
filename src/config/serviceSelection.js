@@ -20,8 +20,7 @@ export const CAPABILITIES = PROVIDER_CAPABILITIES;
 export function projectApiCapabilities(api) {
   if (
     !api ||
-    (process.env.REACT_APP_NO_LOCAL_AI === "true" &&
-      api.apiType === OPT_TRANS_LOCALAI)
+    (process.env.REACT_APP_LITE === "true" && api.apiType === OPT_TRANS_LOCALAI)
   )
     return {};
   const definition = getBuiltinServiceDefinition(api.apiType);
@@ -100,7 +99,7 @@ export const isApiAvailableFor = (
     return ["chrome", "edge", "firefox"].includes(process.env.REACT_APP_CLIENT);
   }
   if (
-    process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
+    process.env.REACT_APP_LITE !== "true" &&
     api.apiType === OPT_TRANS_LOCALAI
   ) {
     if (!["chrome", "edge", "firefox"].includes(process.env.REACT_APP_CLIENT))

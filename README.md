@@ -103,7 +103,7 @@
 - **Thunderbird**：[GitHub Releases 下载 xpi](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**：暂未支持（Mac / iOS 规划中）
 
-在 [GitHub Releases](https://github.com/fishjar/kiss-translator/releases) 的 **Assets** 中，Chrome、Edge 和 Firefox 提供完整版 ZIP 和以 `-no-local-ai.zip` 结尾的 **Lite** ZIP。Lite 省去端侧模型运行时，仍可使用网络翻译、网络 OCR 和网络 ASR。本地模型需要完整版。
+在 [GitHub Releases](https://github.com/fishjar/kiss-translator/releases) 的 **Assets** 中，Chrome、Edge 和 Firefox 提供完整版 ZIP 和以 `-lite.zip` 结尾的 **Lite** ZIP。Lite 省去端侧模型运行时，仍可使用网络翻译、网络 OCR 和网络 ASR。本地模型需要完整版。
 
 - **Chrome / Edge**：解压对应的 Lite ZIP，在扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，再选中包含 `manifest.json` 的目录。
 - **Firefox**：在 `about:debugging#/runtime/this-firefox` 中选择「临时载入附加组件」，选中 Lite ZIP。临时加载在关闭 Firefox 后失效。

@@ -103,7 +103,7 @@
 - **Thunderbird**: [GitHub Releases (.xpi)](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**: 아직 지원되지 않음 (Mac / iOS 계획 중)
 
-[GitHub Releases](https://github.com/fishjar/kiss-translator/releases)의 **Assets**에서 Chrome, Edge, Firefox용 전체 버전 ZIP과 파일 이름이 `-no-local-ai.zip`으로 끝나는 **Lite** 버전 ZIP을 받을 수 있습니다. Lite 버전은 기기 내 모델 실행 환경을 제외하며, 온라인 번역, OCR, 음성 인식은 계속 지원합니다. 로컬 모델을 사용하려면 전체 버전이 필요합니다.
+[GitHub Releases](https://github.com/fishjar/kiss-translator/releases)의 **Assets**에서 Chrome, Edge, Firefox용 전체 버전 ZIP과 파일 이름이 `-lite.zip`으로 끝나는 **Lite** 버전 ZIP을 받을 수 있습니다. Lite 버전은 기기 내 모델 실행 환경을 제외하며, 온라인 번역, OCR, 음성 인식은 계속 지원합니다. 로컬 모델을 사용하려면 전체 버전이 필요합니다.
 
 - **Chrome / Edge**: Lite ZIP의 압축을 풀고 확장 프로그램 관리 페이지에서 개발자 모드를 켭니다. 압축 해제된 확장 프로그램을 로드하는 옵션을 선택한 뒤 `manifest.json`이 있는 폴더를 지정합니다.
 - **Firefox**: `about:debugging#/runtime/this-firefox`에서 **임시 부가 기능 로드**를 선택하고 Lite ZIP을 지정합니다. Firefox를 종료하면 임시로 불러온 부가 기능이 제거됩니다.

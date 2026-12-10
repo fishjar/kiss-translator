@@ -143,7 +143,7 @@ export function validateScenePatch(kind, patch) {
 }
 
 async function modelRecords(signal) {
-  if (process.env.REACT_APP_NO_LOCAL_AI === "true") return [];
+  if (process.env.REACT_APP_LITE === "true") return [];
   const { runtimeHost } = require("../localAi/runtime/runtimeHostAdapter");
   const result = await runtimeHost.request(
     { id: crypto.randomUUID(), service: "model", method: "init", payload: {} },
@@ -218,7 +218,7 @@ export async function getFileContext(signal) {
     ),
     features: {
       structuredImageResults: true,
-      localAi: process.env.REACT_APP_NO_LOCAL_AI !== "true",
+      localAi: process.env.REACT_APP_LITE !== "true",
     },
     visualSignatures: Object.fromEntries(
       await Promise.all(
@@ -359,7 +359,7 @@ export async function getFileContext(signal) {
       backend: record.manifest.backend,
     })),
     ocrModels:
-      process.env.REACT_APP_NO_LOCAL_AI === "true"
+      process.env.REACT_APP_LITE === "true"
         ? []
         : require("../localAi/fileOperations").ALL_OCR_MODELS,
     modelError,
@@ -429,7 +429,7 @@ export async function executeFileMethod(
         device: api.device || "wasm",
       };
     }
-    if (process.env.REACT_APP_NO_LOCAL_AI === "true")
+    if (process.env.REACT_APP_LITE === "true")
       throw fileError("SERVICE_UNAVAILABLE", "当前版本不提供本地版面分析");
     const { CATALOG, DOC_MODEL_ID } = require("../localAi/core/catalog");
     const { runtimeHost } = require("../localAi/runtime/runtimeHostAdapter");
@@ -465,7 +465,7 @@ export async function executeFileMethod(
   }
 
   if (method === "decideDocumentStructure") {
-    if (process.env.REACT_APP_NO_LOCAL_AI === "true")
+    if (process.env.REACT_APP_LITE === "true")
       throw fileError("SERVICE_UNAVAILABLE", "当前版本不提供本地文档判断");
     const { CATALOG } = require("../localAi/core/catalog");
     const { runtimeHost } = require("../localAi/runtime/runtimeHostAdapter");
@@ -732,7 +732,7 @@ export function attachFileSession(port, execute = executeFileMethod) {
   };
   let modelChannel;
   if (
-    process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
+    process.env.REACT_APP_LITE !== "true" &&
     typeof BroadcastChannel !== "undefined"
   ) {
     modelChannel = new BroadcastChannel("kiss-ai-runtime-rpc");
@@ -773,7 +773,7 @@ export function attachFileSession(port, execute = executeFileMethod) {
               "ocr",
               "settings",
               "doc",
-              ...(process.env.REACT_APP_NO_LOCAL_AI !== "true"
+              ...(process.env.REACT_APP_LITE !== "true"
                 ? ["doc-decision"]
                 : []),
             ],

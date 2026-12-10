@@ -98,9 +98,9 @@ jobs:
           - firefox
           - userscript
           - thunderbird
-          - chrome-no-local-ai
-          - edge-no-local-ai
-          - firefox-no-local-ai
+          - chrome-lite
+          - edge-lite
+          - firefox-lite
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

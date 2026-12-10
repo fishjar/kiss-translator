@@ -26,7 +26,7 @@ export default function Header({
   const i18n = useI18n();
   const appName =
     (process.env.REACT_APP_NAME || "KISS Translator") +
-    (process.env.REACT_APP_NO_LOCAL_AI === "true" ? " Lite" : "");
+    (process.env.REACT_APP_LITE === "true" ? " Lite" : "");
 
   const handleHomepage = () => {
     window.open(process.env.REACT_APP_SITEURL, "_blank", "noopener,noreferrer");

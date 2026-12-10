@@ -59,14 +59,14 @@ async function main() {
    * @property {string} [cwd]  - (可选) 执行打包命令时所在的目录。
    */
   const tasks =
-    argv["local-ai"] === false
+    argv.lite === true
       ? [
-          { output: "chrome-no-local-ai.zip", source: "chrome-no-local-ai" },
-          { output: "edge-no-local-ai.zip", source: "edge-no-local-ai" },
+          { output: "chrome-lite.zip", source: "chrome-lite" },
+          { output: "edge-lite.zip", source: "edge-lite" },
           {
-            output: "../firefox-no-local-ai.zip",
+            output: "../firefox-lite.zip",
             source: "*",
-            cwd: "firefox-no-local-ai",
+            cwd: "firefox-lite",
           },
         ]
       : [

@@ -49,7 +49,7 @@ import {
   defaultSystemPrompt,
   defaultSystemPromptJson,
 } from "./api";
-import { I18N, UI_LANGS } from "./i18n";
+import { I18N, UI_LANGS, newI18n } from "./i18n";
 
 describe("prompt settings", () => {
   test("rewrites Gemini Interactions URL back to GEMINI_GENERATE_CONTENT_URL in V3 migration", () => {
@@ -516,6 +516,7 @@ describe("visual parsing prompt settings", () => {
     PRESET_PROMPTS,
     DEFAULT_VLM_PROMPT_SLUG,
     PROMPT_CATEGORY_VLM,
+    getPromptCategoryDisplayName,
     getVlmPromptOptions,
     resolveVlmPrompt,
     resolveVlmPromptDefinition,
@@ -523,6 +524,18 @@ describe("visual parsing prompt settings", () => {
     migrateSettingToV5,
     removePromptReferences,
   } = require("./prompt");
+  test("shared English labels describe the visual category and preset", () => {
+    const i18n = newI18n("en");
+    const preset = PRESET_PROMPTS.find(
+      ({ slug }) => slug === DEFAULT_VLM_PROMPT_SLUG
+    );
+    expect(getPromptCategoryDisplayName(PROMPT_CATEGORY_VLM, i18n)).toBe(
+      "Visual parsing (VLM)"
+    );
+    expect(getPromptDisplayName(preset, i18n)).toBe(
+      "Visual parsing (Markdown)"
+    );
+  });
   test.each(["index-translate", "openai-compatible-bundle"])(
     "keeps existing structured vision selections for %s",
     (pluginId) => {

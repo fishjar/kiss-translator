@@ -149,8 +149,8 @@ for (const { edition, flags, clients } of [
   },
   {
     edition: "Lite",
-    flags: ["--no-local-ai"],
-    clients: ["chrome-no-local-ai", "edge-no-local-ai", "firefox-no-local-ai"],
+    flags: ["--lite"],
+    clients: ["chrome-lite", "edge-lite", "firefox-lite"],
   },
 ])
   test(`zx CLI entry packages only the ${edition} build outputs`, async (t) => {
@@ -187,7 +187,7 @@ for (const { edition, flags, clients } of [
         );
       }
       const untouchedZip =
-        edition === "Lite" ? "chrome.zip" : "chrome-no-local-ai.zip";
+        edition === "Lite" ? "chrome.zip" : "chrome-lite.zip";
       await fs.writeFile(path.join(build, untouchedZip), "existing archive");
       const zxEntry = require.resolve("zx/cli");
       const archivePath = fileURLToPath(

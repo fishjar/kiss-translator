@@ -579,7 +579,7 @@ const genInit = ({
  */
 export const genTransReq = async ({ reqHook, renderedPrompts, ...args }) => {
   if (
-    process.env.REACT_APP_NO_LOCAL_AI === "true" &&
+    process.env.REACT_APP_LITE === "true" &&
     args.apiType === OPT_TRANS_LOCALAI
   )
     throw new Error("Local AI is unavailable in the Lite edition.");
@@ -1852,10 +1852,7 @@ export const handleNativeSummarize = async ({
   assertPromptMessages(systemPrompt, userPrompt);
 
   // 2. 本地大模型 (LocalAI)
-  if (
-    process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
-    apiType === OPT_TRANS_LOCALAI
-  ) {
+  if (process.env.REACT_APP_LITE !== "true" && apiType === OPT_TRANS_LOCALAI) {
     const messages = compactMessages([
       ...buildSystemRoleMessages(systemPrompt),
       { role: "user", content: userPrompt },

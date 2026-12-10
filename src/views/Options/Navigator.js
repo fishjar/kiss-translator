@@ -210,7 +210,7 @@ export default function Navigator({
         ...group,
         items: group.items.map((item) => [
           ...item,
-          process.env.REACT_APP_NO_LOCAL_AI === "true" && item[0] === "local-ai"
+          process.env.REACT_APP_LITE === "true" && item[0] === "local-ai"
             ? []
             : getSettingsSearchEntries(item[0], i18n, uiLang, {
                 isExt,
@@ -258,7 +258,7 @@ export default function Navigator({
                         sx={{ fontSize: 16, opacity: 0.65, ml: "auto" }}
                       />
                     </button>
-                  ) : process.env.REACT_APP_NO_LOCAL_AI === "true" &&
+                  ) : process.env.REACT_APP_LITE === "true" &&
                     id === "local-ai" ? (
                     <button
                       type="button"
@@ -383,7 +383,7 @@ export default function Navigator({
             className="kt-options-brand__name"
           >
             {i18n("app_name")}
-            {process.env.REACT_APP_NO_LOCAL_AI === "true" && " Lite"}
+            {process.env.REACT_APP_LITE === "true" && " Lite"}
           </span>
           <span className="kt-options-brand__version">
             v{process.env.REACT_APP_VERSION}

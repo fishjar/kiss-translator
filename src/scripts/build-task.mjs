@@ -20,12 +20,11 @@ if (!target) {
 }
 
 const buildRoot = "build";
-// zx/minimist interprets --no-local-ai as { "local-ai": false }.
-const lite = argv["local-ai"] === false;
+const lite = argv.lite === true;
 if (lite && !["chrome", "edge", "firefox"].includes(target)) {
-  throw new Error("--no-local-ai is supported for Chrome, Edge and Firefox.");
+  throw new Error("--lite is supported for Chrome, Edge and Firefox.");
 }
-const suffix = lite ? "-no-local-ai" : "";
+const suffix = lite ? "-lite" : "";
 const targetDir = path.join(buildRoot, target + suffix);
 
 // 辅助：获取构建目录下的文件路径
@@ -43,7 +42,7 @@ try {
     const chromeDir = path.join(buildRoot, "chrome" + suffix);
     if (!(await fs.pathExists(chromeDir))) {
       throw new Error(
-        `Chrome build not found! Run pnpm build:chrome${lite ? " --no-local-ai" : ""} first.`
+        `Chrome build not found! Run pnpm build:chrome${lite ? " --lite" : ""} first.`
       );
     }
     await fs.copy(chromeDir, targetDir);
@@ -61,7 +60,7 @@ try {
 
     process.env.BUILD_PATH = `./${targetDir}`;
     process.env.REACT_APP_CLIENT = clientEnv;
-    process.env.REACT_APP_NO_LOCAL_AI = lite ? "true" : "false";
+    process.env.REACT_APP_LITE = lite ? "true" : "false";
     process.env.REACT_APP_WEB_APP = target === "homepage" ? "homepage" : "";
     process.env.REACT_APP_FILE_BRIDGE_DEV =
       target === "edge-dev" ? "true" : "false";

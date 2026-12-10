@@ -19,9 +19,9 @@ async function advanceTime(ms) {
 beforeEach(() => {
   jest.resetModules();
   jest.useFakeTimers();
-  oldLite = process.env.REACT_APP_NO_LOCAL_AI;
+  oldLite = process.env.REACT_APP_LITE;
   oldChrome = globalThis.chrome;
-  process.env.REACT_APP_NO_LOCAL_AI = "true";
+  process.env.REACT_APP_LITE = "true";
   closeDocument = jest.fn().mockResolvedValue(undefined);
   globalThis.chrome = {
     offscreen: { createDocument: jest.fn(), closeDocument },
@@ -38,8 +38,8 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   globalThis.chrome = oldChrome;
-  if (oldLite === undefined) delete process.env.REACT_APP_NO_LOCAL_AI;
-  else process.env.REACT_APP_NO_LOCAL_AI = oldLite;
+  if (oldLite === undefined) delete process.env.REACT_APP_LITE;
+  else process.env.REACT_APP_LITE = oldLite;
 });
 
 test("shared host stays busy until every task releases its lease, including repeated cleanup", () => {

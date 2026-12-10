@@ -12,7 +12,7 @@ export function defaultServices(client = process.env.REACT_APP_CLIENT) {
     (api) => api.apiType === OPT_TRANS_LOCALAI
   );
   const instances =
-    process.env.REACT_APP_NO_LOCAL_AI !== "true" && local
+    process.env.REACT_APP_LITE !== "true" && local
       ? [
           ["LocalAI-JEV", "LocalAI JEV", "laya-multilingual-int8", "webgpu"],
           ["LocalAI-ASR", "LocalAI ASR", "whisper-small-timestamped", "webgpu"],

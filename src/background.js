@@ -806,7 +806,7 @@ const messageHandlers = {
     };
     return chromeSummarize({ ...args, onProgress });
   },
-  ...(process.env.REACT_APP_NO_LOCAL_AI === "true"
+  ...(process.env.REACT_APP_LITE === "true"
     ? {}
     : (() => {
         const {

@@ -136,8 +136,8 @@ test("background connects to host directly with the captured instance", async ()
 
 test("Chromium Lite shares a plugin-only Offscreen document across concurrent calls", async () => {
   jest.useFakeTimers();
-  const originalLite = process.env.REACT_APP_NO_LOCAL_AI;
-  process.env.REACT_APP_NO_LOCAL_AI = "true";
+  const originalLite = process.env.REACT_APP_LITE;
+  process.env.REACT_APP_LITE = "true";
   const createDocument = jest.fn().mockResolvedValue(undefined);
   global.chrome = {
     runtime: {},
@@ -171,8 +171,8 @@ test("Chromium Lite shares a plugin-only Offscreen document across concurrent ca
     expect(localAiHost).not.toHaveBeenCalled();
   } finally {
     jest.useRealTimers();
-    if (originalLite === undefined) delete process.env.REACT_APP_NO_LOCAL_AI;
-    else process.env.REACT_APP_NO_LOCAL_AI = originalLite;
+    if (originalLite === undefined) delete process.env.REACT_APP_LITE;
+    else process.env.REACT_APP_LITE = originalLite;
   }
 });
 test("disabling during host startup prevents a late host call", async () => {

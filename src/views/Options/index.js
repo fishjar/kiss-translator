@@ -76,7 +76,7 @@ function LoadingProviderPlugins() {
   return <div>{i18n("provider_plugins_loading")}</div>;
 }
 const LocalAi =
-  process.env.REACT_APP_NO_LOCAL_AI !== "true"
+  process.env.REACT_APP_LITE !== "true"
     ? lazy(() => import("./LocalAi"))
     : null;
 
@@ -251,7 +251,7 @@ export default function Options() {
         <Divider>
           <Link
             href={process.env.REACT_APP_SITEURL}
-          >{`KISS Translator${process.env.REACT_APP_NO_LOCAL_AI === "true" ? " Lite" : ""} v${process.env.REACT_APP_VERSION}`}</Link>
+          >{`KISS Translator${process.env.REACT_APP_LITE === "true" ? " Lite" : ""} v${process.env.REACT_APP_VERSION}`}</Link>
         </Divider>
         <Alert severity="error">{error}</Alert>
         {isGm && (

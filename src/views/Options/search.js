@@ -526,7 +526,7 @@ export function searchSettingsGroups(groups, query, uiLang) {
       items: group.items
         .map(([id, label, path, Icon, entries]) => {
           if (
-            process.env.REACT_APP_NO_LOCAL_AI === "true" &&
+            process.env.REACT_APP_LITE === "true" &&
             id === "local-ai" &&
             terms.every((term) =>
               normalizeSearchText(label, uiLang).includes(term)

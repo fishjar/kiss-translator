@@ -148,7 +148,7 @@ export function installProviderRelay() {
           return;
         }
         host = browser.runtime.connect({ name: PROVIDER_HOST_PORT });
-        if (localAsr || process.env.REACT_APP_NO_LOCAL_AI === "true")
+        if (localAsr || process.env.REACT_APP_LITE === "true")
           hostReadyTimer = setTimeout(() => {
             if (disconnected) return;
             client.postMessage({

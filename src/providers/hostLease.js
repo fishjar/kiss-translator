@@ -47,7 +47,7 @@ function scheduleIdleClose() {
 
 export function acquireExternalProviderHost() {
   if (!globalThis.chrome?.offscreen?.createDocument) return null;
-  if (process.env.REACT_APP_NO_LOCAL_AI === "true") {
+  if (process.env.REACT_APP_LITE === "true") {
     // Lite 的 offscreen 文档只处理接口插件，服务工作线程无法创建专用 Worker。
     clearTimeout(idleCloseTimer);
     idleCloseTimer = undefined;

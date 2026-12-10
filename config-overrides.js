@@ -34,7 +34,7 @@ const extWebpack = (config, env) => {
   const isEnvProduction = env === "production";
   const liteChromium =
     process.env.REACT_APP_CLIENT === "chrome" &&
-    process.env.REACT_APP_NO_LOCAL_AI === "true";
+    process.env.REACT_APP_LITE === "true";
   // 生产环境下 HTML 及 JS/CSS 压缩选项
   const minify = isEnvProduction && {
     removeComments: true,
@@ -161,7 +161,7 @@ const extWebpack = (config, env) => {
         fs.writeFileSync(
           path.join(
             destination,
-            `${process.env.REACT_APP_CLIENT}${process.env.REACT_APP_NO_LOCAL_AI === "true" ? "-no-local-ai" : ""}-webpack.json`
+            `${process.env.REACT_APP_CLIENT}${process.env.REACT_APP_LITE === "true" ? "-lite" : ""}-webpack.json`
           ),
           JSON.stringify(
             stats.toJson({

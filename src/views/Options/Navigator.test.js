@@ -87,9 +87,9 @@ function renderSearchNavigator(props = {}) {
 }
 
 test("Lite settings search opens the Local AI notice without a subpage link", () => {
-  const original = process.env.REACT_APP_NO_LOCAL_AI;
+  const original = process.env.REACT_APP_LITE;
   const onLocalAiUnavailable = jest.fn();
-  process.env.REACT_APP_NO_LOCAL_AI = "true";
+  process.env.REACT_APP_LITE = "true";
   const view = renderSearchNavigator({ onLocalAiUnavailable });
   try {
     const button = view.nav.querySelector('button[aria-haspopup="dialog"]');
@@ -103,8 +103,8 @@ test("Lite settings search opens the Local AI notice without a subpage link", ()
     expect(onLocalAiUnavailable).toHaveBeenCalledTimes(1);
   } finally {
     view.unmount();
-    if (original === undefined) delete process.env.REACT_APP_NO_LOCAL_AI;
-    else process.env.REACT_APP_NO_LOCAL_AI = original;
+    if (original === undefined) delete process.env.REACT_APP_LITE;
+    else process.env.REACT_APP_LITE = original;
   }
 });
 

@@ -347,7 +347,7 @@ function LegacyApiFields({
         [name]: value,
       };
 
-      if (process.env.REACT_APP_NO_LOCAL_AI !== "true" && name === "modelRef") {
+      if (process.env.REACT_APP_LITE !== "true" && name === "modelRef") {
         const {
           localTtsVoiceOptions,
           defaultLocalTtsVoice,
@@ -622,7 +622,7 @@ function LegacyApiFields({
     dictPromptSlug = "",
   } = activeFormData;
   const LocalModelSelect =
-    process.env.REACT_APP_NO_LOCAL_AI !== "true"
+    process.env.REACT_APP_LITE !== "true"
       ? require("./LocalModelSelect").default
       : null;
   const hasCapability = (cap) => supportsApiCapability(activeFormData, cap);
@@ -894,39 +894,38 @@ function LegacyApiFields({
             />
           </Box>
 
-          {process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
-            sourceType === "local" && (
-              <>
-                <Stack spacing={2} sx={{ gridColumn: "1 / -1" }}>
-                  <LocalModelSelect
-                    value={modelRef}
-                    onChange={(value) =>
-                      handleChange({ target: { name: "modelRef", value } })
-                    }
-                  />
-                </Stack>
-                <TextField
-                  select
-                  fullWidth
-                  size="small"
-                  label={i18n("compute_device", "计算设备")}
-                  name="device"
-                  value={device || "webgpu"}
-                  onChange={handleChange}
-                  helperText={i18n(
-                    "compute_device_helper",
-                    "WebGPU（推荐，硬件 GPU 加速）；WASM（CPU 模式，高兼容）"
-                  )}
-                >
-                  <MenuItem value="webgpu">
-                    {i18n("compute_device_webgpu", "WebGPU（GPU 加速，推荐）")}
-                  </MenuItem>
-                  <MenuItem value="wasm">
-                    {i18n("compute_device_wasm", "WASM（CPU 模式，高兼容）")}
-                  </MenuItem>
-                </TextField>
-              </>
-            )}
+          {process.env.REACT_APP_LITE !== "true" && sourceType === "local" && (
+            <>
+              <Stack spacing={2} sx={{ gridColumn: "1 / -1" }}>
+                <LocalModelSelect
+                  value={modelRef}
+                  onChange={(value) =>
+                    handleChange({ target: { name: "modelRef", value } })
+                  }
+                />
+              </Stack>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                label={i18n("compute_device", "计算设备")}
+                name="device"
+                value={device || "webgpu"}
+                onChange={handleChange}
+                helperText={i18n(
+                  "compute_device_helper",
+                  "WebGPU（推荐，硬件 GPU 加速）；WASM（CPU 模式，高兼容）"
+                )}
+              >
+                <MenuItem value="webgpu">
+                  {i18n("compute_device_webgpu", "WebGPU（GPU 加速，推荐）")}
+                </MenuItem>
+                <MenuItem value="wasm">
+                  {i18n("compute_device_wasm", "WASM（CPU 模式，高兼容）")}
+                </MenuItem>
+              </TextField>
+            </>
+          )}
 
           {((sourceType === "local" && hasCapability("synthesizeSpeech")) ||
             (apiType === OPT_TRANS_SYSTEM_TTS && hasCapability("speak"))) && (
@@ -1999,8 +1998,7 @@ export default function Apis() {
       transApis
         .filter(
           (api) =>
-            process.env.REACT_APP_NO_LOCAL_AI !== "true" ||
-            api.apiType !== "LocalAI"
+            process.env.REACT_APP_LITE !== "true" || api.apiType !== "LocalAI"
         )
         .map((api) => ({ api })),
     [transApis]

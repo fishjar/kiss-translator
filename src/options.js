@@ -8,7 +8,7 @@ import { TERMINOLOGY_PLAYGROUND_I18N } from "./config/locales/terminologyPlaygro
 import { FILE_TRANSLATE_I18N } from "./config/locales/fileTranslate";
 import { CUSTOM_API_HELP_I18N } from "./config/locales/customApiHelp";
 
-if (process.env.REACT_APP_NO_LOCAL_AI === "true") {
+if (process.env.REACT_APP_LITE === "true") {
   document.title = `${process.env.REACT_APP_NAME || "KISS Translator"} Lite v${process.env.REACT_APP_VERSION}`;
   registerI18n({
     local_ai_title: { zh: "本地 AI", zh_TW: "本機 AI", en: "Local AI" },

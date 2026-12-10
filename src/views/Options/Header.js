@@ -19,7 +19,7 @@ export default function Header({ onDrawerToggle, navigationOpen }) {
       <Logo size={25} />
       <span className="kt-options-mobile-header__name">
         {i18n("app_name")}
-        {process.env.REACT_APP_NO_LOCAL_AI === "true" && " Lite"}
+        {process.env.REACT_APP_LITE === "true" && " Lite"}
       </span>
       <DarkModeButton />
     </header>

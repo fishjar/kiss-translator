@@ -52,7 +52,7 @@ function languageOptions(input, api, nativeOptions = {}) {
 }
 
 const handlers = {
-  ...(process.env.REACT_APP_NO_LOCAL_AI !== "true"
+  ...(process.env.REACT_APP_LITE !== "true"
     ? require("./local").localHandlers
     : {}),
   speak: speakNative,
@@ -293,8 +293,7 @@ export function createNativeRegistry(
       id,
       Object.fromEntries(
         Object.entries(
-          process.env.REACT_APP_NO_LOCAL_AI !== "true" &&
-            id === OPT_TRANS_LOCALAI
+          process.env.REACT_APP_LITE !== "true" && id === OPT_TRANS_LOCALAI
             ? handlers
             : {
                 ...handlers,
