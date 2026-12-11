@@ -1,0 +1,38 @@
+{
+  "app_name": {
+    "message": "KISS Translator"
+  },
+  "app_description": {
+    "message": "مترجم مفتوح المصدر ثنائي اللغة لصفحات الويب وترجمات يوتيوب وملفات PDF و EPUB ولقطات الشاشة، مع ذكاء اصطناعي محلي يعمل دون اتصال."
+  },
+  "translate_selection": {
+    "message": "ترجمة «%s»"
+  },
+  "toggle_translate": {
+    "message": "تفعيل الترجمة أو تعطيلها"
+  },
+  "toggle_translate_only": {
+    "message": "إظهار الترجمة فقط"
+  },
+  "toggle_style": {
+    "message": "تبديل النمط"
+  },
+  "open_options": {
+    "message": "فتح الإعدادات"
+  },
+  "open_tranbox": {
+    "message": "فتح نافذة الترجمة المنبثقة"
+  },
+  "open_separate_window": {
+    "message": "فتح نافذة مستقلة"
+  },
+  "toggle_tranbox": {
+    "message": "إظهار نافذة الترجمة أو إخفاؤها"
+  },
+  "image_screenshot_command": {
+    "message": "ترجمة لقطة الشاشة"
+  },
+  "translate_image": {
+    "message": "ترجمة الصورة"
+  }
+}
