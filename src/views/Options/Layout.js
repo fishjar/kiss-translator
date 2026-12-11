@@ -1,8 +1,21 @@
 import { SDK_VERSION } from "../../providers/sdk/version";
 import { logger } from "../../libs/log";
 import { isGm } from "../../libs/client";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogContentText from "@mui/material/DialogContentText";
+import DialogTitle from "@mui/material/DialogTitle";
+import Button from "@mui/material/Button";
 import Header from "./Header";
 import Navigator from "./Navigator";
 import { useI18n } from "../../hooks/I18n";
@@ -103,6 +116,7 @@ export async function fetchLatestVersion({ signal, now = Date.now } = {}) {
 
 export default function Layout() {
   const location = useLocation();
+  const navigate = useNavigate();
   const pathname = normalizeOptionsPath(location.pathname);
   const i18n = useI18n();
   const { setting } = useSetting();
@@ -111,6 +125,11 @@ export default function Layout() {
     ? window.APP_INFO?.version
     : process.env.REACT_APP_VERSION;
   const [navigationOpen, setNavigationOpen] = useState(false);
+  const [liteDialogOpen, setLiteDialogOpen] = useState(false);
+  const showLiteDialog = useCallback(() => {
+    setNavigationOpen(false);
+    setLiteDialogOpen(true);
+  }, []);
   const navigationTriggerRef = useRef(null);
   const backgroundRef = useRef(null);
   const [latestVersion, setLatestVersion] = useState("");
@@ -119,6 +138,14 @@ export default function Layout() {
   const isFullWidthPage = isFullWidthOptionsPage(pathname);
   const searchTarget = getSettingsSearchTarget(pathname, location.search);
   const prerequisite = getSettingsSearchPrerequisite(pathname, searchTarget);
+
+  useEffect(() => {
+    if (process.env.REACT_APP_LITE === "true" && pathname === "/local-ai") {
+      // 旧链接仍可解释这个入口，但不保留空白的本地 AI 设置路由。
+      navigate("/", { replace: true });
+      setLiteDialogOpen(true);
+    }
+  }, [navigate, pathname]);
 
   useEffect(() => {
     if (process.env.NODE_ENV === "test") return undefined;
@@ -325,7 +352,13 @@ export default function Layout() {
           }}
         />
         <div className="kt-options-layout">
-          {!isMobile && <Navigator open={false} isMobile={false} />}
+          {!isMobile && (
+            <Navigator
+              open={false}
+              isMobile={false}
+              onLocalAiUnavailable={showLiteDialog}
+            />
+          )}
           <main className="kt-options-main">
             <div
               className={`kt-options-main__inner ${
@@ -386,6 +419,38 @@ export default function Layout() {
           </main>
         </div>
       </div>
+      {process.env.REACT_APP_LITE === "true" && liteDialogOpen && (
+        <Dialog
+          open
+          onClose={() => setLiteDialogOpen(false)}
+          aria-labelledby="lite-local-ai-title"
+          aria-describedby="lite-local-ai-message"
+        >
+          <DialogTitle id="lite-local-ai-title">
+            {i18n("local_ai_title", "Local AI")}
+          </DialogTitle>
+          <DialogContent>
+            <DialogContentText id="lite-local-ai-message">
+              {i18n(
+                "lite_local_ai_unavailable",
+                "Local AI is unavailable in the Lite edition. Install the full edition to use it."
+              )}
+            </DialogContentText>
+          </DialogContent>
+          <DialogActions>
+            <Button autoFocus onClick={() => setLiteDialogOpen(false)}>
+              {i18n("close", "Close")}
+            </Button>
+            <Button
+              href={process.env.REACT_APP_RELEASES_URL}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {i18n("lite_view_downloads", "View downloads")}
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
       {isMobile && navigationOpen && (
         <>
           <button
@@ -395,7 +460,12 @@ export default function Layout() {
             aria-hidden="true"
             onClick={() => setNavigationOpen(false)}
           />
-          <Navigator open isMobile onClose={() => setNavigationOpen(false)} />
+          <Navigator
+            open
+            isMobile
+            onClose={() => setNavigationOpen(false)}
+            onLocalAiUnavailable={showLiteDialog}
+          />
         </>
       )}
     </div>

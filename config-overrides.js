@@ -32,6 +32,9 @@ console.log("process.env.REACT_APP_CLIENT", process.env.REACT_APP_CLIENT);
 // 方案 A：浏览器扩展的 Webpack 覆盖配置 (Popup, Options, Background, Content Scripts)
 const extWebpack = (config, env) => {
   const isEnvProduction = env === "production";
+  const liteChromium =
+    process.env.REACT_APP_CLIENT === "chrome" &&
+    process.env.REACT_APP_LITE === "true";
   // 生产环境下 HTML 及 JS/CSS 压缩选项
   const minify = isEnvProduction && {
     removeComments: true,
@@ -64,6 +67,9 @@ const extWebpack = (config, env) => {
       : {}),
     "injector-shadowroot": paths.appSrc + "/injector-shadowroot.js", // ShadowRoot 拦截注入脚本
     "file-bridge": paths.appSrc + "/fileBridge.js",
+    ...(liteChromium
+      ? { "provider-host": paths.appSrc + "/providerHost.js" }
+      : {}),
   };
 
   configureHtmlDecoder(config, webpack);
@@ -107,6 +113,17 @@ const extWebpack = (config, env) => {
 
   // 4. 重新注入为扩展程序定制的配置
   config.plugins.push(
+    ...(liteChromium
+      ? [
+          new HtmlWebpackPlugin({
+            chunks: ["provider-host"],
+            filename: "provider-host.html",
+            templateContent:
+              '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>KISS Translator Lite</title></head><body></body></html>',
+            minify,
+          }),
+        ]
+      : []),
     // 为设置页定制生成对应的 HTML
     new HtmlWebpackPlugin({
       inject: true,
@@ -144,7 +161,7 @@ const extWebpack = (config, env) => {
         fs.writeFileSync(
           path.join(
             destination,
-            `${process.env.REACT_APP_CLIENT}-webpack.json`
+            `${process.env.REACT_APP_CLIENT}${process.env.REACT_APP_LITE === "true" ? "-lite" : ""}-webpack.json`
           ),
           JSON.stringify(
             stats.toJson({

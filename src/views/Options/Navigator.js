@@ -43,7 +43,12 @@ function SearchHighlight({ text, terms, uiLang }) {
   );
 }
 
-export default function Navigator({ open, isMobile = false, onClose }) {
+export default function Navigator({
+  open,
+  isMobile = false,
+  onClose,
+  onLocalAiUnavailable,
+}) {
   const i18n = useI18n();
   const {
     setting: { uiLang },
@@ -163,7 +168,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
               ? [
                   [
                     "local-ai",
-                    i18n("local_ai_title", "本地 AI"),
+                    i18n("local_ai_title", "Local AI"),
                     "/local-ai",
                     MemoryRoundedIcon,
                   ],
@@ -205,10 +210,12 @@ export default function Navigator({ open, isMobile = false, onClose }) {
         ...group,
         items: group.items.map((item) => [
           ...item,
-          getSettingsSearchEntries(item[0], i18n, uiLang, {
-            isExt,
-            isAutoTranslateClipboardSupported,
-          }),
+          process.env.REACT_APP_LITE === "true" && item[0] === "local-ai"
+            ? []
+            : getSettingsSearchEntries(item[0], i18n, uiLang, {
+                isExt,
+                isAutoTranslateClipboardSupported,
+              }),
         ]),
       })),
     [i18n, uiLang]
@@ -250,6 +257,17 @@ export default function Navigator({ open, isMobile = false, onClose }) {
                       <OpenInNewRoundedIcon
                         sx={{ fontSize: 16, opacity: 0.65, ml: "auto" }}
                       />
+                    </button>
+                  ) : process.env.REACT_APP_LITE === "true" &&
+                    id === "local-ai" ? (
+                    <button
+                      type="button"
+                      className="kt-options-nav__link"
+                      aria-haspopup="dialog"
+                      onClick={onLocalAiUnavailable}
+                    >
+                      <Icon />
+                      <span>{label}</span>
                     </button>
                   ) : (
                     <NavLink
@@ -338,6 +356,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
     i18n,
     isMobile,
     onClose,
+    onLocalAiUnavailable,
     location.pathname,
     location.search,
   ]);
@@ -364,6 +383,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
             className="kt-options-brand__name"
           >
             {i18n("app_name")}
+            {process.env.REACT_APP_LITE === "true" && " Lite"}
           </span>
           <span className="kt-options-brand__version">
             v{process.env.REACT_APP_VERSION}

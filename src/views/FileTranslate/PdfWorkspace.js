@@ -1954,10 +1954,15 @@ const PdfWorkspace = forwardRef(function PdfWorkspace(
           severity="warning"
           sx={{ mb: 1.5 }}
           action={
-            <Button onClick={() => openSettings("local-ai")}>安装模型</Button>
+            context.features?.localAi !== false && (
+              <Button onClick={() => openSettings("local-ai")}>安装模型</Button>
+            )
           }
         >
-          缺少 {missing}。安装后继续，或明确切换 Fast。
+          缺少 {missing}。
+          {context.features?.localAi === false
+            ? "请选择可用的版面服务，或切换 Fast。"
+            : "安装后继续，或明确切换 Fast。"}
         </ReaderAlert>
       )}
       <Box

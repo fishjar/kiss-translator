@@ -826,9 +826,13 @@ describe("settings storage migration", () => {
     ]);
   });
 
-  test.each([1, SETTINGS_VERSION_V2, SETTINGS_VERSION_V3])(
-    "preserves saved service activation choices from settings version %p",
-    async (version) => {
+  test.each(
+    [1, SETTINGS_VERSION_V2, SETTINGS_VERSION_V3].flatMap((version) =>
+      [false, true].map((hasLocal) => [version, hasLocal])
+    )
+  )(
+    "preserves saved service activation choices from settings version %p (saved LocalAI: %p)",
+    async (version, hasLocal) => {
       const savedApis = [
         {
           ...DEFAULT_API_LIST.find((api) => api.apiType === OPT_TRANS_OPENAI),
@@ -848,7 +852,22 @@ describe("settings storage migration", () => {
           apiType: OPT_TRANS_TENCENT,
         },
       ];
-      const storedSetting = { version, transApis: savedApis };
+      if (hasLocal)
+        savedApis.push({
+          apiSlug: "my-local",
+          apiType: "LocalAI",
+          modelRef: "hy-mt2-1.8b",
+          device: "wasm",
+          isDisabled: false,
+        });
+      const fileTranslateSetting = {
+        pdf: { apiSlug: hasLocal ? "my-local" : "legacy-tencent" },
+      };
+      const storedSetting = {
+        version,
+        transApis: savedApis,
+        fileTranslateSetting,
+      };
       window.localStorage.setItem(
         STOKEY_SETTING,
         JSON.stringify(storedSetting)
@@ -856,8 +875,17 @@ describe("settings storage migration", () => {
 
       const setting = await getSettingWithDefault();
 
-      expect(setting.transApis).toHaveLength(
-        version < SETTINGS_VERSION_V4 ? savedApis.length + 2 : savedApis.length
+      const expectedTypes = [
+        ...savedApis.map((api) => api.apiType),
+        "SystemTTS",
+      ];
+      if (!hasLocal && process.env.REACT_APP_LITE !== "true")
+        expectedTypes.push("LocalAI");
+      expect(setting.transApis.map((api) => api.apiType)).toEqual(
+        expectedTypes
+      );
+      expect(setting.fileTranslateSetting.pdf.apiSlug).toBe(
+        fileTranslateSetting.pdf.apiSlug
       );
       savedApis.forEach((savedApi, index) => {
         const loadedApi = setting.transApis[index];
@@ -868,6 +896,8 @@ describe("settings storage migration", () => {
           "isDisabled",
           "sortOrder",
           "key",
+          "modelRef",
+          "device",
         ].forEach((field) => {
           if (Object.prototype.hasOwnProperty.call(savedApi, field)) {
             expect(loadedApi).toHaveProperty(field, savedApi[field]);
@@ -877,6 +907,12 @@ describe("settings storage migration", () => {
         });
       });
       expect(readStoredJson(STOKEY_SETTING)).toEqual(storedSetting);
+      await expect(runDataMigration()).resolves.toBe(true);
+      const persisted = readStoredJson(STOKEY_SETTING);
+      expect(persisted.version).toBe(CURRENT_SETTINGS_VERSION);
+      expect(await getSettingWithDefault()).toEqual(setting);
+      await expect(runDataMigration()).resolves.toBe(true);
+      expect(readStoredJson(STOKEY_SETTING)).toEqual(persisted);
     }
   );
 

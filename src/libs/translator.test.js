@@ -412,6 +412,22 @@ describe("Translator rule styles", () => {
     expect(tryDetectLang).not.toHaveBeenCalled();
   });
 
+  test("preview skips the KISS UI ancestor lookup for a nonmatching keep selector", () => {
+    document.body.innerHTML = '<main id="root"><p>Plain paragraph</p></main>';
+    const translator = createTranslator(
+      { transOpen: "false", keepSelector: "code" },
+      { preInit: false }
+    );
+    const paragraph = document.querySelector("p");
+    const closest = jest.spyOn(paragraph, "closest");
+    try {
+      expect(translator.previewRule().targets).toEqual([paragraph]);
+      expect(closest).not.toHaveBeenCalledWith(Translator.KISS_IGNORE_SELECTOR);
+    } finally {
+      closest.mockRestore();
+    }
+  });
+
   test("translation does not force unloaded inline images to zero size", async () => {
     document.body.innerHTML =
       '<main id="root"><p>Mod description <img id="preview" src="preview.jpg"></p></main>';
@@ -903,6 +919,35 @@ describe("Translator rule styles", () => {
         expect(old.isConnected).toBe(true);
       }
     );
+
+    test("checks the UI ancestor once per mutation batch and refreshes it on the next delivery", async () => {
+      document.body.innerHTML =
+        '<main id="root"><section data-kiss-ui><p>Initial text</p></section></main>';
+      createTranslator();
+      await flushMutations();
+      const paragraph = document.querySelector("p");
+      const source = paragraph.firstChild;
+      const closest = jest.spyOn(paragraph, "closest");
+      try {
+        for (let i = 0; i < 20; i++) source.nodeValue = `UI update ${i}`;
+        await flushMutations();
+        expect(
+          closest.mock.calls.filter(
+            ([selector]) => selector === Translator.KISS_IGNORE_SELECTOR
+          )
+        ).toHaveLength(1);
+        expect(apiTranslate).not.toHaveBeenCalled();
+
+        paragraph.parentElement.removeAttribute("data-kiss-ui");
+        source.nodeValue = "Visible page update";
+        await flushMutations();
+        expect(apiTranslate).toHaveBeenCalledWith(
+          expect.objectContaining({ text: "Visible page update" })
+        );
+      } finally {
+        closest.mockRestore();
+      }
+    });
 
     test("rescans content edited while detached across observer deliveries", async () => {
       document.body.innerHTML =
@@ -1834,6 +1879,41 @@ describe("Translator rule styles", () => {
           ([args]) => args.text === "Revealed source"
         )
       ).toBe(true);
+    });
+
+    test("rescans content revealed by removing an adjacent translation wrapper", async () => {
+      document.head.innerHTML = `<style>.${Translator.KISS_CLASS.warpper} + #revealed { display: none; }</style>`;
+      document.body.innerHTML =
+        '<main id="root"><div id="host">Original source</div></main>';
+      const host = document.getElementById("host");
+      const source = host.firstChild;
+      createTranslator({
+        autoScan: "false",
+        selector: "#host, #revealed",
+        wrapOriginal: "false",
+      });
+      await flushMutations();
+
+      const wrapper = host.querySelector(`.${Translator.KISS_CLASS.warpper}`);
+      expect(wrapper).not.toBeNull();
+      const revealed = document.createElement("p");
+      revealed.id = "revealed";
+      revealed.textContent = "Newly visible source";
+      wrapper.after(revealed);
+      expect(getComputedStyle(revealed).display).toBe("none");
+
+      apiTranslate.mockClear();
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: "Translated",
+        isSame: text === "Updated source",
+      }));
+      source.nodeValue = "Updated source";
+      await flushMutations();
+
+      expect(wrapper.isConnected).toBe(false);
+      expect(apiTranslate).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "Newly visible source" })
+      );
     });
 
     test("plain-text preprocessing preserves hidden descendants", async () => {
@@ -4648,6 +4728,38 @@ describe("Translator rule styles", () => {
   });
 
   describe("inline preservation and configurable ignores", () => {
+    test.each([
+      ["true", ""],
+      ["false", ""],
+      ["true", "  "],
+      ["false", "  "],
+    ])(
+      "skips a blank keepSelector in autoScan=%s (%j)",
+      async (autoScan, keepSelector) => {
+        document.body.innerHTML =
+          '<main id="root"><p id="target">Read <span>this guide</span> first.</p></main>';
+        const matches = jest.spyOn(Element.prototype, "matches");
+        try {
+          createTranslator({
+            autoScan,
+            selector: "#target",
+            keepSelector,
+          });
+          await flushAsync();
+
+          expect(matches).not.toHaveBeenCalledWith(keepSelector);
+          expect(apiTranslate).toHaveBeenCalledWith(
+            expect.objectContaining({
+              text: "Read <i1>this guide</i1> first.",
+              textFormat: "html",
+            })
+          );
+        } finally {
+          matches.mockRestore();
+        }
+      }
+    );
+
     test.each(["true", "false"])(
       "preserves ignored inline keep elements in autoScan=%s",
       async (autoScan) => {
@@ -12471,5 +12583,29 @@ describe("Translator rule styles", () => {
         })
       );
     });
+  });
+
+  test("reuses layout and content-role caches across batched rescan mutations", async () => {
+    const style = document.createElement("style");
+    style.textContent = "div { display: block; } span { display: inline; }";
+    document.head.appendChild(style);
+    const depth = 25;
+    document.body.innerHTML = `<main id="root"><div id="container">${"<span>".repeat(depth)}<b id="leaf">Initial</b>${"</span>".repeat(depth)}</div></main>`;
+    createTranslator({});
+    await flushMutations();
+
+    const spans = [...document.querySelectorAll("#container span")];
+    const getComputedStyleSpy = jest.spyOn(window, "getComputedStyle");
+    try {
+      spans.forEach((span, i) => {
+        const extra = document.createElement("span");
+        extra.textContent = ` word-${i}`;
+        span.appendChild(extra);
+      });
+      await flushMutations();
+      expect(getComputedStyleSpy.mock.calls.length).toBeLessThan(600);
+    } finally {
+      getComputedStyleSpy.mockRestore();
+    }
   });
 });

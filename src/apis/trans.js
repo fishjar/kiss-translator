@@ -284,7 +284,8 @@ const parseAIRes = (
   raw,
   useBatchFetch = true,
   batchProtocol = "",
-  textFormat = "text"
+  textFormat = "text",
+  expectedCount = 0
 ) => {
   if (!raw) {
     return [];
@@ -308,6 +309,8 @@ const parseAIRes = (
   // 清洗自定义标签后导致非流式路径拿不到 <t> 译文。
   const structuredSegments = parseCompleteTranslationSegments(content, {
     decodeText,
+    protocol: batchProtocol,
+    expectedCount,
   });
   if (structuredSegments.length > 0) {
     return structuredSegments;
@@ -578,6 +581,11 @@ const genInit = ({
  * @returns
  */
 export const genTransReq = async ({ reqHook, renderedPrompts, ...args }) => {
+  if (
+    process.env.REACT_APP_LITE === "true" &&
+    args.apiType === OPT_TRANS_LOCALAI
+  )
+    throw new Error("Local AI is unavailable in the Lite edition.");
   if (!args.events && args.vlmPrompt === undefined && !renderedPrompts)
     args = resolveEmptyApiPrompts(args);
   Object.assign(args, selectNativeEndpoint(args));
@@ -1465,7 +1473,8 @@ async function* handleTranslateStreamInternal(
       fullContent,
       useBatchFetch,
       batchProtocol,
-      textFormat
+      textFormat,
+      texts.length
     );
     for (let i = 0; i < parsed.length; i++) {
       const item = parsed[i];
@@ -1847,7 +1856,7 @@ export const handleNativeSummarize = async ({
   assertPromptMessages(systemPrompt, userPrompt);
 
   // 2. 本地大模型 (LocalAI)
-  if (apiType === OPT_TRANS_LOCALAI) {
+  if (process.env.REACT_APP_LITE !== "true" && apiType === OPT_TRANS_LOCALAI) {
     const messages = compactMessages([
       ...buildSystemRoleMessages(systemPrompt),
       { role: "user", content: userPrompt },

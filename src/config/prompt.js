@@ -1057,9 +1057,12 @@ export function migrateSettingToV4(setting = {}) {
   const apis = Array.isArray(previous.transApis)
     ? previous.transApis.map(normalizeApiCapabilities)
     : previous.transApis;
-  const added = [OPT_TRANS_SYSTEM_TTS, OPT_TRANS_LOCALAI]
-    .filter((type) => !apis?.some((api) => api.apiType === type))
-    .map((type) => DEFAULT_API_LIST.find((api) => api.apiType === type));
+  // Lite 的默认列表不含 LocalAI，迁移仅补入当前版本提供的预设。
+  const added = DEFAULT_API_LIST.filter(
+    ({ apiType }) =>
+      [OPT_TRANS_SYSTEM_TTS, OPT_TRANS_LOCALAI].includes(apiType) &&
+      !apis?.some((api) => api.apiType === apiType)
+  );
   const migrated = {
     ...previous,
     version: SETTINGS_VERSION_V4,

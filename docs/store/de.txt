@@ -1,24 +1,24 @@
-KISS Translator ist eine minimalistische, quelloffene Browser-Erweiterung für zweisprachige Webseitenübersetzung, zweisprachige YouTube-Untertitel, Textauswahl-Wörterbuch, Eingabefeld-Übersetzung, Webbild- und Screenshot-Übersetzung, PDF-/EPUB-Dokumentübersetzung sowie private Offline-Übersetzung mit lokaler KI.
+KISS Translator ist eine minimalistische, quelloffene Browser-Erweiterung für zweisprachiges Übersetzen. Ob beim Lesen fremdsprachiger Webseiten, beim Ansehen von Videos mit Doppeluntertiteln, beim Übersetzen von Dokumenten und E-Books oder bei privater Offline-Übersetzung mit lokaler KI – sie sorgt für ein ruhiges und flüssiges Leseerlebnis.
 
 [Kernfunktionen für den Alltag]
 • Zweisprachige Webseitenübersetzung: Erkennt Hauptinhalte automatisch, erhält Rich-Text-Formatierungen und bietet anpassbare Übersetzungsstile sowie einen Modus „Nur Übersetzung anzeigen“.
 • Textauswahl- und Hover-Übersetzung: Markieren Sie beliebigen Text für ein schwebendes Übersetzungsfenster, übersetzen Sie Absätze per Mauszeiger, schlagen Sie englische Begriffe im integrierten oder Collins-Wörterbuch nach, speichern Sie Vokabeln, vergleichen Sie mehrere Dienste nebeneinander in einem eigenen Fenster oder aktivieren Sie optional die automatische Zwischenablage-Übersetzung.
 • Sofortige Eingabefeld-Übersetzung: Schreiben Sie E-Mails, Kommentare oder Nachrichten in Ihrer Muttersprache und übersetzen Sie sie per Tastenkombination direkt im Eingabefeld.
-• Webbild- und Screenshot-Übersetzung: Übersetzen Sie Bilder auf Webseiten per Hover oder erfassen Sie beliebige Bildschirmbereiche für sofortige OCR-Texterkennung und Übersetzung von Diagrammen, Postern und Comics.
-• Zweisprachige YouTube-Untertitel & ASR: Intelligente Untertitel-Zusammenführung, semantische KI-Satztrennung und ASR-Spracherkennung zur Untertitelerstellung. Mit anpassbaren Doppeluntertiteln, vollständigem Transkript, Hover-Wörterbuch, Vokabelspeicherung und KI-Videozusammenfassung.
+• Webbild- und Screenshot-Übersetzung: Übersetzen Sie Bilder auf Webseiten per Hover oder erfassen Sie beliebige Bildschirmbereiche für sofortige Texterkennung und Übersetzung von Diagrammen, Postern und Comics.
+• Zweisprachige YouTube-Untertitel & Sprachtranskription: Intelligente Untertitel-Zusammenführung, semantische KI-Satztrennung und automatische Sprachtranskription zur Untertitelerstellung. Mit anpassbaren Doppeluntertiteln, vollständigem Transkript, Hover-Wörterbuch, Vokabelspeicherung und KI-Videozusammenfassung.
 
 [Dokument- und Bilddatei-Übersetzung]
-• Mehrformat-Unterstützung: Übersetzen Sie TXT, Markdown, PDF, EPUB-E-Books sowie PNG-/JPEG-/WebP-Bilder und weisen Sie separate Dienste für Übersetzung, OCR, Layoutanalyse sowie Tabellen- und Formelerkennung zu.
-• Tiefgehende PDF- und EPUB-Verarbeitung: Analysiert PDF-Layouts, Tabellen und Formeln mit mehrstufigem Cache und exportiert als Markdown, eigenständiges HTML oder ZIP-Archiv. Übersetzt EPUB-Bücher kapitelweise oder komplett und exportiert zweisprachige oder übersetzte EPUB-Dateien.
+• Mehrformat-Unterstützung: Übersetzen Sie gängige Textdokumente, E-Books und Bilddateien und weisen Sie separate Dienste für Übersetzung, Texterkennung, Layoutanalyse sowie Tabellen- und Formelerkennung zu.
+• Tiefgehende PDF- und EPUB-Verarbeitung: Analysiert PDF-Layouts, Tabellen und Formeln mit mehrstufigem Cache und exportiert in gängige Dokument-, Webseiten- oder Archivformate. Übersetzt EPUB-Bücher kapitelweise oder komplett und exportiert zweisprachige oder übersetzte E-Books.
 
 [Integrierte Dienste, Lokale KI & Plugins]
-• Umfangreiche Übersetzungs- und KI-Anbieter: Unterstützt Google, Microsoft, DeepL/DeepLX, Baidu, Tencent, Volcengine, Yandex, Qwen-MT sowie OpenAI, Gemini, Claude, DeepSeek, Ollama, SiliconFlow, AliyunBailian, OpenRouter, AzureAI, CloudflareAI, integrierte Browser-KI und mehr. Mit Batch-Übersetzung, Streaming, Kontextgedächtnis, Glossaren und eigenen Prompt-Vorlagen.
-• Lokale KI auf dem Gerät (Privat & Offline): Integriertes Model Center mit WebGPU-/CPU-Unterstützung für lokale LLM-Übersetzung, VLM-Bildverständnis, OCR, ASR, TTS und Layoutanalyse. Nach dem Modell-Download läuft die gesamte Verarbeitung offline auf Ihrem Gerät.
-• Erweiterbares Plugin-System: Installieren Sie offizielle Plugins direkt online oder importieren Sie eigene Plugins per ZIP, lokalem Ordner oder GitHub-/HTTPS-Link für beliebige benutzerdefinierte APIs. Netzwerkanfragen bleiben auf deklarierte Domains beschränkt und Freigaben bleiben lokal.
+• Umfangreiche Übersetzungs- und KI-Anbieter: Unterstützt gängige maschinelle Übersetzungsdienste, Cloud-APIs für große Sprachmodelle, selbst gehostete Modelldienste sowie die integrierte Browser-KI. Mit Batch-Übersetzung, Streaming, Kontextgedächtnis, Glossaren und eigenen Prompt-Vorlagen.
+• Lokale KI auf dem Gerät (Privat & Offline): Integriertes Model Center mit lokaler Hardwarebeschleunigung für Textübersetzung, Bildverständnis, Texterkennung, Spracherkennung, Sprachsynthese und Layoutanalyse. Nach dem Modell-Download läuft die gesamte Verarbeitung offline auf Ihrem Gerät.
+• Erweiterbares Plugin-System: Installieren Sie offizielle Plugins direkt online oder importieren Sie externe Plugin-Pakete für beliebige benutzerdefinierte APIs. Netzwerkanfragen bleiben auf deklarierte Domains beschränkt und Freigaben bleiben lokal.
 
 [Regel-Engine & verschlüsselte Synchronisation]
 • Intelligente Regeln & visueller Element-Auswähler: Dreistufige Regelpriorität (Persönlich > Abonniert > Global) mit interaktiver Auswahl, Rückgängig/Wiederholen und Live-Vorschau des Übersetzungsbereichs.
-• Geräteübergreifende Synchronisation: Synchronisieren Sie Einstellungen, Regeln und Vokabeln über selbst gehostetes KISS-Worker (Cloudflare Workers oder Docker), WebDAV oder GitHub Gist – optional verschlüsselt.
+• Geräteübergreifende Synchronisation: Synchronisieren Sie Einstellungen, Regeln und Vokabeln über selbst gehostete Synchronisationsdienste oder Standard-WebDAV – optional verschlüsselt.
 
 [Standard-Tastenkombinationen]
 • Alt+Q: Zweisprachige Webseitenübersetzung umschalten (globaler Standard)
