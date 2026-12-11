@@ -12195,6 +12195,101 @@ describe("Translator rule styles", () => {
         })
       );
     });
+
+    test("degrades gracefully on malformed ignoreSelector with a single warning and recovers on updateRule", async () => {
+      const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        document.body.innerHTML =
+          '<main id="root"><p id="p1">First translatable paragraph</p><p id="p2" class="ignored">Second translatable paragraph</p></main>';
+        const translator = createTranslator({
+          transOpen: "true",
+          ignoreSelector: "..invalid",
+        });
+        await flushAsync();
+        await flushAsync();
+
+        expect(apiTranslate).toHaveBeenCalledTimes(2);
+
+        const dynamic = document.createElement("p");
+        dynamic.id = "p3";
+        dynamic.textContent = "Third dynamic paragraph";
+        document.querySelector("#root").appendChild(dynamic);
+        await flushMutations();
+
+        expect(apiTranslate).toHaveBeenCalledTimes(3);
+        expect(translator.previewRule().targets.map((node) => node.id)).toEqual(
+          ["p1", "p2", "p3"]
+        );
+
+        const countIgnoreWarns = () =>
+          warnSpy.mock.calls.filter((args) =>
+            args.some(
+              (arg) =>
+                typeof arg === "string" &&
+                arg.includes("invalid ignoreSelector")
+            )
+          );
+        expect(countIgnoreWarns()).toHaveLength(1);
+
+        // Unrelated rule updates should not reset the invalid latch or re-warn.
+        translator.updateRule({ transOnly: "true" });
+        translator.updateRule({ fromLang: "auto" });
+        await flushAsync();
+        expect(countIgnoreWarns()).toHaveLength(1);
+
+        apiTranslate.mockClear();
+        translator.updateRule({ ignoreSelector: ".ignored" });
+        await flushAsync();
+        await flushAsync();
+
+        expect(translator.previewRule().targets.map((node) => node.id)).toEqual(
+          ["p1", "p3"]
+        );
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    test("memoizes valid ignoreSelector precheck across repeated scans until ignoreSelector changes", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="p1">First paragraph</p><p id="p2" class="ignored">Ignored paragraph</p></main>';
+      const probeMatchesSpy = jest.spyOn(document.documentElement, "matches");
+      try {
+        const translator = createTranslator({
+          transOpen: "true",
+          ignoreSelector: ".ignored",
+        });
+        await flushAsync();
+        await flushAsync();
+
+        const dynamic = document.createElement("p");
+        dynamic.id = "p3";
+        dynamic.textContent = "Dynamic paragraph";
+        document.querySelector("#root").appendChild(dynamic);
+        await flushMutations();
+
+        const countPrechecks = (sel) =>
+          probeMatchesSpy.mock.calls.filter(([arg]) => arg === sel).length;
+
+        expect(countPrechecks(".ignored")).toBe(1);
+
+        // Unrelated updateRule keeps the memoized selector without re-probing.
+        translator.updateRule({ transOnly: "true" });
+        await flushAsync();
+        expect(countPrechecks(".ignored")).toBe(1);
+
+        // Changing ignoreSelector invalidates memoization and probes the new selector once.
+        translator.updateRule({ ignoreSelector: "#p1" });
+        await flushAsync();
+        await flushAsync();
+        expect(countPrechecks("#p1")).toBe(1);
+        expect(translator.previewRule().targets.map((node) => node.id)).toEqual(
+          ["p2", "p3"]
+        );
+      } finally {
+        probeMatchesSpy.mockRestore();
+      }
+    });
   });
 
   test("reuses layout and content-role caches across batched rescan mutations", async () => {
