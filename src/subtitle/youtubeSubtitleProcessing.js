@@ -403,7 +403,7 @@ export function processSubtitles({
     bufferLength = 0;
   };
 
-  flatEvents.forEach((segment, index) => {
+  flatEvents.forEach((segment) => {
     if (!segment.text) return;
 
     const lastSegment = currentBuffer[currentBuffer.length - 1];
@@ -427,14 +427,23 @@ export function processSubtitles({
           segment.text.trimStart().toLowerCase().split(/\s+/)[0]
         ) &&
         currentBuffer.length > 1;
-      // 二次切分时句末零时长的词并入上一行，避免产生 start === end 的字幕。
-      const isTrailingZeroDuration =
+      // 二次切分时避免产生 start === end 的字幕：
+      // 零时长的词（句中或句末）在上一行放得下时（不超字符数、词数、时长，也没有静音间隔）并入上一行，
+      // 不再按连词等条件断开；放不下就照常断行，由它开始下一行。
+      // 当前行还没有有效时长（只含零时长的词）时不断开，让它并入下一个有时长的词。
+      const isZeroDuration = segment.end <= segment.start;
+      const fitsPreviousLine =
+        !isTimeout &&
+        !isDurationExceeded &&
+        !isLengthExceeded &&
+        !isWordLimitExceeded;
+      const hasNoValidInterval = lastSegment.end <= currentBuffer[0].start;
+      const keepsZeroDurationAttached =
         usePause &&
-        index === flatEvents.length - 1 &&
-        segment.end <= segment.start;
+        ((isZeroDuration && fitsPreviousLine) || hasNoValidInterval);
 
       if (
-        !isTrailingZeroDuration &&
+        !keepsZeroDurationAttached &&
         (isEndOfSentence ||
           isTimeout ||
           isDurationExceeded ||

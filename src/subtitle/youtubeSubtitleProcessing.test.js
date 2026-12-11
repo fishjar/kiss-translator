@@ -5,6 +5,7 @@ import {
   formatSubtitles,
   getFromLang,
   prepareTimedTextEvents,
+  processSubtitles,
   runBuiltinSegmentation,
   splitEventsIntoChunks,
 } from "./youtubeSubtitleProcessing.js";
@@ -774,6 +775,103 @@ describe("youtubeSubtitleProcessing", () => {
 
     expect(subtitles[subtitles.length - 1].text).toBe("symbolic logic and");
     expect(subtitles.every((s) => s.end > s.start)).toBe(true);
+  });
+
+  test("keeps a zero-duration pause word inside the sentence with the previous line", () => {
+    // 句中零时长的连词先触发连词断行，随后又被字符数检查单独切出，不能成为 start === end 的字幕。
+    const flatEvents = [
+      { text: "We can", start: 0, end: 500 },
+      { text: "keep working", start: 500, end: 1000 },
+      { text: "and", start: 1000, end: 1000 },
+      { text: "then decide how to finish the rest", start: 1000, end: 2000 },
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 34,
+    });
+
+    expect(subtitles).toEqual([
+      { text: "We can keep working and", start: 0, end: 1000 },
+      { text: "then decide how to finish the rest", start: 1000, end: 2000 },
+    ]);
+  });
+
+  test("keeps a leading zero-duration word with the next line", () => {
+    const flatEvents = [
+      { text: "So", start: 0, end: 0 },
+      { text: "then decide how to finish the rest", start: 0, end: 1000 },
+      { text: "and we go home", start: 1000, end: 1500 },
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 34,
+    });
+
+    expect(subtitles).toEqual([
+      { text: "So then decide how to finish the rest", start: 0, end: 1000 },
+      { text: "and we go home", start: 1000, end: 1500 },
+    ]);
+  });
+
+  test("moves a zero-duration word to the next line when the previous line is full", () => {
+    // 零时长的词放不进上一行（超出字符数）时，留给下一行，不撑破字符上限。
+    const flatEvents = [
+      { text: "We can keep working", start: 0, end: 500 },
+      { text: "for fourteen h", start: 500, end: 1000 },
+      { text: "and", start: 1000, end: 1000 },
+      { text: "go", start: 1000, end: 2000 },
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 34,
+    });
+
+    expect(subtitles).toEqual([
+      { text: "We can keep working for fourteen h", start: 0, end: 1000 },
+      { text: "and go", start: 1000, end: 2000 },
+    ]);
+  });
+
+  test("splits a run of zero-duration words between the previous and the next line", () => {
+    const numbers =
+      "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(
+        " "
+      );
+    const flatEvents = [
+      { text: "we start here", start: 0, end: 500 },
+      ...numbers.map((text) => ({ text, start: 500, end: 500 })),
+      { text: "and finish there", start: 500, end: 1500 },
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 34,
+    });
+
+    expect(subtitles.map((s) => s.text).join(" ")).toBe(
+      flatEvents.map((e) => e.text).join(" ")
+    );
+    expect(subtitles[0]).toEqual({
+      text: "we start here one two three four",
+      start: 0,
+      end: 500,
+    });
+    expect(subtitles.every((s) => s.end > s.start)).toBe(true);
+  });
+
+  test("does not stretch a line across a silence to keep a zero-duration word", () => {
+    const sentences = processSubtitles({
+      flatEvents: [
+        { text: "We can", start: 0, end: 500 },
+        { text: "and", start: 15000, end: 15000 },
+        { text: "go", start: 15000, end: 16000 },
+      ],
+      usePause: true,
+    });
+
+    expect(sentences).toEqual([
+      { text: "We can", start: 0, end: 500 },
+      { text: "and go", start: 15000, end: 16000 },
+    ]);
   });
 
   test.each([
