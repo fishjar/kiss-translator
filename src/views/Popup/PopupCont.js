@@ -82,6 +82,8 @@ export const POPUP_RULE_FIELDS = [
   "isPlainText",
   "autoScan",
 ];
+// `transOpen` is changed by the translate toggle rather than tracked as dirty.
+const POPUP_SAVED_FIELDS = [...POPUP_RULE_FIELDS, "transOpen"];
 const enabledValue = (value) => value === true || value === "true";
 const enabledApiSignature = (apis) =>
   JSON.stringify(getEnabledApis(apis).map((api) => api.apiSlug));
@@ -635,7 +637,14 @@ export default function PopupCont({
       return;
     savePendingRef.current = true;
     setSaveStatus("saving");
-    const savedRule = { ...ruleRef.current, pattern: selectedDomain };
+    // Save only what the popup edits. The current rule is already merged with
+    // the subscription and global rules, so copying all of it would freeze
+    // their selectors and styles into the personal rule.
+    const savedRule = { pattern: selectedDomain };
+    POPUP_SAVED_FIELDS.forEach((name) => {
+      if (ruleRef.current?.[name] !== undefined)
+        savedRule[name] = ruleRef.current[name];
+    });
     try {
       const response =
         isExt && isContent

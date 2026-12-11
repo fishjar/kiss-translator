@@ -384,6 +384,22 @@ describe("rules enabled state", () => {
     }
   );
 
+  test("does not copy a global terms list into a new site rule", async () => {
+    getRulesWithDefault.mockResolvedValue([
+      { ...GLOBLA_RULE, termsList: ["terms-a", "terms-b"] },
+    ]);
+
+    await saveRule({
+      pattern: "example.com",
+      transOpen: "true",
+      termsList: ["terms-a", "terms-b"],
+    });
+
+    const [saved] = (await saveEdit.mock.results[0].value).value;
+    expect(saved).toMatchObject({ pattern: "example.com", transOpen: "true" });
+    expect(saved.termsList).toEqual([]);
+  });
+
   test("normalizes enabled field when checking imported rules", () => {
     const rules = checkRules([
       {

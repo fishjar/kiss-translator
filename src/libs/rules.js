@@ -523,10 +523,14 @@ const applySavedRule = (rules, curRule) => {
       newRule[key] = value === globalRule[key] ? DEFAULT_RULE[key] : value;
       return;
     }
+    // Arrays such as `termsList` are copies, so compare them by value.
+    const sameAsGlobal = Array.isArray(mergedRule[key])
+      ? Array.isArray(globalRule[key]) &&
+        mergedRule[key].length === globalRule[key].length &&
+        mergedRule[key].every((item, i) => item === globalRule[key][i])
+      : mergedRule[key] === globalRule[key];
     newRule[key] =
-      !mergedRule[key] || mergedRule[key] === globalRule[key]
-        ? DEFAULT_RULE[key]
-        : mergedRule[key];
+      !mergedRule[key] || sameAsGlobal ? DEFAULT_RULE[key] : mergedRule[key];
   });
 
   return [newRule, ...remaining];

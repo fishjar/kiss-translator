@@ -2275,6 +2275,52 @@ describe("PopupCont capability parity", () => {
     }
   });
 
+  test("saves only popup fields, not inherited subscription fields", async () => {
+    const view = renderPopupCont({
+      rule: {
+        transOpen: "true",
+        apiSlug: "google",
+        fromLang: "auto",
+        toLang: "zh-CN",
+        textStyle: "style_6",
+        autoScan: "true",
+        transOnly: "false",
+        hasRichText: "true",
+        scanAll: "false",
+        isPlainText: false,
+        // Values merged in from a subscription rule.
+        selector: "article div[lang]",
+        ignoreSelector: "nav",
+        injectCss: ".x { color: red }",
+        parentStyle: "display: block;",
+        termsList: ["global-terms"],
+      },
+    });
+    try {
+      await flushEffects();
+      await act(async () =>
+        view.container.querySelector(".kt-popup-save-button").click()
+      );
+      const saved = saveRule.mock.calls[0][0];
+      expect(saved).toMatchObject({
+        pattern: "example.com",
+        transOpen: "true",
+        apiSlug: "google",
+        autoScan: "true",
+      });
+      for (const name of [
+        "selector",
+        "ignoreSelector",
+        "injectCss",
+        "parentStyle",
+        "termsList",
+      ])
+        expect(saved).not.toHaveProperty(name);
+    } finally {
+      view.cleanup();
+    }
+  });
+
   test("preserves a newer edit when an earlier save completes", async () => {
     let completeSave;
     saveRule.mockReturnValueOnce(
