@@ -58,6 +58,33 @@ export const supportsApiCapability = (api, capability) =>
     capability
   );
 export const supportsVlmApi = (api) => supportsApiCapability(api, "parseImage");
+
+/**
+ * 判断接口是否支持流式合并生成翻译上下文与视频总结。
+ * 排除 Chrome 内置 AI、LocalAI、自定义非流式接口以及显式关闭 useStream 的配置，
+ * 避免非流式服务推迟首屏字幕放行。
+ */
+export function supportsCombinedContextSummaryStream(api) {
+  if (!api || api.useStream === false) return false;
+  if (
+    api.apiType === OPT_TRANS_BUILTINAI ||
+    api.apiType === OPT_TRANS_LOCALAI
+  ) {
+    return false;
+  }
+  if (api.provider && api.provider.implementation?.kind !== "native") {
+    const descriptor = getSupportedCapabilityDescriptor(
+      projectApiCapabilities(api),
+      "summarize"
+    );
+    return descriptor?.outputModes?.includes("stream") === true;
+  }
+  const def = getBuiltinServiceDefinition(api.apiType);
+  return Boolean(
+    def?.capabilities?.summarize?.outputModes?.includes("stream") ||
+      def?.supportsSubtitleCallbackStream
+  );
+}
 /** Readiness is separate from support: an incomplete instance remains fully editable. */
 export function isApiConfigured(api) {
   if (!api?.provider || api.provider.implementation?.kind === "native")

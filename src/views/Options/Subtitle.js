@@ -40,7 +40,10 @@ import Alert from "@mui/material/Alert";
 import Switch from "@mui/material/Switch";
 import { useSubtitle } from "../../hooks/Subtitle";
 import { useApiList } from "../../hooks/Api";
-import { supportsApiCapability } from "../../config/serviceSelection";
+import {
+  supportsApiCapability,
+  supportsCombinedContextSummaryStream,
+} from "../../config/serviceSelection";
 import { usePromptList } from "../../hooks/Prompt";
 import ValidationInput from "../../hooks/ValidationInput";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
@@ -570,12 +573,22 @@ export default function SubtitleSetting() {
     rememberPosition = false,
     summaryApiSlug = "-",
     summaryPromptSlug = "default_video_summary",
+    combineContextAndVideoSummary = false,
   } = subtitleSetting;
+
+  const hasAiContext = Boolean(aiContextSlug && aiContextSlug !== "-");
 
   const activeSummaryApi = summaryApis.find(
     (api) => api.apiSlug === summaryApiSlug
   );
   const isBuiltinSummary = activeSummaryApi?.apiType === OPT_TRANS_BUILTINAI;
+  const supportsSummaryStream =
+    supportsCombinedContextSummaryStream(activeSummaryApi);
+  // 与运行时 #shouldCombineContextAndVideoSummary 保持一致：需启用上下文、同服务且接口支持流式输出。
+  const isSameContextAndSummaryApi =
+    hasAiContext && aiContextSlug === summaryApiSlug;
+  const canCombineContextAndVideoSummary =
+    isSameContextAndSummaryApi && !isBuiltinSummary && supportsSummaryStream;
   const isBuiltinSummarizerSupported = useMemo(() => {
     return (
       typeof globalThis.Summarizer !== "undefined" ||
@@ -1279,6 +1292,55 @@ export default function SubtitleSetting() {
                     ))}
                   </TextField>
                 )}
+              </SettingsRow>
+            )}
+            {summaryApiSlug !== "-" && (
+              <SettingsRow
+                label={i18n(
+                  "combine_context_and_video_summary",
+                  "与智能上下文合并单次请求"
+                )}
+                description={
+                  !hasAiContext
+                    ? i18n(
+                        "combine_context_and_video_summary_requires_context",
+                        "需先在下方「详细控制」中开启「增强智能上下文」才能激活此功能"
+                      )
+                    : isBuiltinSummary
+                      ? i18n(
+                          "combine_context_and_video_summary_unsupported_builtin",
+                          "Chrome 内置 AI 暂不支持与智能上下文合并单次请求"
+                        )
+                      : !isSameContextAndSummaryApi
+                        ? i18n(
+                            "combine_context_and_video_summary_requires_same_api",
+                            "需将「视频总结」与「增强智能上下文」设为同一接口服务才能开启合并"
+                          )
+                        : !supportsSummaryStream
+                          ? i18n(
+                              "combine_context_and_video_summary_requires_stream",
+                              "需使用支持流式输出且未关闭流式的接口服务，避免阻塞首屏字幕"
+                            )
+                          : i18n(
+                              "combine_context_and_video_summary_hint",
+                              "在智能上下文分析时通过单次请求同时输出翻译上下文与视频总结，省去重复输入与思考开销，打开侧栏即可直接查看；手动点击重新生成仍走独立请求"
+                            )
+                }
+              >
+                <SettingsSwitch
+                  checked={Boolean(
+                    combineContextAndVideoSummary &&
+                      canCombineContextAndVideoSummary
+                  )}
+                  disabled={!canCombineContextAndVideoSummary}
+                  label={i18n(
+                    "combine_context_and_video_summary",
+                    "与智能上下文合并单次请求"
+                  )}
+                  onChange={(checked) =>
+                    updateSubtitle({ combineContextAndVideoSummary: checked })
+                  }
+                />
               </SettingsRow>
             )}
           </SettingsCard>
