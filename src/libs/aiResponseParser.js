@@ -65,18 +65,6 @@ export const normalizeTranslationItem = (
   };
 };
 
-/**
- * 从完整字符串中解析 JSON 聚合翻译结果。
- *
- * 非流式响应有时会在 JSON 前后混入说明文字或 Markdown 残留，因此这里先截取首个 `{`/`[`
- * 到最后一个 `}`/`]` 的范围，再尝试 JSON.parse。流式 JSON 不使用这个函数做增量解析，
- * 但会复用 `normalizeTranslationItem()` 处理已完成对象。
- *
- * @param {string} content 完整模型输出
- * @param {Object} options 解析选项
- * @param {Function} options.decodeText 译文文本解码函数
- * @returns {Array<{id: number, translation: [string, string]}>} 解析出的段落列表
- */
 const extractJsonSegments = (parsed, decodeText) => {
   if (!parsed || typeof parsed !== "object") {
     return [];
@@ -220,6 +208,18 @@ const parseDirectJsonTranslationSegments = (content, decodeText) => {
   return tryParseJsonSegments(content.substring(start, end + 1), decodeText);
 };
 
+/**
+ * 从完整字符串中解析 JSON 聚合翻译结果。
+ *
+ * 非流式响应有时会在 JSON 前后混入说明文字或 Markdown 残留，因此这里先截取首个 `{`/`[`
+ * 到最后一个 `}`/`]` 的范围，再尝试 JSON.parse。流式 JSON 不使用这个函数做增量解析，
+ * 但会复用 `normalizeTranslationItem()` 处理已完成对象。
+ *
+ * @param {string} content 完整模型输出
+ * @param {Object} options 解析选项
+ * @param {Function} options.decodeText 译文文本解码函数
+ * @returns {Array<{id: number, translation: [string, string]}>} 解析出的段落列表
+ */
 export const parseJsonTranslationSegments = (
   content,
   { decodeText = identity, expectedCount = 0 } = {}
