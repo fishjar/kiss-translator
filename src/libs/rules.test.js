@@ -7,7 +7,7 @@ import {
 } from "./rules";
 import { getDisabledSubRules, getRulesWithDefault, saveEdit } from "./storage";
 import { loadOrFetchSubRules } from "./subRules";
-import { BUILTIN_RULES, GLOBLA_RULE } from "../config/rules";
+import { BUILTIN_RULES, DEFAULT_RULE, GLOBLA_RULE } from "../config/rules";
 import { OPT_TRANS_MICROSOFT, OPT_TRANS_TENCENT } from "../config/api";
 import { DEFAULT_API_SETTING } from "../config";
 
@@ -398,6 +398,24 @@ describe("rules enabled state", () => {
     const [saved] = (await saveEdit.mock.results[0].value).value;
     expect(saved).toMatchObject({ pattern: "example.com", transOpen: "true" });
     expect(saved.termsList).toEqual([]);
+  });
+
+  test("keeps an existing site's explicit terms list when saving other fields", async () => {
+    const existing = {
+      ...DEFAULT_RULE,
+      pattern: "example.com",
+      termsList: ["terms-a"],
+    };
+    getRulesWithDefault.mockResolvedValue([
+      existing,
+      { ...GLOBLA_RULE, termsList: ["terms-a"] },
+    ]);
+
+    await saveRule({ pattern: "example.com", apiSlug: "next" });
+
+    const [saved] = (await saveEdit.mock.results[0].value).value;
+    expect(saved).toMatchObject({ pattern: "example.com", apiSlug: "next" });
+    expect(saved.termsList).toEqual(["terms-a"]);
   });
 
   test("normalizes enabled field when checking imported rules", () => {

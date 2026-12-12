@@ -637,13 +637,18 @@ export default function PopupCont({
       return;
     savePendingRef.current = true;
     setSaveStatus("saving");
-    // Save only what the popup edits. The current rule is already merged with
-    // the subscription and global rules, so copying all of it would freeze
-    // their selectors and styles into the personal rule.
+    // Save only the popup fields the user changed, plus `transOpen`. The
+    // current rule is already merged with the subscription and global rules,
+    // so copying unchanged values would freeze them into the personal rule.
+    const currentRule = ruleRef.current || {};
     const savedRule = { pattern: selectedDomain };
     POPUP_SAVED_FIELDS.forEach((name) => {
-      if (ruleRef.current?.[name] !== undefined)
-        savedRule[name] = ruleRef.current[name];
+      const changed =
+        name === "transOpen" ||
+        normalizedValue(name, currentRule[name]) !==
+          normalizedValue(name, baselineRule?.[name]);
+      if (changed && currentRule[name] !== undefined)
+        savedRule[name] = currentRule[name];
     });
     try {
       const response =
@@ -652,7 +657,7 @@ export default function PopupCont({
           : await saveRule(savedRule);
       if (response?.error) throw new Error(response.error);
       if (!activeRef.current) return;
-      setBaselineRule(savedRule);
+      setBaselineRule({ ...currentRule, pattern: selectedDomain });
       setSavedPatterns((previous) => [
         ...new Set([...previous, savedRule.pattern]),
       ]);
@@ -663,7 +668,7 @@ export default function PopupCont({
     } finally {
       savePendingRef.current = false;
     }
-  }, [selectedDomain, isContent]);
+  }, [selectedDomain, isContent, baselineRule]);
 
   useEffect(() => {
     let active = true;

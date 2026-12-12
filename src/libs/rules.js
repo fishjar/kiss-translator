@@ -513,6 +513,11 @@ const applySavedRule = (rules, curRule) => {
 
   // Keep inherited values represented by their default placeholders.
   Object.keys(GLOBLA_RULE).forEach((key) => {
+    // Keep an existing rule's own values for fields the edit does not include.
+    if (rule && !(key in curRule) && key in rule) {
+      newRule[key] = rule[key];
+      return;
+    }
     if (key === "isPlainText") {
       const value =
         mergedRule[key] === true || mergedRule[key] === "true"
