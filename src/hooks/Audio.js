@@ -1,81 +1,86 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { logger } from "../libs/log";
 import { fetchData } from "../libs/fetch";
+import { createAudioSession } from "../libs/audioPlayer";
 
 /**
- * 音频播放自定义 Hook，支持异步获取音频源、播放、暂停及播放状态同步管理
+ * 音频播放自定义 Hook，支持异步获取音频源、播放、暂停及播放状态同步管理。
+ * 通过 Web Audio API 内存解码播放，规避严格 CSP 站点的 media-src 拦截。
+ *
  * @param {string} src 音频资源 URL
  * @returns
  */
 export function useAudio(src) {
-  const audioRef = useRef(null);
+  const audioDataRef = useRef(null);
+  const sessionRef = useRef(null);
   const [error, setError] = useState(null); // 错误状态
   const [ready, setReady] = useState(false); // 音频是否准备好播放
   const [playing, setPlaying] = useState(false); // 当前是否在播放中
   const [loading, setLoading] = useState(false); // 音频数据是否在加载中
 
-  // 播放音频
+  // 播放音频（在用户点击时懒创建 AudioSession / AudioContext，避免挂载时触发自动播放警告）
   const onPlay = useCallback(async () => {
-    if (!audioRef.current) return;
+    if (!audioDataRef.current) return;
+    if (!sessionRef.current) {
+      const session = createAudioSession(audioDataRef.current, {
+        onEnded: () => {
+          if (sessionRef.current === session) {
+            setPlaying(false);
+          }
+        },
+        onError: (err) => {
+          if (sessionRef.current === session) {
+            logger.child("audio").error("Playback failed:", err);
+            setError(err);
+            setPlaying(false);
+          }
+        },
+      });
+      sessionRef.current = session;
+    }
+    const activeSession = sessionRef.current;
+    setPlaying(true);
     try {
-      await audioRef.current.play();
+      await activeSession.play();
     } catch (err) {
-      logger.child("audio").error("Playback failed:", err);
-      setPlaying(false);
+      if (sessionRef.current === activeSession) {
+        logger.child("audio").error("Playback failed:", err);
+        setError(err);
+        setPlaying(false);
+      }
     }
   }, []);
 
   // 暂停音频
   const onPause = useCallback(() => {
-    audioRef.current?.pause();
+    sessionRef.current?.pause();
+    setPlaying(false);
   }, []);
 
-  // 监听音频源变化，负责异步 fetch 音频数据及事件监听器绑定
+  // 监听音频源变化，负责异步 fetch 音频数据及资源清理
   useEffect(() => {
     if (!src) return;
 
     let ignore = false; // 防止组件卸载或 src 改变后异步回调触发状态更新
-    let objectUrl = null;
 
+    audioDataRef.current = null;
+    sessionRef.current?.dispose();
+    sessionRef.current = null;
     setReady(false);
     setError(null);
     setPlaying(false);
     setLoading(true);
-
-    const audio = new Audio();
-    audioRef.current = audio;
-
-    // 事件处理函数
-    const handleCanPlay = () => setReady(true);
-    const handlePlay = () => setPlaying(true);
-    const handlePause = () => setPlaying(false);
-    const handleEnded = () => setPlaying(false);
-    const handleError = (e) => {
-      if (!ignore) {
-        setError(audio.error || e);
-        setReady(false);
-        setLoading(false);
-      }
-    };
-
-    // 绑定音频播放相关的事件监听器
-    audio.addEventListener("canplaythrough", handleCanPlay);
-    audio.addEventListener("play", handlePlay);
-    audio.addEventListener("pause", handlePause);
-    audio.addEventListener("ended", handleEnded);
-    audio.addEventListener("error", handleError);
 
     // 异步加载音频数据（使用经过代理的 fetchData，规避跨域限制）
     const loadAudio = async () => {
       try {
         const data = await fetchData(src, {}, { expect: "audio" });
         if (ignore) return;
-
-        // REVIEW: 这里的 objectUrl 声明了但未被赋值（在 loadAudio 内部成功拿到 data 后，没有将 data 赋值给外层的 objectUrl 变量）。
-        // 这会导致在组件卸载或 src 改变触发 cleanup 时，URL.revokeObjectURL(objectUrl) 不起作用（objectUrl 依然为 null）。
-        // 如果 fetchData 返回的是通过 URL.createObjectURL 生成的 Blob URL，将会引发内存泄漏。
-        audio.src = data;
-
+        if (!data) {
+          throw new Error("Empty audio data");
+        }
+        audioDataRef.current = data;
+        setReady(true);
         setLoading(false);
       } catch (err) {
         if (!ignore) {
@@ -88,22 +93,12 @@ export function useAudio(src) {
 
     loadAudio();
 
-    // 清理函数：暂停播放，移除事件绑定，释放 URL 资源
+    // 清理函数：停止播放并释放音频上下文与降级对象 URL
     return () => {
       ignore = true;
-
-      audio.pause();
-      audio.removeAttribute("src");
-
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
-
-      audio.removeEventListener("canplaythrough", handleCanPlay);
-      audio.removeEventListener("play", handlePlay);
-      audio.removeEventListener("pause", handlePause);
-      audio.removeEventListener("ended", handleEnded);
-      audio.removeEventListener("error", handleError);
+      audioDataRef.current = null;
+      sessionRef.current?.dispose();
+      sessionRef.current = null;
     };
   }, [src]);
 
