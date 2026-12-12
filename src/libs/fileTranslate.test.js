@@ -4,6 +4,7 @@ import {
   translateTxt,
   generateStandaloneHtml,
   escapeHtmlText,
+  renderInlineHtml,
   synthesizeTranslatedImage,
   layoutImageText,
 } from "./fileTranslate";
@@ -829,5 +830,46 @@ describe("Markdown file translation", () => {
 
     // 确认第二次翻译时，原始输入 mockBook.filesMap['toc.ncx'] 依然是原初英文
     expect(fflate.strFromU8(mockBook.filesMap["toc.ncx"])).toBe(originalNcxStr);
+  });
+});
+
+describe("renderInlineHtml", () => {
+  test("preserves emphasis and math syntax inside inline code and math spans", () => {
+    expect(
+      renderInlineHtml(
+        "Call `my_var_name` and `__init__` with `a*b*c` and `$1+$2`"
+      )
+    ).toBe(
+      'Call <code class="kt-md-inline-code">my_var_name</code> and <code class="kt-md-inline-code">__init__</code> with <code class="kt-md-inline-code">a*b*c</code> and <code class="kt-md-inline-code">$1+$2</code>'
+    );
+    expect(renderInlineHtml("Sum $a_i + b_j$ here")).toBe(
+      'Sum <span class="kt-md-math">a_i + b_j</span> here'
+    );
+  });
+
+  test("preserves underscores in link href and image src while formatting link labels", () => {
+    expect(
+      renderInlineHtml(
+        "[**bold** and `foo_bar`](https://example.com/foo_bar_baz)"
+      )
+    ).toBe(
+      '<a href="https://example.com/foo_bar_baz" target="_blank" rel="noopener noreferrer"><strong>bold</strong> and <code class="kt-md-inline-code">foo_bar</code></a>'
+    );
+    expect(renderInlineHtml("![my_pic](https://example.com/img_1_2.png)")).toBe(
+      '<img src="https://example.com/img_1_2.png" alt="my_pic" style="max-width:100%; border-radius:4px;" />'
+    );
+  });
+
+  test("escapes quotes in attributes and ignores unsafe link schemes", () => {
+    const imgHtml = renderInlineHtml(
+      '![a"b](https://example.com/x"onerror="1)'
+    );
+    expect(imgHtml).toContain('alt="a&quot;b"');
+    expect(imgHtml).toContain(
+      'src="https://example.com/x&quot;onerror=&quot;1"'
+    );
+    const jsLink = renderInlineHtml("[click](javascript:alert(1))");
+    expect(jsLink).not.toContain("<a ");
+    expect(jsLink).toContain("click");
   });
 });

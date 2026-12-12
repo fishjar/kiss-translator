@@ -369,22 +369,52 @@ export function renderInlineHtml(text) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
+  let sentinel = "\uE000";
+  while (html.includes(sentinel)) {
+    sentinel += "\uE000";
+  }
+  const placeholders = [];
+  const stash = (fragment) => {
+    const token = `${sentinel}KTI${placeholders.length}${sentinel}`;
+    placeholders.push(fragment);
+    return token;
+  };
+  const escapeAttr = (value) => value.replace(/"/g, "&quot;");
+  const isSafeUrl = (url) => !/^\s*(?:javascript|vbscript|data):/i.test(url);
+
   // 行内代码
-  html = html.replace(
-    /`([^`\n]+)`/g,
-    '<code class="kt-md-inline-code">$1</code>'
+  html = html.replace(/`([^`\n]+)`/g, (_match, code) =>
+    stash(`<code class="kt-md-inline-code">${code}</code>`)
   );
   // 数学公式
-  html = html.replace(/\$([^$\n]+)\$/g, '<span class="kt-md-math">$1</span>');
+  html = html.replace(/\$([^$\n]+)\$/g, (_match, expr) =>
+    stash(`<span class="kt-md-math">${expr}</span>`)
+  );
   // 图片
   html = html.replace(
     /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
-    '<img src="$2" alt="$1" style="max-width:100%; border-radius:4px;" />'
+    (match, alt, url) => {
+      if (!isSafeUrl(url) && !/^\s*data:image\//i.test(url)) {
+        return match;
+      }
+      return stash(
+        `<img src="${escapeAttr(url)}" alt="${escapeAttr(alt)}" style="max-width:100%; border-radius:4px;" />`
+      );
+    }
   );
   // 链接
   html = html.replace(
     /\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+    (_match, label, url) => {
+      if (!isSafeUrl(url)) {
+        return label;
+      }
+      const open = stash(
+        `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">`
+      );
+      const close = stash("</a>");
+      return `${open}${label}${close}`;
+    }
   );
   // 粗体
   html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -396,6 +426,14 @@ export function renderInlineHtml(text) {
   html = html.replace(/~~([^~]+)~~/g, "<del>$1</del>");
   // 换行
   html = html.replace(/\n/g, "<br />");
+
+  if (placeholders.length) {
+    const restoreRe = new RegExp(`${sentinel}KTI(\\d+)${sentinel}`, "g");
+    html = html.replace(
+      restoreRe,
+      (_match, index) => placeholders[Number(index)]
+    );
+  }
 
   return html;
 }
