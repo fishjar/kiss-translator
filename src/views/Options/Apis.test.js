@@ -2870,6 +2870,34 @@ describe("service capability field filtering", () => {
     jest.clearAllMocks();
     document.body.innerHTML = "";
   });
+  test("switching a WASM translation service to Hy-MT3 ONNX keeps translation enabled on WebGPU", async () => {
+    const view = await renderApis(
+      createApi({
+        apiType: "LocalAI",
+        sourceType: "local",
+        modelRef: "hy-mt3-1.8b",
+        device: "wasm",
+        enabledCapabilities: ["translate"],
+      })
+    );
+    try {
+      await act(async () =>
+        Simulate.change(getInput(view.container, "modelRef"), {
+          target: { value: "hy-mt3-1.8b-onnx" },
+        })
+      );
+      expect(getInput(view.container, "device").value).toBe("webgpu");
+      await act(async () => Simulate.click(getSaveButton(view.container)));
+      expect(view.update.mock.calls.at(-1)[0]).toMatchObject({
+        modelRef: "hy-mt3-1.8b-onnx",
+        device: "webgpu",
+        enabledCapabilities: ["translate"],
+      });
+    } finally {
+      view.unmount();
+    }
+  });
+
   test("local TTS saves its voice, restores it, and resets it when switching engines", async () => {
     const original = createApi({
       apiType: "LocalAI",

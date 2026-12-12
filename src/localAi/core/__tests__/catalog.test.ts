@@ -6,6 +6,7 @@ import {
   getCatalogModel,
 } from "../catalog";
 import { fileUrl, MIRROR_BASES } from "../types";
+import { resolveModelTarget } from "../modelTarget";
 
 describe("catalog", () => {
   it("每个模型都有文件且 size 与文件总和一致", () => {
@@ -53,7 +54,29 @@ describe("catalog", () => {
         count++;
       }
     }
-    expect(count).toBe(161);
+    expect(count).toBe(170);
+  });
+
+  it("resolves both Hy-MT3 formats with their supported backends", () => {
+    const gguf = getCatalogModel("hy-mt3-1.8b")!;
+    const onnx = getCatalogModel("hy-mt3-1.8b-onnx")!;
+    expect(gguf.task).toBe("llm");
+    expect(onnx.task).toBe("llm");
+    expect(resolveModelTarget("llm", {
+      modelRef: gguf.id, loadSpec: { device: "wasm" },
+    }).spec).toMatchObject({
+      runtime: "wllama", device: "wasm", file: "Hy-MT3-1.8B-Q4_K_M.gguf",
+    });
+    expect(resolveModelTarget("llm", {
+      modelRef: onnx.id, loadSpec: { device: "webgpu" },
+    }).spec).toMatchObject({
+      runtime: "onnx", device: "webgpu", dtype: "q4", externalDataChunks: 1,
+    });
+    expect(() => resolveModelTarget("llm", {
+      modelRef: onnx.id, loadSpec: { device: "wasm" },
+    })).toThrow("需要可用的 WebGPU");
+    expect(() => fileUrl("modelscope", onnx.source, onnx.files[0].path, undefined, onnx.revision))
+      .toThrow("请选择 Hugging Face 或 hf-mirror");
   });
 
   it("kokoro 音色哈希表与音色列表一一对应", () => {

@@ -27,6 +27,8 @@ import {
 import { sharedModelManager as manager } from "../../../localAi/core/modelManager";
 import { LlmClient, backendLabel } from "../../../localAi/core/llmClient";
 import { CATALOG, getModelDisplayName } from "../../../localAi/core/catalog";
+import { detectDevice } from "../../../localAi/core/deviceManager";
+import { resolveModelTarget } from "../../../localAi/core/modelTarget";
 import { setShared } from "../../../localAi/core/shared";
 import { useI18n } from "../../../hooks/I18n";
 import LogViewer, { useLocalAiLog } from "./LogViewer";
@@ -61,6 +63,7 @@ export default function LlmTab() {
   const { logs, addLog, clearLogs } = useLocalAiLog();
   const [selectedId, setSelectedId] = useState(DEFAULT_LLM_ID);
   const [device, setDevice] = useState("webgpu");
+  const [webgpuAvailable, setWebgpuAvailable] = useState(null);
   const [recs, setRecs] = useState({});
   const [clientState, setClientState] = useState("idle");
   const [progressText, setProgressText] = useState("");
@@ -86,6 +89,15 @@ export default function LlmTab() {
   const lastTransRef = useRef("");
 
   const busy = streaming || translating;
+  useEffect(() => {
+    let active = true;
+    void detectDevice().then(({ webgpu }) => {
+      if (active) setWebgpuAvailable(webgpu);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const unsub = manager.subscribe((_id, r) => {
@@ -131,54 +143,24 @@ export default function LlmTab() {
     rec?.state === "downloading" ||
     rec?.state === "queued" ||
     rec?.state === "verifying";
-  const modelTarget = { modelRef: selectedId, loadSpec: { device: device } };
+  const backend = selectedManifest.backend.includes(device)
+    ? device
+    : selectedManifest.backend[0];
+  const requiresWebgpu = !selectedManifest.backend.includes("wasm");
+  const modelUnavailable = requiresWebgpu && webgpuAvailable !== true;
+  const modelTarget = { modelRef: selectedId, loadSpec: { device: backend } };
   const runtime = useRuntimeService("llm", modelTarget);
   const isLoaded = runtime.loaded;
 
   const loadModel = async () => {
     const m = selectedManifest;
-    const file = m.files[0];
-    if (!file) {
-      const msg = i18n("local_ai_no_files_for_model", "该模型没有可用的文件");
-      setError(msg);
-      addLog(msg, "error");
-      return;
-    }
-    const dev = m.backend.includes(device) ? device : m.backend[0];
     setError(null);
     setClientState("loading");
     setProgressText(i18n("local_ai_model_loading", "启动推理引擎…"));
     const modelName = getModelDisplayName(m, i18n);
-    addLog(`准备加载 LLM 模型: ${modelName} (${m.runtime}, ${dev})…`);
+    addLog(`准备加载 LLM 模型: ${modelName} (${m.runtime}, ${backend})…`);
     try {
-      const spec =
-        m.runtime === "wllama"
-          ? {
-              runtime: "wllama",
-              dir: m.dir,
-              file: file.path,
-              device: dev,
-              nCtx: 2048,
-            }
-          : (() => {
-              const onnxFile =
-                m.files.find((f) => f.path.endsWith(".onnx")) ?? m.files[0];
-              const dtype =
-                onnxFile.path.match(/model_(.+)\.onnx$/)?.[1] ?? "q4f16";
-              const dataPrefix =
-                onnxFile.path.slice(0, -".onnx".length) + ".onnx_data";
-              const chunks = m.files.filter((f) =>
-                f.path.startsWith(dataPrefix)
-              ).length;
-              return {
-                runtime: "onnx",
-                source: m.source,
-                dir: m.dir,
-                device: dev,
-                dtype,
-                ...(chunks > 0 ? { externalDataChunks: chunks } : {}),
-              };
-            })();
+      const { spec } = resolveModelTarget("llm", modelTarget);
       const info = await client.load(spec, modelTarget);
       setClientState("ready");
       setProgressText("");
@@ -196,7 +178,7 @@ export default function LlmTab() {
 
   const send = async () => {
     const text = input.trim();
-    if (!text || busy || !modelInstalled) return;
+    if (!text || busy || !modelInstalled || modelUnavailable) return;
     const next = [
       ...messages,
       { role: "user", content: text },
@@ -245,7 +227,7 @@ export default function LlmTab() {
 
   const translate = async () => {
     const text = transInput.trim();
-    if (!text || busy || !modelInstalled) return;
+    if (!text || busy || !modelInstalled || modelUnavailable) return;
     const prompt = buildTranslatePrompt(promptTemplate, targetLang, text);
     const reqMessages = [{ role: "user", content: prompt }];
     setTranslating(true);
@@ -342,7 +324,7 @@ export default function LlmTab() {
               </InputLabel>
               <Select
                 labelId="llm-backend-label"
-                value={device}
+                value={backend}
                 label={i18n("local_ai_backend", "计算后端")}
                 onChange={(e) => setDevice(e.target.value)}
                 disabled={clientState === "loading" || busy}
@@ -361,6 +343,7 @@ export default function LlmTab() {
               disabled={
                 runtime.busy ||
                 !modelInstalled ||
+                modelUnavailable ||
                 clientState === "loading" ||
                 busy ||
                 isLoaded
@@ -391,6 +374,13 @@ export default function LlmTab() {
               </Typography>
             )}
           </Box>
+          {requiresWebgpu && webgpuAvailable === false && (
+            <Alert severity="warning" sx={{ mt: 2 }}>
+              {selectedManifest.id === "hy-mt3-1.8b-onnx"
+                ? i18n("local_ai_hy_mt3_onnx_requires_webgpu")
+                : i18n("local_ai_llm_requires_webgpu")}
+            </Alert>
+          )}
         </CardContent>
       </Card>
 
@@ -467,7 +457,11 @@ export default function LlmTab() {
                 size="small"
                 startIcon={<TranslateRoundedIcon />}
                 disabled={
-                  runtime.busy || !modelInstalled || busy || !transInput.trim()
+                  runtime.busy ||
+                  !modelInstalled ||
+                  modelUnavailable ||
+                  busy ||
+                  !transInput.trim()
                 }
                 onClick={() => void translate()}
               >
@@ -732,7 +726,9 @@ export default function LlmTab() {
                   void send();
                 }
               }}
-              disabled={runtime.busy || !modelInstalled || busy}
+              disabled={
+                runtime.busy || !modelInstalled || modelUnavailable || busy
+              }
               inputProps={{
                 className: "kt-resizable-textarea",
                 style: { resize: "vertical" },
@@ -756,7 +752,11 @@ export default function LlmTab() {
                 variant="contained"
                 startIcon={<SendRoundedIcon />}
                 disabled={
-                  runtime.busy || !modelInstalled || busy || !input.trim()
+                  runtime.busy ||
+                  !modelInstalled ||
+                  modelUnavailable ||
+                  busy ||
+                  !input.trim()
                 }
                 onClick={() => void send()}
               >
