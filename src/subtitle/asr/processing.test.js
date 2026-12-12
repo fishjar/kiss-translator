@@ -10,7 +10,10 @@ jest.mock("../../apis", () => ({
 jest.mock("../../libs/docInfo", () => ({
   getDocInfo: () => ({ title: "video" }),
 }));
-jest.mock("../youtubeAiSegmentation", () => ({ aiSegment: jest.fn() }));
+jest.mock("../youtubeAiSegmentation", () => ({
+  ...jest.requireActual("../youtubeAiSegmentation"),
+  aiSegment: jest.fn(),
+}));
 const identity = { videoId: "kSQknoHMFtk", sourceLanguage: "en" };
 const segments = [
   { start: 1, end: 2, text: "Hello." },
@@ -341,8 +344,35 @@ test("same-language and aborted work do not call a translation service", async (
 });
 test("network services retain the bridge file budget without loading local AI settings", async () => {
   expect(await effectiveAsrLimits({ apiType: "OpenAI" })).toEqual({
-    maxBytes: 8 * 1024 * 1024,
+    maxBytes: 16 * 1024 * 1024,
   });
+});
+
+test("setContextSummary reuses precomputed context without duplicate summarization", async () => {
+  apiSummarizeContext.mockClear();
+  apiTranslate.mockResolvedValue({ trText: ["translated"] });
+  const processor = createAsrTextProcessor(
+    {
+      ...setting,
+      aiContextSlug: "context",
+      transApis: [{ apiSlug: "context", apiType: "OpenAI" }],
+    },
+    identity
+  );
+  processor.setContextSummary("precomputed smart context");
+  const signal = new AbortController().signal;
+  await processor.translate(
+    [{ start: 0, end: 1000, text: "Hello", translation: "" }],
+    signal
+  );
+  expect(apiSummarizeContext).not.toHaveBeenCalled();
+  expect(apiTranslate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      docInfo: expect.objectContaining({
+        summary: "precomputed smart context",
+      }),
+    })
+  );
 });
 
 test("audio-block translation enriches context without invoking segmentation", async () => {
@@ -371,4 +401,106 @@ test("audio-block translation enriches context without invoking segmentation", a
   expect(apiSummarizeContext).toHaveBeenCalledTimes(1);
   expect(apiTranslate.mock.calls[0][0].docInfo.summary).toBe("video context");
   expect(aiSegment).not.toHaveBeenCalled();
+});
+
+test("streaming partial translations stay marked as drafts and are re-translated on retry after failure", async () => {
+  apiTranslate
+    .mockImplementationOnce(async ({ onStreamChunk }) => {
+      onStreamChunk?.({ text: "半句草稿" });
+      throw Object.assign(new Error("stream interrupted"), {
+        code: "NETWORK_ERROR",
+      });
+    })
+    .mockResolvedValueOnce({ trText: ["完整译文"] });
+
+  const processor = createAsrTextProcessor(
+    {
+      ...setting,
+      apiSetting: { apiType: "OpenAI", apiSlug: "openai" },
+    },
+    identity
+  );
+  const snapshots = [];
+  const onUpdate = jest.fn((cues) => {
+    snapshots.push(cues.map((cue) => ({ ...cue })));
+  });
+  const signal = new AbortController().signal;
+
+  await expect(
+    processor.translate(
+      [{ start: 0, end: 1000, text: "Hello world", translation: "" }],
+      signal,
+      onUpdate
+    )
+  ).rejects.toThrow("stream interrupted");
+
+  expect(snapshots).toHaveLength(1);
+  expect(snapshots[0][0]).toMatchObject({
+    translation: "半句草稿",
+    _isDraftTranslation: true,
+  });
+
+  const retried = await processor.translate(snapshots[0], signal);
+  expect(apiTranslate).toHaveBeenCalledTimes(2);
+  expect(retried[0]).toMatchObject({
+    translation: "完整译文",
+    _isDraftTranslation: false,
+  });
+});
+
+test("concurrent batch failure blocks late sibling onStreamChunk and completion onUpdate", async () => {
+  apiTranslate.mockReset();
+  let releaseCue2;
+  let cue2StreamChunk;
+  const cue2Gate = new Promise((resolve) => {
+    releaseCue2 = resolve;
+  });
+
+  apiTranslate.mockImplementation(({ text, onStreamChunk }) => {
+    if (text === "Cue 1") {
+      return Promise.reject(
+        Object.assign(new Error("cue 1 failed early"), {
+          code: "NETWORK_ERROR",
+        })
+      );
+    }
+    cue2StreamChunk = onStreamChunk;
+    return cue2Gate.then(() => {
+      // 在 cue 1 已失败后触发迟到的流式回调与最终完成
+      cue2StreamChunk?.({ text: "迟到草稿" });
+      return { trText: ["迟到终稿"] };
+    });
+  });
+
+  const processor = createAsrTextProcessor(
+    {
+      ...setting,
+      apiSetting: {
+        apiType: "OpenAI",
+        apiSlug: "openai",
+        useBatchFetch: true,
+        batchSize: 2,
+      },
+    },
+    identity
+  );
+  const onUpdate = jest.fn();
+  const signal = new AbortController().signal;
+
+  const translatePromise = processor.translate(
+    [
+      { start: 0, end: 1000, text: "Cue 1", translation: "" },
+      { start: 1000, end: 2000, text: "Cue 2", translation: "" },
+    ],
+    signal,
+    onUpdate
+  );
+
+  // 等待微任务让 cue 1 完成 reject 并触发 catch 中的 batchFailed = true
+  await Promise.resolve();
+  await Promise.resolve();
+  releaseCue2();
+
+  await expect(translatePromise).rejects.toThrow("cue 1 failed early");
+  expect(onUpdate).not.toHaveBeenCalled();
 });

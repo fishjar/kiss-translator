@@ -10,7 +10,8 @@ import { BilingualSubtitleManager } from "./BilingualSubtitleManager.js";
 import { YouTubeSubtitleList } from "./YouTubeSubtitleList.js";
 import { API_SPE_TYPES } from "../config";
 import { supportsApiCapability } from "../config/serviceSelection";
-import { downloadBlobFile } from "../libs/utils.js";
+import { downloadBlobFile, parseAITerms } from "../libs/utils.js";
+import { parseTerms } from "../libs/terms.js";
 import { newI18n } from "../config";
 import { buildBilingualVtt } from "./vtt.js";
 import { getDocInfo } from "../libs/docInfo.js";
@@ -157,6 +158,8 @@ export class YouTubeCaptionProvider {
   #aiChunkScheduler = null;
   // 当前字幕断句/分块处理的取消控制器，用于视频或字幕轨切换时中止旧流式请求
   #subtitleAbortController = null;
+  // 视频级智能上下文请求的取消控制器，仅在切换视频或销毁时中止，开启 ASR 时保持并行复用
+  #contextAbortController = null;
 
   // 控制双语字幕渲染、显示和位置计算的管理器实例
   #managerInstance = null;
@@ -265,6 +268,7 @@ export class YouTubeCaptionProvider {
             ? "session"
             : "persistent",
         }),
+        getAsrContext: (signal) => this.#getAsrContext(signal),
         onTasks: (update) => this.#subtitleListManager?.updateAsrTasks(update),
         onState: (state) => {
           const previousTarget = this.#asrState.translationLanguage;
@@ -334,6 +338,9 @@ export class YouTubeCaptionProvider {
       void this.#acquire();
     });
     this.#acquirer = new YouTubeCaptionAcquirer(this.#bridge, (patch) => {
+      // ASR 激活期间 #getAsrContext() 可能静默拉取原生字幕以提炼上下文，
+      // 此时不得污染 #acquisitionState 或弹出原生字幕加载提示。
+      if (this.#asr?.active) return;
       this.#acquisitionState = { ...this.#acquisitionState, ...patch };
       this.#captionCooldownUntil = Math.max(
         this.#captionCooldownUntil,
@@ -428,6 +435,8 @@ export class YouTubeCaptionProvider {
     this.#captionFinalCues.clear();
     this.#captionContextPromise = null;
     this.#captionContextEnriched = false;
+    this.#contextAbortController?.abort();
+    this.#contextAbortController = null;
     this.#captionCacheContext = null;
     this.#captionCacheGeneration = null;
     this.#nativeCaptionSnapshot = null;
@@ -633,7 +642,7 @@ export class YouTubeCaptionProvider {
         );
       return;
     }
-    if (this.#subtitles.length && this.#flatEvents.length) {
+    if (this.#subtitles.length || this.#flatEvents.length) {
       this.#nativeCaptionSnapshot = {
         videoId: this.#videoId,
         subtitles: this.#subtitles.map((cue) =>
@@ -655,6 +664,7 @@ export class YouTubeCaptionProvider {
     this.#acquirer?.cancel();
     this.#processingVersion++;
     this.#subtitleAbortController?.abort();
+    this.#subtitleAbortController = new AbortController();
     this.#aiChunkScheduler = null;
     this.#processingId = null;
     this.#activeTrackKey = null;
@@ -669,7 +679,13 @@ export class YouTubeCaptionProvider {
     this.#progressed = 0;
     this.#subtitleListManager?.setBilingualSubtitles([], 0);
     this.#playerUi.hideYtCaption();
+    if (!this.#contextAbortController) {
+      this.#contextAbortController = new AbortController();
+    }
     this.#asr.start();
+    void this.#getAsrContext(this.#contextAbortController.signal).catch(
+      () => {}
+    );
   }
 
   #restoreNativeCaptions() {
@@ -691,6 +707,8 @@ export class YouTubeCaptionProvider {
     this.#subtitleAbortController = new AbortController();
     this.#captionContextPromise = null;
     this.#captionContextEnriched = false;
+    this.#contextAbortController?.abort();
+    this.#contextAbortController = null;
     this.#startManager();
     this.#subtitleListManager?.setBilingualSubtitles(
       this.#subtitles,
@@ -1216,6 +1234,14 @@ export class YouTubeCaptionProvider {
       this.#asr?.active &&
       ["forceSubtitleRetranslate", "aiContextSlug"].includes(name)
     ) {
+      if (name === "aiContextSlug") {
+        // 切换或关闭智能上下文时重置已缓存的上下文状态，避免重启 ASR 后继续沿用旧总结。
+        this.#docInfo = getDocInfo();
+        this.#captionContextPromise = null;
+        this.#captionContextEnriched = false;
+        this.#contextAbortController?.abort();
+        this.#contextAbortController = null;
+      }
       void this.#asr.restart();
       return;
     }
@@ -1308,6 +1334,8 @@ export class YouTubeCaptionProvider {
     this.#docInfo = getDocInfo();
     this.#captionContextPromise = null;
     this.#captionContextEnriched = false;
+    this.#contextAbortController?.abort();
+    this.#contextAbortController = null;
 
     await this.#ensureCaptionContext(processingVersion);
     if (this.#isStaleProcessing(processingVersion)) return;
@@ -1761,6 +1789,177 @@ export class YouTubeCaptionProvider {
     return this.#captionContextPromise;
   }
 
+  async #getAsrContext(signal) {
+    const createAbortError = () =>
+      signal?.reason || new DOMException("Cancelled", "AbortError");
+    const raceWithAbort = (promise) => {
+      if (!signal) return promise;
+      if (signal.aborted) return Promise.reject(createAbortError());
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(createAbortError());
+        signal.addEventListener("abort", onAbort, { once: true });
+        Promise.resolve(promise).then(
+          (value) => {
+            signal.removeEventListener("abort", onAbort);
+            resolve(value);
+          },
+          (err) => {
+            signal.removeEventListener("abort", onAbort);
+            reject(err);
+          }
+        );
+      });
+    };
+
+    const videoId = this.#videoId;
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+    if (!videoId || this.#disposed) {
+      return { basePrompt: "", summary: "" };
+    }
+    if (!this.#docInfo || !Object.keys(this.#docInfo).length) {
+      this.#docInfo = getDocInfo();
+    }
+    const { aiContextSlug } = this.#setting;
+    const hasAiContext = Boolean(aiContextSlug && aiContextSlug !== "-");
+    if (hasAiContext && !this.#captionContextEnriched) {
+      if (this.#captionContextPromise) {
+        await raceWithAbort(this.#captionContextPromise.catch(() => {}));
+      } else {
+        let flatEvents =
+          this.#flatEvents.length > 0
+            ? this.#flatEvents
+            : this.#nativeCaptionSnapshot?.videoId === videoId &&
+                this.#nativeCaptionSnapshot.flatEvents?.length > 0
+              ? this.#nativeCaptionSnapshot.flatEvents
+              : null;
+        if (!flatEvents && this.#acquirer && !signal?.aborted) {
+          const onAbortAcquire = () => {
+            this.#acquirer?.cancel();
+          };
+          signal?.addEventListener?.("abort", onAbortAcquire, { once: true });
+          try {
+            const acquired = await raceWithAbort(
+              this.#acquirer.acquire(videoId)
+            );
+            if (
+              !signal?.aborted &&
+              !this.#disposed &&
+              acquired?.videoId === videoId &&
+              acquired?.events?.length
+            ) {
+              if (acquired.fullDescription && !this.#fullDescription) {
+                this.#fullDescription = acquired.fullDescription;
+              }
+              flatEvents = prepareTimedTextEvents(acquired.events).flatEvents;
+            }
+          } catch (err) {
+            if (signal?.aborted || err?.name === "AbortError") throw err;
+            // No YouTube caption track available; fall back to title/description/terms.
+          } finally {
+            signal?.removeEventListener?.("abort", onAbortAcquire);
+          }
+        }
+        if (
+          flatEvents?.length &&
+          !signal?.aborted &&
+          !this.#disposed &&
+          videoId === this.#videoId
+        ) {
+          if (!this.#captionContextPromise) {
+            const processingVersion = this.#processingVersion;
+            this.#captionContextPromise = this.#enrichDocInfoWithAI(
+              flatEvents,
+              processingVersion
+            );
+          }
+          await raceWithAbort(this.#captionContextPromise.catch(() => {}));
+        }
+      }
+    }
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+    if (this.#disposed || videoId !== this.#videoId) {
+      return { basePrompt: "", summary: "" };
+    }
+    const parts = [];
+    const title = (this.#docInfo?.title || document.title || "").trim();
+    if (title) parts.push(`Title: ${title}`);
+    // 仅在真正通过 AI 完成智能上下文增强后才返回 summary；
+    // 无原生字幕视频下 docInfo.summary 仅为 DOM 兜底简介，不能传给 textProcessor.setContextSummary 误跳过 ASR 总结。
+    const summary =
+      hasAiContext &&
+      this.#captionContextEnriched &&
+      typeof this.#docInfo?.summary === "string"
+        ? this.#docInfo.summary.trim()
+        : "";
+    if (summary) {
+      parts.push(`Context:\n${summary}`);
+    } else {
+      const desc = (
+        this.#fullDescription ||
+        this.#docInfo?.description ||
+        ""
+      ).trim();
+      if (desc) parts.push(`Description: ${desc.slice(0, 2000)}`);
+    }
+    const terms = [];
+    const tables = this.#setting.terminologyTables;
+    if (tables && typeof tables === "object") {
+      const seen = new Set();
+      let totalChars = 0;
+      const MAX_TERMS = 100;
+      const MAX_TERM_CHARS = 1000;
+      const addTerm = (rawTerm) => {
+        const term = String(rawTerm || "").trim();
+        if (!term || seen.has(term)) return false;
+        const nextChars = totalChars + term.length + (terms.length ? 2 : 0);
+        if (terms.length >= MAX_TERMS || nextChars > MAX_TERM_CHARS) {
+          return true;
+        }
+        seen.add(term);
+        terms.push(term);
+        totalChars = nextChars;
+        return false;
+      };
+      const tableList = Array.isArray(tables) ? tables : Object.values(tables);
+      outer: for (const table of tableList) {
+        if (!table || typeof table !== "object") continue;
+        // 真实术语表快照结构：{ id, name, terms: string, aiTerms: string, normalMatchMode }
+        if (typeof table.terms === "string" && table.terms.trim()) {
+          const parsed = parseTerms(table.terms, { fullDiagnostics: false });
+          for (const entry of parsed.originalOrder || parsed.terms || []) {
+            if (addTerm(entry?.key)) break outer;
+          }
+        }
+        if (typeof table.aiTerms === "string" && table.aiTerms.trim()) {
+          for (const src of Object.keys(parseAITerms(table.aiTerms))) {
+            if (addTerm(src)) break outer;
+          }
+        }
+        // 兼容旧测试或数组/entries 形态
+        const entries = Array.isArray(table)
+          ? table
+          : Array.isArray(table?.entries)
+            ? table.entries
+            : [];
+        for (const entry of entries) {
+          const term = entry?.source ?? entry?.src ?? entry?.term ?? "";
+          if (addTerm(term)) break outer;
+        }
+      }
+    }
+    if (terms.length) {
+      parts.push(`Terms: ${terms.join(", ")}`);
+    }
+    return {
+      basePrompt: parts.join("\n").trim(),
+      summary,
+    };
+  }
+
   // Only finalized source chunks and successful translations enter this map.
   #recordCaptionChunk({ subtitles, progressed, start, end }) {
     if (!this.#captionCacheContext) return;
@@ -1994,7 +2193,7 @@ export class YouTubeCaptionProvider {
     const { aiContextSlug, transApis } = this.#setting;
 
     if (!aiContextSlug || aiContextSlug === "-") return;
-    if (this.#isStaleProcessing(processingVersion)) return;
+    if (this.#disposed) return;
 
     const contextApiSetting = transApis?.find(
       (api) => api.apiSlug === aiContextSlug
@@ -2016,7 +2215,14 @@ export class YouTubeCaptionProvider {
     const transcript = sampleTranscriptForContext(fullTranscript);
 
     const videoId = this.#videoId;
+    if (!this.#docInfo || !Object.keys(this.#docInfo).length) {
+      this.#docInfo = getDocInfo();
+    }
     const docInfo = this.#docInfo;
+    if (!this.#contextAbortController) {
+      this.#contextAbortController = new AbortController();
+    }
+    const contextSignal = this.#contextAbortController.signal;
 
     try {
       this.#playerUi.showNotification(this.#i18n("ai_context_analyzing"));
@@ -2027,20 +2233,28 @@ export class YouTubeCaptionProvider {
         description: this.#fullDescription || docInfo.description,
         transcript,
         apiSetting: contextApiSetting,
+        signal: contextSignal,
       });
 
       if (
         summary &&
         videoId === this.#videoId &&
-        !this.#isStaleProcessing(processingVersion)
+        !this.#disposed &&
+        !contextSignal.aborted
       ) {
-        docInfo.summary = summary;
+        if (!this.#docInfo) this.#docInfo = {};
+        this.#docInfo.summary = summary;
         this.#captionContextEnriched = true;
       }
     } catch (err) {
       logger
         .child("subtitle")
         .warn("Youtube Provider: AI context enrichment failed", err);
+    } finally {
+      // 不能仅判断 docInfo.summary（DOM 简介可能已填充该字段），应以 AI 上下文是否真正完成为准。
+      if (!this.#captionContextEnriched && videoId === this.#videoId) {
+        this.#captionContextPromise = null;
+      }
     }
   }
 
@@ -2070,6 +2284,8 @@ export class YouTubeCaptionProvider {
     this.#docInfo = getDocInfo();
     this.#captionContextPromise = null;
     this.#captionContextEnriched = false;
+    this.#contextAbortController?.abort();
+    this.#contextAbortController = null;
     await this.#ensureCaptionContext(processingVersion);
     if (this.#isStaleProcessing(processingVersion)) return;
     this.#processEvents({
@@ -2184,10 +2400,10 @@ export class YouTubeCaptionProvider {
       !this.#asrDisabled &&
       !!this.#asr?.service();
     // Only explicit opens may show an empty list before captions or an ASR recommendation.
-    // Starting ASR itself must not open the list, including when its first cues arrive.
     if (
       this.#subtitleListOverride !== true &&
-      (this.#asr?.active || (!this.#subtitles.length && !canRecommendAsr))
+      !this.#subtitles.length &&
+      !canRecommendAsr
     )
       return;
     this.#subtitleListManager = new YouTubeSubtitleList(videoEl, this.#i18n, {

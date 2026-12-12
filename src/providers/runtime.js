@@ -1,6 +1,10 @@
 import { serviceInvocationOptions } from "./timeout";
 import { createProviderRegistry } from "./registry";
-import { createTransportBroker, createAssetStore } from "./transport";
+import {
+  createTransportBroker,
+  createAssetStore,
+  TRANSCRIBE_REQUEST_BODY_LIMIT,
+} from "./transport";
 import { projectInstanceConfig, validateServiceConfig } from "./instances";
 import { supportedCapabilities } from "./capabilities";
 import { providerHelpers } from "./sdk";
@@ -34,6 +38,10 @@ export function invokeInstance(
       const broker = createTransportBroker(api, {
         signal: invocation.signal,
         assets,
+        requestBodyLimit:
+          capability === "transcribe"
+            ? TRANSCRIBE_REQUEST_BODY_LIMIT
+            : undefined,
         diagnostic: {
           ...options.diagnostic,
           requestId: invocation.requestId,

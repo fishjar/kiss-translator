@@ -9,8 +9,12 @@ import {
   builtinSegment,
   formatSubtitles,
   getFromLang,
+  splitEventsIntoChunks,
 } from "../youtubeSubtitleProcessing";
-import { aiSegment } from "../youtubeAiSegmentation";
+import {
+  aiSegment,
+  selectPreviousSubtitlesContext,
+} from "../youtubeAiSegmentation";
 import { getDocInfo } from "../../libs/docInfo";
 import { isSameLang } from "../youtubeCaptionTracks";
 import { isNonSpeechSegment } from "../subtitleTextClassification";
@@ -138,6 +142,7 @@ export function createAsrTextProcessor(setting, identity) {
         description: docInfo.description || "",
         transcript: segments.map((segment) => segment.text).join("\n"),
         apiSetting: context,
+        signal,
       });
       if (signal.aborted)
         throw signal.reason || new DOMException("Cancelled", "AbortError");
@@ -150,7 +155,19 @@ export function createAsrTextProcessor(setting, identity) {
     setLanguage(language) {
       fromLang = getFromLang(language);
     },
-    async segment(segments, signal, waitUntilRunning = async () => {}) {
+    setContextSummary(summary) {
+      if (typeof summary === "string" && summary.trim()) {
+        docInfo = { ...docInfo, summary: summary.trim() };
+        enriched = true;
+      }
+    },
+    async segment(
+      segments,
+      signal,
+      waitUntilRunning = async () => {},
+      onUpdate = () => {},
+      previousCues = []
+    ) {
       await prepareTerms();
       await waitUntilRunning(signal);
       const flatEvents = segments
@@ -168,53 +185,94 @@ export function createAsrTextProcessor(setting, identity) {
           end: segment.end * 1000,
           text: segment.text,
         }));
-      const events = flatEvents.map((segment) => ({
-        tStartMs: segment.start,
-        dDurationMs: segment.end - segment.start,
-        segs: [{ utf8: segment.text }],
-      }));
       if (!flatEvents.length) return [];
       await enrich(segments, signal, waitUntilRunning);
       await waitUntilRunning(signal);
-      const fallback = () =>
-        mergeZeroDurationCues(
-          builtinSegment(events, flatEvents, fromLang, setting),
+      const fallbackFor = (subFlatEvents) => {
+        const subEvents = subFlatEvents.map((segment) => ({
+          tStartMs: segment.start,
+          dDurationMs: segment.end - segment.start,
+          segs: [{ utf8: segment.text }],
+        }));
+        return mergeZeroDurationCues(
+          builtinSegment(subEvents, subFlatEvents, fromLang, setting),
           fromLang
         );
-      if (!segmentationService) return fallback();
-      const cues = await aiSegment({
-        videoId: identity.videoId,
-        fromLang,
-        toLang: setting.toLang,
-        chunkEvents: flatEvents,
-        segApiSetting: segmentationService,
-        apiSubtitle: async (options) => {
-          await waitUntilRunning(signal);
-          return apiSubtitle(options);
-        },
-        docInfo,
-        signal,
-        setting,
-        formatSubtitles: (items, language) =>
-          formatSubtitles(items, language, {
-            longSentenceThreshold: setting.longSentenceThreshold,
-          }),
-        clearSegmentTranslation:
-          setting.forceSubtitleRetranslate &&
-          segmentationService.apiSlug !== setting.apiSlug,
-      });
-      // Boundaries must come from actual segment or aligned-word timestamps.
-      if (
-        !cues.some((cue) => cue.end > cue.start) ||
-        cues.some(
-          (cue) =>
-            !flatEvents.some(
-              (event) => Math.abs(event.start - cue.start) < 1
-            ) || !flatEvents.some((event) => Math.abs(event.end - cue.end) < 1)
-        )
-      )
-        return fallback();
-      return mergeZeroDurationCues(cues, fromLang);
+      };
+      if (!segmentationService) return fallbackFor(flatEvents);
+
+      const chunks = splitEventsIntoChunks(
+        flatEvents,
+        setting.chunkLength || 2000
+      );
+      const completedCues = [];
+      const clearSegmentTranslation =
+        setting.forceSubtitleRetranslate &&
+        segmentationService.apiSlug !== setting.apiSlug;
+      const emitProgress = (currentStreamed = []) => {
+        const merged = [...completedCues, ...currentStreamed].sort(
+          (a, b) => a.start - b.start
+        );
+        if (merged.length) onUpdate(merged);
+      };
+
+      for (const chunkEvents of chunks) {
+        await waitUntilRunning(signal);
+        if (signal.aborted)
+          throw signal.reason || new DOMException("Cancelled", "AbortError");
+        const chunkPreviousCues = selectPreviousSubtitlesContext(
+          completedCues.length ? completedCues : previousCues,
+          chunkEvents[0]?.start
+        );
+        const streamedByKey = new Map();
+        const chunkCues = await aiSegment({
+          videoId: identity.videoId,
+          fromLang,
+          toLang: setting.toLang,
+          chunkEvents,
+          segApiSetting: segmentationService,
+          apiSubtitle: async (options) => {
+            await waitUntilRunning(signal);
+            return apiSubtitle(options);
+          },
+          docInfo,
+          previousCues: chunkPreviousCues,
+          signal,
+          setting,
+          formatSubtitles: (items, language) =>
+            formatSubtitles(items, language, {
+              longSentenceThreshold: setting.longSentenceThreshold,
+            }),
+          clearSegmentTranslation,
+          onSubtitleChunk: ({ subtitles: streamed }) => {
+            if (signal.aborted || !streamed?.length) return;
+            for (const cue of streamed) {
+              if (!cue?.text?.trim()) continue;
+              const key = `${Math.round(cue.start)}:${Math.round(cue.end)}`;
+              streamedByKey.set(key, { ...cue, timingSource: "asr" });
+            }
+            if (streamedByKey.size) {
+              emitProgress([...streamedByKey.values()]);
+            }
+          },
+        });
+        // Boundaries must come from actual segment or aligned-word timestamps.
+        const valid =
+          chunkCues.some((cue) => cue.end > cue.start) &&
+          !chunkCues.some(
+            (cue) =>
+              !chunkEvents.some(
+                (event) => Math.abs(event.start - cue.start) < 1
+              ) ||
+              !chunkEvents.some((event) => Math.abs(event.end - cue.end) < 1)
+          );
+        const resolved = valid
+          ? mergeZeroDurationCues(chunkCues, fromLang)
+          : fallbackFor(chunkEvents);
+        completedCues.push(...resolved);
+        emitProgress();
+      }
+      return mergeZeroDurationCues(completedCues, fromLang);
     },
     async translate(
       cues,
@@ -230,52 +288,102 @@ export function createAsrTextProcessor(setting, identity) {
       )
         await enrich(cues, signal, waitUntilRunning);
       const output = cues.map((cue) => ({ ...cue }));
-      for (const cue of output) {
-        await waitUntilRunning(signal);
-        if (signal.aborted)
-          throw signal.reason || new DOMException("Cancelled", "AbortError");
-        if (cue.translation?.trim() && !cue._isDraftTranslation) continue;
-        let text;
-        if (
-          isSameLang(
-            fromLang,
-            setting.toLang,
-            setting.translateVariants ?? true
-          )
-        )
-          text = cue.text;
-        else {
-          if (!translationService)
-            throw Object.assign(new Error("No subtitle translation service."), {
-              code: "SERVICE_UNAVAILABLE",
-            });
+      const pendingCues = output.filter(
+        (cue) => !cue.translation?.trim() || cue._isDraftTranslation
+      );
+      if (!pendingCues.length) return output;
+
+      if (
+        isSameLang(fromLang, setting.toLang, setting.translateVariants ?? true)
+      ) {
+        for (const cue of pendingCues) {
           await waitUntilRunning(signal);
+          if (signal.aborted)
+            throw signal.reason || new DOMException("Cancelled", "AbortError");
+          const raw = cue.text || "";
+          cue.translation = setting.parseLatex
+            ? parseMathInText(decodeHTMLEntities(raw))
+            : decodeHTMLEntities(raw);
+          cue._isDraftTranslation = false;
+          onUpdate(output);
+        }
+        return output;
+      }
+
+      if (!translationService)
+        throw Object.assign(new Error("No subtitle translation service."), {
+          code: "SERVICE_UNAVAILABLE",
+        });
+
+      const currentFromLang = fromLang;
+      const currentDocInfo = docInfo;
+      let batchFailed = false;
+      const translateCue = async (cue) => {
+        try {
           const result = await apiTranslate({
             text: cue.text,
             scene: setting,
             onTerminologyWarning: setting.onTerminologyWarning,
             terminologyTables: setting.terminologyTables,
-            fromLang,
+            fromLang: currentFromLang,
             toLang: setting.toLang,
             apiSetting: translationService,
-            docInfo,
+            docInfo: currentDocInfo,
             translateVariants: setting.translateVariants ?? true,
             signal,
+            onStreamChunk: ({ text: partialText }) => {
+              if (
+                signal.aborted ||
+                batchFailed ||
+                typeof partialText !== "string"
+              )
+                return;
+              const trimmed = partialText.trim();
+              if (!trimmed) return;
+              cue.translation = setting.parseLatex
+                ? parseMathInText(decodeHTMLEntities(trimmed))
+                : decodeHTMLEntities(trimmed);
+              // 流式增量仅作为草稿展示，未完整成功前保持 _isDraftTranslation，确保失败重试时会重新翻译。
+              cue._isDraftTranslation = true;
+              onUpdate(output);
+            },
           });
-          text = Array.isArray(result?.trText)
+          let text = Array.isArray(result?.trText)
             ? result.trText[0]
             : result?.trText;
+          if (typeof text !== "string" || !text.trim()) {
+            text = cue.text || "";
+          }
+          if (signal.aborted)
+            throw signal.reason || new DOMException("Cancelled", "AbortError");
+          cue.translation = setting.parseLatex
+            ? parseMathInText(decodeHTMLEntities(text))
+            : decodeHTMLEntities(text);
+          cue._isDraftTranslation = false;
+          if (!batchFailed) {
+            onUpdate(output);
+          }
+        } catch (err) {
+          // 首个并发子任务失败时立即标记，阻断同组在途兄弟请求继续通过 onStreamChunk/onUpdate 推送半成品状态。
+          batchFailed = true;
+          throw err;
         }
-        if (typeof text !== "string" || !text.trim()) {
-          text = cue.text || "";
-        }
+      };
+
+      const groupSize = translationService.useBatchFetch
+        ? Math.max(1, Number(translationService.batchSize) || 20)
+        : 1;
+      for (let i = 0; i < pendingCues.length; i += groupSize) {
+        await waitUntilRunning(signal);
         if (signal.aborted)
           throw signal.reason || new DOMException("Cancelled", "AbortError");
-        cue.translation = setting.parseLatex
-          ? parseMathInText(decodeHTMLEntities(text))
-          : decodeHTMLEntities(text);
-        cue._isDraftTranslation = false;
-        onUpdate(output);
+        const group = pendingCues.slice(i, i + groupSize);
+        const settled = await Promise.allSettled(group.map(translateCue));
+        const rejected = settled.find((item) => item.status === "rejected");
+        if (rejected) {
+          batchFailed = true;
+          throw rejected.reason;
+        }
       }
       return output;
     },

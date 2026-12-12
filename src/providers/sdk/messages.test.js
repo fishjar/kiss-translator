@@ -52,3 +52,23 @@ test("protocol restriction rejects absent conversation without inventing content
   ).not.toThrow();
   expect(typeof prepareMessages).toBe("function");
 });
+
+test("prepareMessages rejects chat attachments larger than 8 MiB", async () => {
+  const oversized = new ArrayBuffer(8 * 1024 * 1024 + 1);
+  await expect(
+    prepareMessages(
+      [
+        {
+          role: "user",
+          content: [
+            {
+              type: "image",
+              asset: { assetId: "img-1", mimeType: "image/png" },
+            },
+          ],
+        },
+      ],
+      async () => oversized
+    )
+  ).rejects.toMatchObject({ code: "RESOURCE_BUDGET_EXCEEDED" });
+});
