@@ -645,6 +645,20 @@ describe("epubDomHandler 测试套件", () => {
     expect(plainScript.masked).not.toContain("evil");
   });
 
+  test("占位符还原时原文中的 $$ 等字面量不被当作替换模式解析", () => {
+    const rawHtml = "Hello <code>echo $$</code> world";
+    const { masked, masks } = maskEpubInlineElements(rawHtml, true);
+    expect(masked).toBe("Hello {{KTRAW_0}} world");
+    expect(unmaskEpubInlineElements(masked, masks)).toBe(rawHtml);
+
+    // 旧版下划线占位符数组同样需要按字面量还原
+    expect(
+      unmaskEpubInlineElements("Hello __KTCODE_0__ world", [
+        { key: "__KTCODE_0__", original: "<code>echo $$</code>" },
+      ])
+    ).toBe(rawHtml);
+  });
+
   test("容错回写保留解析所得的 MathML 与 SVG 命名空间（第四轮问题 2）", () => {
     const xhtml = `<?xml version="1.0" encoding="utf-8"?>
     <html xmlns="http://www.w3.org/1999/xhtml">
