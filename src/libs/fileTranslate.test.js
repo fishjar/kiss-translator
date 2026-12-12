@@ -303,10 +303,26 @@ describe("Markdown file translation", () => {
   const {
     maskInlineElements,
     unmaskInlineElements,
+    maskCodeAndMathBlocks,
+    unmaskCodeAndMathBlocks,
     splitMarkdownBlocks,
     renderMarkdownBlocksToHtml,
     translateMarkdown,
   } = require("./fileTranslate");
+
+  test("restores masked code and math blocks containing $$ literally", () => {
+    const md = "Intro\n\n$$\nE=mc^2\n$$\n\n```sh\necho $$\n```\n";
+    const { masked, masks } = maskCodeAndMathBlocks(md);
+    expect(masked).not.toContain("$$");
+    expect(unmaskCodeAndMathBlocks(masked, masks)).toBe(md);
+  });
+
+  test("restores masked inline code containing $$ and $' literally", () => {
+    const raw = "Run `kill -9 $$` and `$'x` now";
+    const { masked, masks } = maskInlineElements(raw);
+    expect(masked).not.toContain("$");
+    expect(unmaskInlineElements(masked, masks)).toBe(raw);
+  });
 
   test("masks and unmasks inline code, math, and links preserving URLs", () => {
     const raw =

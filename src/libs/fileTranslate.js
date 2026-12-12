@@ -167,7 +167,8 @@ export function unmaskInlineElements(text, masks = []) {
   for (const { key, original } of masks) {
     const cleanKey = key.replace(/^__/, "").replace(/__$/, "");
     const reg = new RegExp(`__\\s*${cleanKey}\\s*__`, "gi");
-    result = result.replace(reg, original);
+    // 使用函数替换，避免 original 中的 $$、$& 等被解析为替换模式
+    result = result.replace(reg, () => original);
   }
   return result;
 }
@@ -999,7 +1000,8 @@ export function unmaskCodeAndMathBlocks(content, masks = []) {
   for (const { key, original } of masks) {
     const cleanKey = key.replace(/^__/, "").replace(/__$/, "");
     const reg = new RegExp(`__\\s*${cleanKey}\\s*__`, "gi");
-    result = result.replace(reg, original);
+    // 使用函数替换，避免 original 中的 $$、$& 等被解析为替换模式
+    result = result.replace(reg, () => original);
   }
   return result;
 }

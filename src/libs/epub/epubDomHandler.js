@@ -581,7 +581,8 @@ export function unmaskEpubInlineElements(text, masks = []) {
     placeholderMap.forEach((original, key) => {
       const cleanKey = key.replace(/^\{\{/, "").replace(/\}\}$/, "");
       const reg = new RegExp(`\\{\\{\\s*${cleanKey}\\s*\\}\\}`, "gi");
-      result = result.replace(reg, original);
+      // 使用函数替换，避免 original 中的 $$、$& 等被解析为替换模式
+      result = result.replace(reg, () => original);
     });
   }
 
@@ -591,7 +592,8 @@ export function unmaskEpubInlineElements(text, masks = []) {
       if (typeof key === "string" && key.startsWith("__")) {
         const cleanKey = key.replace(/^__/, "").replace(/__$/, "");
         const reg = new RegExp(`__\\s*${cleanKey}\\s*__`, "gi");
-        result = result.replace(reg, original);
+        // 使用函数替换，避免 original 中的 $$、$& 等被解析为替换模式
+        result = result.replace(reg, () => original);
       }
     }
   }
