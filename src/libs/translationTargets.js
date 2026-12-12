@@ -363,7 +363,7 @@ export function getRenderedVisibleText(node, shouldSkipElement) {
   return parts.join("");
 }
 
-export function cloneWithoutInlineHidden(node) {
+export function cloneWithoutInlineHidden(node, onClone) {
   if (!node) return node;
   const clone = node.cloneNode(true);
   const stack = [[node, clone]];
@@ -373,6 +373,7 @@ export function cloneWithoutInlineHidden(node) {
       target.remove();
       continue;
     }
+    onClone?.(source, target);
     Array.from(source.childNodes).forEach((child, index) => {
       const copy = target.childNodes[index];
       stack.push([child, copy]);
@@ -399,6 +400,7 @@ export function visitTranslationTargets(root, options, visit) {
     isBlock,
     hasText,
     wrapperClass,
+    isLinkBoundary,
     isPreservedInline,
     getLayout = getNodeLayout,
   } = options;
@@ -413,7 +415,7 @@ export function visitTranslationTargets(root, options, visit) {
     return;
   if (autoScan === "false") {
     if (!selector?.trim()) return;
-    if (root.matches?.(selector)) visit(root);
+    if (root.matches?.(selector) || isLinkBoundary?.(root)) visit(root);
     root.querySelectorAll(selector).forEach((node) => {
       if (
         !isInInlineHidden(node, getLayout) &&
@@ -438,7 +440,9 @@ export function visitTranslationTargets(root, options, visit) {
     const children = Array.from(node.children).filter(
       (child) => !isHidden(child)
     );
+    const linkBoundary = isLinkBoundary?.(node);
     if (
+      !linkBoundary &&
       !text &&
       children.length === 1 &&
       !isPreservedInline?.(children[0]) &&
@@ -448,7 +452,7 @@ export function visitTranslationTargets(root, options, visit) {
       continue;
     }
     const block = children.some(isBlock);
-    if (text || !block) visit(node);
+    if (linkBoundary || text || !block) visit(node);
     if (block) {
       for (let i = children.length - 1; i >= 0; i--) {
         if (!text || isBlock(children[i])) stack.push(children[i]);
