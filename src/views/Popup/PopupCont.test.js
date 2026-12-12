@@ -2275,6 +2275,78 @@ describe("PopupCont capability parity", () => {
     }
   });
 
+  test("saves only popup fields, not inherited subscription fields", async () => {
+    const view = renderPopupCont({
+      rule: {
+        transOpen: "true",
+        apiSlug: "google",
+        fromLang: "auto",
+        toLang: "zh-CN",
+        textStyle: "style_6",
+        autoScan: "true",
+        transOnly: "false",
+        hasRichText: "true",
+        scanAll: "false",
+        isPlainText: false,
+        // Values merged in from a subscription rule.
+        selector: "article div[lang]",
+        ignoreSelector: "nav",
+        injectCss: ".x { color: red }",
+        parentStyle: "display: block;",
+        termsList: ["global-terms"],
+      },
+    });
+    try {
+      await flushEffects();
+      await act(async () =>
+        view.container.querySelector(".kt-popup-save-button").click()
+      );
+      const saved = saveRule.mock.calls[0][0];
+      // Nothing was changed, so inherited popup and subscription values stay out.
+      expect(saved).toEqual({ pattern: "example.com", transOpen: "true" });
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  test("does not freeze an unchanged subscription autoScan when saving another field", async () => {
+    const transApis = [
+      { apiType: "Google", apiSlug: "google", apiName: "Google", sortOrder: 0 },
+      { apiType: "Google", apiSlug: "next", apiName: "Next", sortOrder: 1 },
+    ];
+    const processActions = jest.fn(({ args }) => ({ rule: args }));
+    const view = renderPopupCont(
+      {
+        // `autoScan` comes from a subscription rule; the global value is "true".
+        rule: { autoScan: "false" },
+        setting: { transApis },
+        processActions,
+      },
+      { statefulRule: true }
+    );
+    try {
+      await flushEffects();
+      const next = [
+        ...view.container.querySelectorAll(".kt-popup-service"),
+      ].find((item) => item.textContent === "Next");
+      await act(async () => next.click());
+      await flushEffects();
+      await act(async () =>
+        view.container.querySelector(".kt-popup-save-button").click()
+      );
+      expect(saveRule).toHaveBeenCalledTimes(1);
+      const saved = saveRule.mock.calls[0][0];
+      expect(saved).toMatchObject({
+        pattern: "example.com",
+        transOpen: "true",
+        apiSlug: "next",
+      });
+      expect(saved).not.toHaveProperty("autoScan");
+    } finally {
+      view.cleanup();
+    }
+  });
+
   test("preserves a newer edit when an earlier save completes", async () => {
     let completeSave;
     saveRule.mockReturnValueOnce(
