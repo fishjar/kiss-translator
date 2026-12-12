@@ -145,7 +145,11 @@ export function resolveModelTarget(service: AiRpcService, target: ModelTarget): 
       throw new Error("INVALID_MODEL: 模型标识与加载参数不一致");
   }
   if (!m.backend.includes(spec.device))
-    throw new Error("INVALID_MODEL: 模型不支持指定计算后端");
+    throw new Error(
+      m.task === "llm" && m.backend.length === 1 && m.backend[0] === "webgpu"
+        ? "INVALID_MODEL: 该模型需要可用的 WebGPU。CPU 推理可选择 GGUF 模型。"
+        : "INVALID_MODEL: 模型不支持指定计算后端"
+    );
   return {
     spec,
     modelId: service === "decision" ? m.id : m.dir,

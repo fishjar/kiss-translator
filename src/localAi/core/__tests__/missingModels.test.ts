@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { RuntimeManager } from "../../runtime/runtimeManager";
 import { CATALOG, getCatalogModel, OCR_GROUPS } from "../catalog";
 import type { AiRpcService } from "../../runtime/rpc";
+import * as idb from "../idb";
+import * as opfs from "../opfs";
 
 function managerWithInstalled(ids: string[] = []) {
   const manager = new RuntimeManager();
@@ -64,5 +66,49 @@ describe("missing local model messages", () => {
     const manager = managerWithInstalled();
     await expect((manager as any).ensureLlmModel("unknown-model", "invalid"))
       .rejects.toThrow("INVALID_MODEL:");
+  });
+
+  it("refuses to start Hy-MT3 ONNX when external weights are missing from an installation", async () => {
+    const manifest = getCatalogModel("hy-mt3-1.8b-onnx")!;
+    const files = Object.fromEntries(manifest.files.map(({ path, size }) =>
+      [path, { state: "installed" as const, downloaded: size }]
+    ));
+    const getRecords = vi.spyOn(idb, "getAllRecords").mockResolvedValue([
+      { manifest, files, state: "installed" },
+    ]);
+    const putRecord = vi.spyOn(idb, "putRecord").mockResolvedValue(undefined);
+    const sizes = new Map(manifest.files.filter(({ path }) => !path.endsWith(".onnx_data"))
+      .map(({ path, size }) => [`${manifest.dir}/${path}`, size]));
+    const statFile = vi.spyOn(opfs, "statFile").mockImplementation(async (path) => sizes.get(path));
+    const createLlmWorker = vi.fn();
+    const manager = new RuntimeManager({ workerFactories: { createLlmWorker } });
+    try {
+      const response = await manager.handleRequest({
+        id: "missing-hy-mt3-weights", service: "llm", method: "chat",
+        payload: { modelRef: manifest.id, loadSpec: { device: "webgpu" } },
+      });
+      expect(response).toMatchObject({ ok: false, error: { code: "MODEL_NOT_INSTALLED" } });
+      expect(createLlmWorker).not.toHaveBeenCalled();
+    } finally {
+      getRecords.mockRestore();
+      putRecord.mockRestore();
+      statFile.mockRestore();
+    }
+  });
+
+  it("refuses to auto-load Hy-MT3 ONNX if the browser exposes WebGPU without an adapter", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Chrome", gpu: { requestAdapter: async () => null } });
+    try {
+      const manager = managerWithInstalled(["hy-mt3-1.8b-onnx"]);
+      const response = await manager.handleRequest({
+        id: "missing-hy-mt3-gpu", service: "translation", method: "translate",
+        payload: { modelRef: "hy-mt3-1.8b-onnx", text: "Hello", toLang: "Chinese" },
+      });
+      expect(response).toMatchObject({
+        ok: false, error: { code: "INVALID_MODEL", message: expect.stringContaining("GGUF") },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

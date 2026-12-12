@@ -78,3 +78,18 @@ it("separates OCR groups from VLM models and retains installed custom models", a
   const ids = groups.flatMap((group) => group.items.map((item) => item.id));
   expect(new Set(ids).size).toBe(ids.length);
 });
+
+it("offers Hy-MT3 GGUF on WASM and requires WebGPU for the ONNX version", async () => {
+  const onnx = CATALOG.find((model) => model.id === "hy-mt3-1.8b-onnx")!;
+  state.records = [{ state: "installed", manifest: onnx }];
+  const models = async () => (await serviceModelOptions())
+    .find((group) => group.category === "llm")!.items;
+  const cpuModels = await models();
+  expect(cpuModels.find((model) => model.id === "hy-mt3-1.8b")?.unavailableReasons)
+    .toEqual([]);
+  expect(cpuModels.find((model) => model.id === onnx.id)?.unavailableReasons)
+    .toEqual(["当前环境不支持 WebGPU"]);
+  state.device.webgpu = true;
+  expect((await models()).find((model) => model.id === onnx.id)?.unavailableReasons)
+    .toEqual([]);
+});

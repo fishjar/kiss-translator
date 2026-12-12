@@ -51,7 +51,14 @@ export default function LocalModelSelect({ value, onChange }) {
       ...(m.installed === false
         ? [i18n("api_local_model_not_downloaded", "未下载或下载未完成")]
         : []),
-      ...(m.unavailableReasons || []),
+      ...(m.id === "hy-mt3-1.8b-onnx" && m.unavailableReasons?.length
+        ? [
+            i18n(
+              "local_ai_hy_mt3_onnx_requires_webgpu",
+              "Hy-MT3 ONNX requires WebGPU. For WASM, select Hy-MT3 GGUF."
+            ),
+          ]
+        : m.unavailableReasons || []),
     ].join("；");
 
   return (

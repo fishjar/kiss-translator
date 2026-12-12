@@ -250,6 +250,17 @@ async function doLoad(spec: LlmOnnxLoadSpec): Promise<"webgpu" | "wasm"> {
     }
     return device === "webgpu" ? "webgpu" : "wasm";
   }
+  if (spec.externalDataChunks) {
+    // Transformers.js 的外部数据读取出错时可能挂起，先验证分片是否仍在 OPFS。
+    const files = await getCurrentOpfsIndex();
+    const dataPath = `onnx/model_${spec.dtype}.onnx_data`;
+    for (let i = 0; i < spec.externalDataChunks; i++) {
+      const path = i === 0 ? dataPath : `${dataPath}_${i}`;
+      if (!files.has(path)) {
+        throw new Error(`本地模型缺少文件：${path}（请到模型中心重新下载）`);
+      }
+    }
+  }
   try {
     generator = await pipeline("text-generation", spec.source, baseOpts);
   } catch {
