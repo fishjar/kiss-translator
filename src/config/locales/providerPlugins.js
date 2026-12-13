@@ -748,15 +748,15 @@ export const PROVIDER_PLUGINS_I18N = {
     ru: "Устаревший скрипт отключён; требуется обновление",
   },
   plugin_legacy_script_upgrade_notice: {
-    zh: "该插件包含旧版脚本服务，已无法继续运行。请点击上方按钮更新为新版纯声明式插件，或在服务配置中升级/替换实例。",
-    en: "This plugin contains legacy script services that can no longer run. Update to the declarative version above or upgrade/replace its instances in Service Configuration.",
+    zh: "该插件包含旧版脚本服务，已无法继续运行。请点击「更新插件」（或在下方点击「选择新版 JSON」导入声明式版本），然后到「服务配置」中升级已有实例。",
+    en: "This plugin contains legacy script services that can no longer run. Click Update Plugin (or choose the new JSON file below to import the declarative version), then upgrade existing instances in Service Configuration.",
     zh_TW:
-      "此外掛包含舊版指令碼服務，已無法繼續執行。請點擊上方按鈕更新為新版純聲明式外掛，或在服務設定中升級/替換執行個體。",
-    ja: "このプラグインには実行できなくなった旧スクリプトサービスが含まれています。上のボタンから宣言的バージョンへ更新するか、サービス設定でインスタンスを更新してください。",
-    ko: "이 플러그인에는 더 이상 실행할 수 없는 구버전 스크립트 서비스가 포함되어 있습니다. 위 버튼으로 선언형 버전으로 업데이트하거나 서비스 설정에서 인스턴스를 업그레이드하세요.",
-    tr: "Bu eklenti artık çalıştırılamayan eski betik hizmetleri içeriyor. Yukarıdaki düğmeyle bildirimsel sürüme güncelleyin veya Hizmet Yapılandırması'ndan örnekleri yükseltin.",
-    vi: "Tiện ích này chứa dịch vụ tập lệnh cũ không còn chạy được. Hãy cập nhật lên phiên bản khai báo ở trên hoặc nâng cấp thực thể trong Cấu hình dịch vụ.",
-    ru: "Этот плагин содержит устаревшие скриптовые сервисы, которые больше не выполняются. Обновите плагин до декларативной версии выше или обновите экземпляры в настройках сервисов.",
+      "此外掛包含舊版指令碼服務，已無法繼續執行。請點擊「更新外掛」（或在下方點擊「選擇新版 JSON」導入聲明式版本），然後到「服務設定」中升級已有執行個體。",
+    ja: "このプラグインには実行できなくなった旧スクリプトサービスが含まれています。「プラグインを更新」をクリックするか、下部の「新しい JSON を選択」から宣言的バージョンをインポートし、サービス設定で既存インスタンスを更新してください。",
+    ko: "이 플러그인에는 더 이상 실행할 수 없는 구버전 스크립트 서비스가 포함되어 있습니다. '플러그인 업데이트'를 클릭하거나 아래 '새 JSON 선택'으로 선언형 버전을 가져온 뒤 서비스 설정에서 기존 인스턴스를 업그레이드하세요.",
+    tr: "Bu eklenti artık çalıştırılamayan eski betik hizmetleri içeriyor. Eklentiyi Güncelle'ye tıklayın (veya aşağıdan yeni JSON dosyasını içe aktarın), ardından Hizmet Yapılandırması'ndan mevcut örnekleri yükseltin.",
+    vi: "Tiện ích này chứa dịch vụ tập lệnh cũ không còn chạy được. Hãy nhấp Cập nhật plugin (hoặc chọn tệp JSON mới bên dưới để nhập bản khai báo), sau đó nâng cấp thực thể trong Cấu hình dịch vụ.",
+    ru: "Этот плагин содержит устаревшие скриптовые сервисы, которые больше не выполняются. Нажмите «Обновить плагин» (или выберите новый JSON-файл ниже), затем обновите существующие экземпляры в настройках сервисов.",
   },
   plugin_import_folder: {
     zh: "导入文件夹",

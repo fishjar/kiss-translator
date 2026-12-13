@@ -718,7 +718,7 @@ export default function ProviderPlugins() {
                   <Alert severity="warning">
                     {i18n(
                       "plugin_legacy_script_upgrade_notice",
-                      "该插件包含旧版脚本服务，已无法继续运行。请点击上方按钮更新为新版纯声明式插件，或在服务配置中升级/替换实例。"
+                      "该插件包含旧版脚本服务，已无法继续运行。请点击「更新插件」（或在下方点击「选择新版 JSON」导入声明式版本），然后到「服务配置」中升级已有实例。"
                     )}
                   </Alert>
                 )}
