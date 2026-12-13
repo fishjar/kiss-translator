@@ -2347,6 +2347,35 @@ describe("PopupCont capability parity", () => {
     }
   });
 
+  test("keeps a saved change in the payload after switching the save scope", async () => {
+    const processActions = jest.fn(({ args }) => ({ rule: args }));
+    const view = renderPopupCont({ processActions }, { statefulRule: true });
+    try {
+      await flushEffects();
+      const save = view.container.querySelector(".kt-popup-save-button");
+      await act(async () =>
+        view.container
+          .querySelector('.kt-popup-option-row[aria-label="autoscan_alt"]')
+          .click()
+      );
+      await act(async () => save.click());
+      expect(saveRule.mock.calls[0][0]).toMatchObject({
+        pattern: "example.com",
+        autoScan: "false",
+      });
+      await selectScope(view.container, "*.example.com");
+      expect(save.getAttribute("data-dirty-count")).toBe("1");
+      await act(async () => save.click());
+      expect(saveRule).toHaveBeenCalledTimes(2);
+      expect(saveRule.mock.calls[1][0]).toMatchObject({
+        pattern: "*.example.com",
+        autoScan: "false",
+      });
+    } finally {
+      view.cleanup();
+    }
+  });
+
   test("preserves a newer edit when an earlier save completes", async () => {
     let completeSave;
     saveRule.mockReturnValueOnce(

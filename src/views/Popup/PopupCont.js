@@ -163,7 +163,11 @@ export default function PopupCont({
   const [selectedDomain, setSelectedDomain] = useState("");
   const [currentHref, setCurrentHref] = useState("");
   const [favicon, setFavicon] = useState("");
-  const [baselineRule, setBaselineRule] = useState(() => ({ ...rule }));
+  // Diff baselines are tracked per save scope, so saving to one pattern does
+  // not hide changes that still need to be saved to another pattern.
+  const [initialBaselineRule] = useState(() => ({ ...rule }));
+  const [baselineByPattern, setBaselineByPattern] = useState({});
+  const baselineRule = baselineByPattern[selectedDomain] ?? initialBaselineRule;
   const [savedPatterns, setSavedPatterns] = useState([]);
   const [openMenu, setOpenMenu] = useState(null);
   const [saveStatus, setSaveStatus] = useState("idle");
@@ -657,7 +661,10 @@ export default function PopupCont({
           : await saveRule(savedRule);
       if (response?.error) throw new Error(response.error);
       if (!activeRef.current) return;
-      setBaselineRule({ ...currentRule, pattern: selectedDomain });
+      setBaselineByPattern((previous) => ({
+        ...previous,
+        [selectedDomain]: { ...currentRule, pattern: selectedDomain },
+      }));
       setSavedPatterns((previous) => [
         ...new Set([...previous, savedRule.pattern]),
       ]);
