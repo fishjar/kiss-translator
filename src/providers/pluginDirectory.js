@@ -256,6 +256,10 @@ function communityPluginSummary(data, capabilities) {
   )
     return null;
   return {
+    ...(typeof data.id === "string" &&
+      /^[a-z][a-z0-9-]{1,100}$/.test(data.id) && { id: data.id }),
+    ...(Number.isSafeInteger(data.apiVersion) &&
+      data.apiVersion >= 1 && { apiVersion: data.apiVersion }),
     name: data.name,
     version: data.version,
     description: typeof data.description === "string" ? data.description : "",
@@ -306,8 +310,8 @@ export async function loadCommunityPluginMetadata(
   { force = false, fetchImpl } = {}
 ) {
   if (!isRepositoryName(fullName)) return null;
-  // 升级摘要缓存键版本，绕过旧版可能缓存的脚本插件摘要
-  const key = `community:manifest:v2:${fullName.toLowerCase()}`;
+  // 升级摘要缓存键版本，确保缓存中包含 id 与 apiVersion 以支持已安装外部插件版本比对
+  const key = `community:manifest:v3:${fullName.toLowerCase()}`;
   const cached = readDirectoryCache(key);
   const ttl = force || cached?.data === null ? REFRESH_INTERVAL : COMMUNITY_TTL;
   if (cached && Date.now() - cached.time < ttl) {
