@@ -65,7 +65,7 @@ const fixedModels = {
   ...provider,
   id: "fixed-models",
   name: "Fixed models",
-  implementation: { kind: "script", entry: "service.js" },
+  implementation: { kind: "declarative", entry: "service.js" },
   allowCustomModel: false,
   modelField: "engine",
   settings: [{ key: "engine", label: "Model", type: "text", required: true }],

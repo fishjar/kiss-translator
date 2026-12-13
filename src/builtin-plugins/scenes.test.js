@@ -9,13 +9,7 @@ jest.mock("../libs/fetch", () => ({
   fetchStream: jest.fn(),
 }));
 jest.mock("../libs/docInfo", () => ({ getDocInfo: () => ({}) }));
-jest.mock("../providers/workerFactory", () => ({
-  createProviderWorker: jest.fn(() => {
-    throw new Error("Native execution must not use a script Worker.");
-  }),
-}));
 import { fetchData } from "../libs/fetch";
-import { createProviderWorker } from "../providers/workerFactory";
 import { handleTranslate, handleNativeTranslate } from "../apis/trans";
 import { createBuiltinInstance } from "./index";
 import { withBuiltinProvider } from "./index";
@@ -79,7 +73,6 @@ test("native scene dispatch matches the compatibility request/result and never s
     }))
   );
   expect(fetchData.mock.calls[1].slice(0, 2)).toEqual(request);
-  expect(createProviderWorker).not.toHaveBeenCalled();
   expect(api.apiSlug).toBe("unchanged-id");
 });
 
@@ -125,7 +118,6 @@ test("legacy scene projection preserves saved overrides and routes through nativ
     rows.push(row);
   expect(rows).toEqual([{ id: 0, result: ["旧场景译文", ""] }]);
   expect(fetchData.mock.calls[0][0]).toBe(legacy.url);
-  expect(createProviderWorker).not.toHaveBeenCalled();
 });
 
 test("Baidu legacy records have a native descriptor without reintroducing a removed default service", () => {
@@ -236,6 +228,5 @@ test.each(
     expect(rows).toHaveLength(1);
     expect(rows[0].result[0]).toBe(fixtures.expectedText);
     expect(fetchData).toHaveBeenCalled();
-    expect(createProviderWorker).not.toHaveBeenCalled();
   }
 );

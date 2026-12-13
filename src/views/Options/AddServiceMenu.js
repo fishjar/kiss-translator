@@ -28,11 +28,18 @@ export default function AddServiceMenu({ anchorEl, onClose, onSelect }) {
   const { packages, error } = useProviderPackages();
   const [submenu, setSubmenu] = useState(null);
   const external = packages.flatMap((pack) =>
-    pack.manifest.services.map((service) => ({
-      pack,
-      service,
-      label: `${providerText(pack.manifest.name, pack.manifest.nameI18n)} · ${providerText(service.name, service.nameI18n)}`,
-    }))
+    pack.manifest.services.map((service) => {
+      const legacyScript = service.implementation?.kind === "script";
+      const baseLabel = `${providerText(pack.manifest.name, pack.manifest.nameI18n)} · ${providerText(service.name, service.nameI18n)}`;
+      return {
+        pack,
+        service,
+        legacyScript,
+        label: legacyScript
+          ? `${baseLabel} (${i18n("plugin_legacy_script_update_required", "需更新插件")})`
+          : baseLabel,
+      };
+    })
   );
   for (const index of setting?.providerPlugins || []) {
     if (packages.some((pack) => pack.id === index.pluginId)) continue;
@@ -73,6 +80,7 @@ export default function AddServiceMenu({ anchorEl, onClose, onSelect }) {
     requestAnimationFrame(() => scriptFocus(parent ?? null));
   };
   const select = async (entry) => {
+    if (entry.missing || entry.legacyScript) return;
     // The same parent callback handles unsaved edits and selects the added card.
     const value = entry.pack
       ? {
@@ -151,7 +159,7 @@ export default function AddServiceMenu({ anchorEl, onClose, onSelect }) {
         {submenu?.entries.map((entry) => (
           <MenuItem
             key={entry.type || entry.label}
-            disabled={entry.missing}
+            disabled={entry.missing || entry.legacyScript}
             onClick={() => select(entry)}
             sx={{ gap: 1 }}
           >

@@ -20,7 +20,7 @@ import { invokeInstance } from "./runtime";
 import { ensurePluginOriginRules } from "./originRulesBackground";
 const instance = {
   apiSlug: "image",
-  provider: { implementation: { kind: "script" } },
+  provider: { implementation: { kind: "declarative" } },
 };
 const flush = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();

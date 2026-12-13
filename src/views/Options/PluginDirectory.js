@@ -61,7 +61,8 @@ function PluginCapabilityChips({ capabilities, i18n }) {
 
 function previewImageSrc(url, refreshVersion) {
   // A new request also bypasses a cached error response for the same image.
-  return url && refreshVersion ? `${url}?kt-refresh=${refreshVersion}` : url;
+  if (!url || !refreshVersion || url.startsWith("data:")) return url;
+  return `${url}?kt-refresh=${refreshVersion}`;
 }
 
 function CommunityPluginCard({

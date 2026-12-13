@@ -221,10 +221,6 @@ const userscriptWebpack = (config, env) => {
   config.resolve.alias = {
     ...config.resolve.alias,
     webdav$: path.resolve(__dirname, "src/libs/stubs/webdav-stub.js"),
-    [path.resolve(__dirname, "src/libs/interpreter.js")]: path.resolve(
-      __dirname,
-      "src/libs/stubs/interpreter-gm.js"
-    ),
     "webextension-polyfill$": path.resolve(
       __dirname,
       "src/libs/stubs/empty-object.js"
@@ -667,18 +663,24 @@ module.exports = {
     const onAfterSetupMiddleware = config.onAfterSetupMiddleware;
     const setupMiddlewares = config.setupMiddlewares;
 
-    if (onBeforeSetupMiddleware || onAfterSetupMiddleware) {
-      config.setupMiddlewares = (middlewares, devServer) => {
-        if (onBeforeSetupMiddleware) onBeforeSetupMiddleware(devServer);
-        const nextMiddlewares = setupMiddlewares
-          ? setupMiddlewares(middlewares, devServer)
-          : middlewares;
-        if (onAfterSetupMiddleware) onAfterSetupMiddleware(devServer);
-        return nextMiddlewares;
-      };
-      delete config.onBeforeSetupMiddleware;
-      delete config.onAfterSetupMiddleware;
-    }
+    const prevSetupMiddlewares = config.setupMiddlewares;
+    config.setupMiddlewares = (middlewares, devServer) => {
+      if (onBeforeSetupMiddleware) onBeforeSetupMiddleware(devServer);
+      // 开发态访问 /privacy.html 时交由主页 React SPA 的 index.html 渲染（共用 Header 与主题）
+      devServer.app.use((req, _res, next) => {
+        if (/^\/privacy(?:\.html)?$/i.test(req.path)) {
+          req.url = "/index.html";
+        }
+        next();
+      });
+      const nextMiddlewares = prevSetupMiddlewares
+        ? prevSetupMiddlewares(middlewares, devServer)
+        : middlewares;
+      if (onAfterSetupMiddleware) onAfterSetupMiddleware(devServer);
+      return nextMiddlewares;
+    };
+    delete config.onBeforeSetupMiddleware;
+    delete config.onAfterSetupMiddleware;
 
     return config;
   },

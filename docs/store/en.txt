@@ -14,7 +14,7 @@ KISS Translator is a minimalist, open-source bilingual translation browser exten
 [Built-in Services, Local AI & Provider Plugins]
 • Extensive Translation & AI Providers: Built-in support for mainstream machine translation engines, cloud large language model APIs, self-hosted model services, and browser built-in AI. Supports batch aggregation, streaming responses, multi-turn context memory, custom glossaries, and prompt templates.
 • On-Device Local AI (Private & Offline): Built-in Model Center with local hardware acceleration for offline text translation, visual understanding, text recognition, speech transcription, speech synthesis, and document layout analysis. Once models are downloaded, inference runs completely offline on your machine.
-• Extensible Provider Plugin System: Install official plugins online or import external plugin packages to connect any custom API. Network requests are strictly scoped to declared domains and authorizations remain device-local.
+• Declarative Service Configurations: Subscribe to official declarative configurations or import local JSON files to connect compatible APIs with zero external executable scripts. Network requests are strictly scoped to declared domains and credentials are stored locally by default and encrypted before syncing when cross-device sync is enabled.
 
 [Rules & Encrypted Multi-Device Sync]
 • Smart Rules & Visual Element Picker: Three-tier rule priority (Personal > Subscribed > Global) with an interactive visual selector, undo/redo drafts, and live translation range previews.

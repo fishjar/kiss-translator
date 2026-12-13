@@ -29,7 +29,7 @@ test.each([
         const external = {
           provider: {
             apiVersion: 1,
-            implementation: { kind: "script" },
+            implementation: { kind: "declarative" },
             capabilities: { translate: {} },
           },
         };

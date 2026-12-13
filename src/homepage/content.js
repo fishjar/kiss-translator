@@ -72,6 +72,7 @@ const baseContent = {
     donationSubtitle:
       "If KISS Translator helps you, your support helps keep it maintained.",
     donationImageAlt: "Donation QR codes",
+    privacyPolicy: "Privacy Policy",
     languageLabel: "Language",
     themeLight: "Switch to light mode",
     themeDark: "Switch to dark mode",
@@ -99,7 +100,7 @@ const baseContent = {
       "A compact dashboard for reading, selecting, writing, watching, and building with your preferred translation providers.",
     ecosystemTitle: "Open and extensible ecosystem",
     ecosystemSubtitle:
-      "Use hosted services, local models, custom API hooks, shared rules, and private sync without turning the project into a heavy platform.",
+      "Use hosted services, local models, declarative API configs, shared rules, and private sync without turning the project into a heavy platform.",
     features: [
       {
         title: "Webpage bilingual translation",
@@ -122,7 +123,7 @@ const baseContent = {
         body: "Translate subtitles bilingually with merging, sentence breaking, AI segmentation, and custom styling.",
       },
       {
-        title: "Custom API hooks",
+        title: "Flexible API endpoints",
         body: "Connect traditional services, AI providers, local models, and custom endpoints with request and response hooks.",
       },
       {
@@ -147,7 +148,7 @@ const baseContent = {
       },
       {
         title: "Open provider plugins",
-        body: "Declarative plugin architecture to install official and community packages or connect arbitrary APIs via ZIP or Git.",
+        body: "Declarative plugin architecture to install official and community packages or connect arbitrary APIs via JSON or GitHub.",
       },
     ],
     providers: [
@@ -376,6 +377,7 @@ const translations = {
     donationSubtitle:
       "如果 KISS Translator 对你有所帮助，欢迎赞赏支持作者继续维护！",
     donationImageAlt: "赞赏收款二维码",
+    privacyPolicy: "隐私权政策",
     languageLabel: "语言",
     themeLight: "切换到亮色模式",
     themeDark: "切换到暗色模式",
@@ -402,7 +404,7 @@ const translations = {
       "覆盖阅读、划词、写作、视频字幕和自定义接口的紧凑能力面板。",
     ecosystemTitle: "开放自主的扩展生态",
     ecosystemSubtitle:
-      "你可以使用在线服务、本地模型、自定义 API Hook、共享规则和私有同步，而不必接受臃肿平台。",
+      "你可以使用在线服务、本地模型、声明式接口配置、共享规则和私有同步，而不必接受臃肿平台。",
     features: [
       {
         title: "网页双语翻译",
@@ -425,7 +427,7 @@ const translations = {
         body: "支持双语字幕、合并断句、AI 断句和自定义字幕样式。",
       },
       {
-        title: "自定义 API Hook",
+        title: "灵活自定义接口",
         body: "接入传统翻译、AI 服务、本地模型和任意自定义接口。",
       },
       {
@@ -450,7 +452,7 @@ const translations = {
       },
       {
         title: "开放接口插件",
-        body: "开放声明式插件体系，支持一键安装官方与社区插件，或导入 ZIP/Git 仓库对接任意非标 API。",
+        body: "开放声明式插件体系，支持一键安装官方与社区插件，或导入 JSON/Git 仓库对接任意非标 API。",
       },
     ],
   },
@@ -461,6 +463,7 @@ const translations = {
     donationSubtitle:
       "如果 KISS Translator 對你有所幫助，歡迎贊賞支持作者繼續維護！",
     donationImageAlt: "贊賞收款 QR Code",
+    privacyPolicy: "隱私權政策",
     languageLabel: "語言",
     themeLight: "切換到亮色模式",
     themeDark: "切換到暗色模式",
@@ -486,7 +489,7 @@ const translations = {
     featureSubtitle: "覆蓋閱讀、劃詞、寫作、影片字幕和自訂介面的緊湊能力面板。",
     ecosystemTitle: "開放自主的擴充生態",
     ecosystemSubtitle:
-      "使用雲端服務、本地模型、自訂 API Hook、共享規則和私有同步，不必變成沉重平台。",
+      "使用雲端服務、本地模型、宣告式介面設定、共享規則和私有同步，不必變成沉重平台。",
     features: [
       {
         title: "網頁雙語翻譯",
@@ -509,7 +512,7 @@ const translations = {
         body: "支援雙語字幕、合併斷句、AI 斷句和自訂字幕樣式。",
       },
       {
-        title: "自訂 API Hook",
+        title: "靈活自訂介面",
         body: "接入傳統翻譯、AI 服務、本地模型和任意自訂介面。",
       },
       {
@@ -534,7 +537,7 @@ const translations = {
       },
       {
         title: "開放介面外掛",
-        body: "開放宣告式外掛體系，支援一鍵安裝官方與社群外掛，或匯入 ZIP/Git 儲存庫對接任意非標 API。",
+        body: "開放宣告式外掛體系，支援一鍵安裝官方與社群外掛，或匯入 JSON/Git 儲存庫對接任意非標 API。",
       },
     ],
   },
@@ -545,6 +548,7 @@ const translations = {
     donationSubtitle:
       "KISS Translator が役立ちましたら、継続的なメンテナンスへのご支援をお願いします。",
     donationImageAlt: "寄付用 QR コード",
+    privacyPolicy: "プライバシーポリシー",
     languageLabel: "言語",
     themeLight: "ライトモードに切り替え",
     themeDark: "ダークモードに切り替え",
@@ -571,7 +575,7 @@ const translations = {
       "読む、選ぶ、書く、見る、作るための翻訳機能をコンパクトにまとめました。",
     ecosystemTitle: "オープンで自律的な拡張エコシステム",
     ecosystemSubtitle:
-      "クラウドサービス、ローカルモデル、カスタム API Hook、共有ルール、プライベート同期を必要な分だけ使えます。",
+      "クラウドサービス、ローカルモデル、宣言的 API 設定、共有ルール、プライベート同期を必要な分だけ使えます。",
     features: [
       {
         title: "Web ページ対訳翻訳",
@@ -594,7 +598,7 @@ const translations = {
         body: "対訳字幕、字幕結合、文分割、AI 分割、字幕スタイル調整に対応します。",
       },
       {
-        title: "カスタム API Hook",
+        title: "柔軟な API 設定",
         body: "翻訳サービス、AI、ローカルモデル、任意のエンドポイントを接続できます。",
       },
       {
@@ -619,7 +623,7 @@ const translations = {
       },
       {
         title: "オープン API プラグイン",
-        body: "宣言的プラグイン構造により、公式・コミュニティプラグインの導入や ZIP/Git 経由で自由な API を接続可能。",
+        body: "宣言的プラグイン構造により、公式・コミュニティプラグインの導入や JSON/Git 経由で自由な API を接続可能。",
       },
     ],
   },
@@ -630,6 +634,7 @@ const translations = {
     donationSubtitle:
       "KISS Translator가 도움이 되었다면 지속적인 유지 관리를 위해 후원해 주세요.",
     donationImageAlt: "후원 결제 QR 코드",
+    privacyPolicy: "개인정보 처리방침",
     languageLabel: "언어",
     themeLight: "라이트 모드로 전환",
     themeDark: "다크 모드로 전환",
@@ -656,7 +661,7 @@ const translations = {
       "읽기, 선택, 작성, 시청, 커스텀 API 구성을 위한 번역 기능을 한곳에 모았습니다.",
     ecosystemTitle: "개방적이고 자율적인 확장 생태계",
     ecosystemSubtitle:
-      "클라우드 서비스, 로컬 모델, 커스텀 API Hook, 공유 규칙, 개인 동기화를 필요한 만큼 사용할 수 있습니다.",
+      "클라우드 서비스, 로컬 모델, 선언형 API 구성, 공유 규칙, 개인 동기화를 필요한 만큼 사용할 수 있습니다.",
     features: [
       {
         title: "웹페이지 이중 언어 번역",
@@ -679,7 +684,7 @@ const translations = {
         body: "이중 언어 자막, 병합, 문장 분리, AI 분할, 자막 스타일 조정을 지원합니다.",
       },
       {
-        title: "커스텀 API Hook",
+        title: "유연한 API 설정",
         body: "번역 서비스, AI 제공자, 로컬 모델, 임의의 엔드포인트를 연결합니다.",
       },
       {
@@ -704,7 +709,7 @@ const translations = {
       },
       {
         title: "개방형 API 플러그인",
-        body: "선언적 플러그인 아키텍처로 공식 및 커뮤니티 플러그인을 설치하거나 ZIP/Git으로 임의의 API를 연결합니다.",
+        body: "선언적 플러그인 아키텍처로 공식 및 커뮤니티 플러그인을 설치하거나 JSON/Git으로 임의의 API를 연결합니다.",
       },
     ],
   },
@@ -715,6 +720,7 @@ const translations = {
     donationSubtitle:
       "Si KISS Translator vous est utile, votre soutien aide à poursuivre sa maintenance.",
     donationImageAlt: "Codes QR pour les dons",
+    privacyPolicy: "Politique de confidentialité",
     languageLabel: "Langue",
     themeLight: "Passer au mode clair",
     themeDark: "Passer au mode sombre",
@@ -744,7 +750,7 @@ const translations = {
       "Un tableau de bord compact pour lire, selectionner, ecrire, regarder et brancher vos services de traduction.",
     ecosystemTitle: "Écosystème d'extension ouvert et autonome",
     ecosystemSubtitle:
-      "Services cloud, modeles locaux, hooks d'API, regles partagees et synchronisation privee sans plateforme lourde.",
+      "Services cloud, modeles locaux, configurations d'API déclaratives, regles partagees et synchronisation privee sans plateforme lourde.",
     features: [
       {
         title: "Traduction bilingue de pages",
@@ -767,7 +773,7 @@ const translations = {
         body: "Sous-titres bilingues avec fusion, decoupage de phrases, segmentation IA et styles personnalises.",
       },
       {
-        title: "Hooks d'API personnalisee",
+        title: "Endpoints API flexibles",
         body: "Connectez services classiques, IA, modeles locaux et endpoints personnalises.",
       },
       {
@@ -803,6 +809,7 @@ const translations = {
     donationSubtitle:
       "Wenn KISS Translator Ihnen hilft, unterstützen Sie gerne die weitere Pflege des Projekts.",
     donationImageAlt: "QR-Codes für Spenden",
+    privacyPolicy: "Datenschutzerklärung",
     languageLabel: "Sprache",
     themeLight: "Zum hellen Modus wechseln",
     themeDark: "Zum dunklen Modus wechseln",
@@ -831,7 +838,7 @@ const translations = {
       "Ein kompaktes Dashboard zum Lesen, Auswahlen, Schreiben, Anschauen und Anbinden Ihrer Ubersetzungsdienste.",
     ecosystemTitle: "Offenes und erweiterbares Ökosystem",
     ecosystemSubtitle:
-      "Cloud-Dienste, lokale Modelle, eigene API-Hooks, geteilte Regeln und private Synchronisierung ohne schwere Plattform.",
+      "Cloud-Dienste, lokale Modelle, deklarative API-Konfigurationen, geteilte Regeln und private Synchronisierung ohne schwere Plattform.",
     features: [
       {
         title: "Zweisprachige Seitenubersetzung",
@@ -854,7 +861,7 @@ const translations = {
         body: "Zweisprachige Untertitel mit Zusammenfuhrung, Satztrennung, KI-Segmentierung und eigenen Styles.",
       },
       {
-        title: "Eigene API-Hooks",
+        title: "Flexible API-Endpunkte",
         body: "Verbinden Sie klassische Dienste, KI-Anbieter, lokale Modelle und eigene Endpunkte.",
       },
       {
@@ -879,7 +886,7 @@ const translations = {
       },
       {
         title: "Offene Anbieter-Plugins",
-        body: "Deklarative Plugin-Architektur zur Installation offizieller Plugins oder Einbindung beliebiger APIs über ZIP/Git.",
+        body: "Deklarative Plugin-Architektur zur Installation offizieller Plugins oder Einbindung beliebiger APIs über JSON/Git.",
       },
     ],
   },
@@ -890,6 +897,7 @@ const translations = {
     donationSubtitle:
       "Si KISS Translator te resulta útil, tu apoyo ayuda a mantener el proyecto.",
     donationImageAlt: "Códigos QR para donaciones",
+    privacyPolicy: "Política de privacidad",
     languageLabel: "Idioma",
     themeLight: "Cambiar a modo claro",
     themeDark: "Cambiar a modo oscuro",
@@ -941,7 +949,7 @@ const translations = {
         body: "Subtitulos bilingues con fusion, corte de frases, segmentacion IA y estilos personalizados.",
       },
       {
-        title: "Hooks de API personalizada",
+        title: "Endpoints API flexibles",
         body: "Conecta servicios tradicionales, IA, modelos locales y endpoints personalizados.",
       },
       {
@@ -966,7 +974,7 @@ const translations = {
       },
       {
         title: "Plugins de API abiertos",
-        body: "Arquitectura declarativa para instalar complementos oficiales de la comunidad o conectar cualquier API mediante ZIP/Git.",
+        body: "Arquitectura declarativa para instalar complementos oficiales de la comunidad o conectar cualquier API mediante JSON/Git.",
       },
     ],
   },
@@ -977,6 +985,7 @@ const translations = {
     donationSubtitle:
       "Nếu KISS Translator hữu ích với bạn, hãy ủng hộ để tác giả tiếp tục duy trì dự án!",
     donationImageAlt: "Mã QR ủng hộ",
+    privacyPolicy: "Chính sách quyền riêng tư",
     languageLabel: "Ngôn ngữ",
     themeLight: "Chuyển sang chế độ sáng",
     themeDark: "Chuyển sang chế độ tối",
@@ -1009,7 +1018,7 @@ const translations = {
       "Bảng điều khiển gọn nhẹ để đọc, chọn, viết, xem video và kết nối các dịch vụ dịch thuật bạn ưa dùng.",
     ecosystemTitle: "Hệ sinh thái mở rộng tự chủ",
     ecosystemSubtitle:
-      "Sử dụng dịch vụ đám mây, mô hình cục bộ, hook API tùy chỉnh, quy tắc chia sẻ và đồng bộ riêng tư mà không cần một nền tảng cồng kềnh.",
+      "Sử dụng dịch vụ đám mây, mô hình cục bộ, cấu hình API khai báo, quy tắc chia sẻ và đồng bộ riêng tư mà không cần một nền tảng cồng kềnh.",
     features: [
       {
         title: "Dịch trang web song ngữ",
@@ -1032,7 +1041,7 @@ const translations = {
         body: "Phụ đề song ngữ với tính năng gộp, ngắt câu, phân đoạn bằng AI và kiểu hiển thị tùy chỉnh.",
       },
       {
-        title: "Hook API tùy chỉnh",
+        title: "Cấu hình API linh hoạt",
         body: "Kết nối dịch vụ truyền thống, nhà cung cấp AI, mô hình cục bộ và endpoint tùy chỉnh.",
       },
       {
@@ -1057,7 +1066,7 @@ const translations = {
       },
       {
         title: "Plugin API mở",
-        body: "Kiến trúc plugin khai báo để cài đặt gói chính thức hoặc kết nối bất kỳ API tùy chỉnh nào qua ZIP hoặc Git.",
+        body: "Kiến trúc plugin khai báo để cài đặt gói chính thức hoặc kết nối bất kỳ API tùy chỉnh nào qua JSON hoặc GitHub.",
       },
     ],
   },
@@ -1068,6 +1077,7 @@ const translations = {
     donationSubtitle:
       "Если KISS Translator вам полезен, поддержите дальнейшее развитие и сопровождение проекта.",
     donationImageAlt: "QR-коды для пожертвований",
+    privacyPolicy: "Политика конфиденциальности",
     languageLabel: "Язык",
     themeLight: "Переключить на светлую тему",
     themeDark: "Переключить на тёмную тему",
@@ -1148,7 +1158,7 @@ const translations = {
       },
       {
         title: "Открытые плагины API",
-        body: "Декларативная архитектура плагинов для установки официальных модулей или подключения любых API через ZIP или Git.",
+        body: "Декларативная архитектура плагинов для установки официальных модулей или подключения любых API через JSON или GitHub.",
       },
     ],
   },

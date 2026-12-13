@@ -89,7 +89,6 @@ import ShowMoreButton from "./ShowMoreButton";
 import {
   OPT_TRANS_DEEPLX,
   // OPT_TRANS_OLLAMA,
-  OPT_TRANS_CUSTOMIZE,
   OPT_TRANS_EPHONEAI,
   OPT_TRANS_APIMART,
   OPT_TRANS_BUILTINAI,
@@ -135,6 +134,7 @@ import {
 } from "../../config/prompt";
 import { usePromptList } from "../../hooks/Prompt";
 import ApiProviderIcon from "../../components/ApiProviderIcon";
+import { hasCustomLegacyApiHooks } from "../../apis/legacyHooksCheck";
 import {
   useRevealSearchTarget,
   useSettingsSearchTarget,
@@ -596,8 +596,6 @@ function LegacyApiFields({
     fetchLimit = DEFAULT_FETCH_LIMIT,
     fetchInterval = DEFAULT_FETCH_INTERVAL,
     httpTimeout = DEFAULT_HTTP_TIMEOUT,
-    reqHook = "",
-    resHook = "",
     temperature = 0,
     maxTokens = 20480,
     apiName = "",
@@ -883,9 +881,81 @@ function LegacyApiFields({
     url,
   ]);
 
+  const hasLegacyApiHooks = hasCustomLegacyApiHooks(activeFormData);
+
+  const handleClearLegacyApiHooks = async () => {
+    if (pendingSave.current) return;
+    const previousApi = lastSyncedApiRef.current;
+    const previousHooks = {};
+    if (Object.prototype.hasOwnProperty.call(activeFormData, "reqHook")) {
+      previousHooks.reqHook = activeFormData.reqHook;
+    }
+    if (Object.prototype.hasOwnProperty.call(activeFormData, "resHook")) {
+      previousHooks.resHook = activeFormData.resHook;
+    }
+    const clearedHooks = { reqHook: "", resHook: "" };
+    pendingSave.current = previousApi;
+    setSaving(true);
+    try {
+      await update(clearedHooks);
+      setFormData((prevData) => {
+        if (prevData?.apiSlug && prevData.apiSlug !== apiSlug) {
+          return prevData;
+        }
+        const baseData = prevData?.apiSlug === apiSlug ? prevData : api || {};
+        return { ...baseData, ...clearedHooks };
+      });
+    } catch (error) {
+      // 乐观写入失败回滚时恢复旧 Hook 字段，确保一键清理重试入口与未保存草稿不被破坏
+      setFormData((prevData) => {
+        if (prevData?.apiSlug && prevData.apiSlug !== apiSlug) {
+          return prevData;
+        }
+        const baseData = prevData?.apiSlug === apiSlug ? prevData : api || {};
+        const restored = { ...baseData };
+        for (const key of ["reqHook", "resHook"]) {
+          if (Object.prototype.hasOwnProperty.call(previousHooks, key)) {
+            restored[key] = previousHooks[key];
+          } else {
+            delete restored[key];
+          }
+        }
+        return restored;
+      });
+      showFeedback({
+        title: i18n("plugin_save_failed"),
+        severity: "error",
+        message: error?.message || String(error),
+      });
+    } finally {
+      pendingSave.current = false;
+      setSaving(false);
+    }
+  };
+
   return (
     <Stack spacing={3} useFlexGap>
       <Stack className="kt-service-card kt-service-configuration" spacing={3}>
+        {hasLegacyApiHooks && (
+          <Alert
+            severity="warning"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                disabled={saving}
+                onClick={handleClearLegacyApiHooks}
+              >
+                {i18n("clear_legacy_hooks", "清理旧 Hook 并保存")}
+              </Button>
+            }
+          >
+            {i18n(
+              "legacy_api_hooks_disabled_notice",
+              "该接口仍包含已停用的 reqHook / resHook 脚本配置。系统已暂停调用该接口，请清理旧 Hook 后重试，或改用声明式接口插件。"
+            )}
+          </Alert>
+        )}
         <ServiceFormHeader
           api={activeFormData}
           onChange={(name, value) => handleChange({ target: { name, value } })}
@@ -1157,45 +1227,6 @@ function LegacyApiFields({
           />
         </>
       )} */}
-
-          {apiType === OPT_TRANS_CUSTOMIZE && (
-            <>
-              <CodeField
-                size="small"
-                sx={{ gridColumn: "1 / -1" }}
-                label={"Request Hook"}
-                name="reqHook"
-                value={reqHook}
-                onChange={handleChange}
-                maxRows={10}
-                FormHelperTextProps={{
-                  component: "div",
-                }}
-                helperText={
-                  <Box component="pre" sx={{ overflowX: "auto" }}>
-                    {i18n("request_hook_helper")}
-                  </Box>
-                }
-              />
-              <CodeField
-                size="small"
-                sx={{ gridColumn: "1 / -1" }}
-                label={"Response Hook"}
-                name="resHook"
-                value={resHook}
-                onChange={handleChange}
-                maxRows={10}
-                FormHelperTextProps={{
-                  component: "div",
-                }}
-                helperText={
-                  <Box component="pre" sx={{ overflowX: "auto" }}>
-                    {i18n("response_hook_helper")}
-                  </Box>
-                }
-              />
-            </>
-          )}
 
           {hasBatch && (
             <>
@@ -1664,48 +1695,6 @@ function LegacyApiFields({
                   />
                 </>
               )}
-
-              {sourceType === "network" &&
-                hasTranslation &&
-                apiType !== OPT_TRANS_CUSTOMIZE &&
-                apiType !== OPT_TRANS_BUILTINAI && (
-                  <>
-                    <CodeField
-                      size="small"
-                      sx={{ gridColumn: "1 / -1" }}
-                      label={"Request Hook"}
-                      name="reqHook"
-                      value={reqHook}
-                      onChange={handleChange}
-                      maxRows={10}
-                      FormHelperTextProps={{
-                        component: "div",
-                      }}
-                      helperText={
-                        <Box component="pre" sx={{ overflowX: "auto" }}>
-                          {i18n("request_hook_helper")}
-                        </Box>
-                      }
-                    />
-                    <CodeField
-                      size="small"
-                      sx={{ gridColumn: "1 / -1" }}
-                      label={"Response Hook"}
-                      name="resHook"
-                      value={resHook}
-                      onChange={handleChange}
-                      maxRows={10}
-                      FormHelperTextProps={{
-                        component: "div",
-                      }}
-                      helperText={
-                        <Box component="pre" sx={{ overflowX: "auto" }}>
-                          {i18n("response_hook_helper")}
-                        </Box>
-                      }
-                    />
-                  </>
-                )}
             </>
           )}
         </Box>

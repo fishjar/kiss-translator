@@ -275,7 +275,6 @@ function RuleFields({ rule, rules, setShow, setKeyword, draftId }) {
     selectStyle = "", // 针对特定选择器的样式
     parentStyle = "", // 针对选择器父元素的样式
     grandStyle = "", // 针对选择器祖父元素的样式
-    injectJs = "", // 页面注入 JS 脚本
     injectCss = "", // 页面注入 CSS 样式
     fromLang, // 源语言
     toLang, // 目标语言
@@ -300,8 +299,6 @@ function RuleFields({ rule, rules, setShow, setKeyword, draftId }) {
     // skipLangs = [],
     // fixerSelector = "",
     // fixerFunc = "-",
-    transStartHook = "", // 翻译开始前的钩子函数
-    transEndHook = "", // 翻译结束后的钩子函数
     // transRemoveHook = "",
     splitParagraph = OPT_SPLIT_PARAGRAPH_DISABLE, // 段落切分策略
     splitLength = 0, // 段落切分最大长度
@@ -444,9 +441,76 @@ function RuleFields({ rule, rules, setShow, setKeyword, draftId }) {
       ),
     },
   };
+  const hasBlockingLegacyHook = Boolean(
+    typeof formValues.transStartHook === "string" &&
+      formValues.transStartHook.trim()
+  );
+  const hasIgnoredLegacyHooks = Boolean(
+    (typeof formValues.transEndHook === "string" &&
+      formValues.transEndHook.trim()) ||
+      (typeof formValues.injectJs === "string" && formValues.injectJs.trim())
+  );
+  const hasLegacyHooks = hasBlockingLegacyHook || hasIgnoredLegacyHooks;
+
+  const handleClearLegacyHooks = async () => {
+    if (disabled || savingRef.current) return;
+    const clearedHooks = {
+      transStartHook: "",
+      transEndHook: "",
+      injectJs: "",
+    };
+    if (!editMode) {
+      setFormValues((prev) => ({ ...prev, ...clearedHooks }));
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      // 仅清理并写入三个旧 Hook 字段，避免绕过正常表单校验将未保存的非法草稿写入存储
+      await rules.put(rule.pattern, clearedHooks);
+      lastSyncedValuesRef.current = {
+        ...lastSyncedValuesRef.current,
+        ...clearedHooks,
+      };
+      setInitialFormValues((prev) => ({ ...prev, ...clearedHooks }));
+      setFormValues((prev) => ({ ...prev, ...clearedHooks }));
+    } catch (error) {
+      logger.child("options").error("clear legacy rule hooks", error);
+      alert.error(error?.message || String(error));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
   return (
     <form onSubmit={handleSubmit}>
       <Stack spacing={2}>
+        {hasLegacyHooks && (
+          <Alert
+            severity={hasBlockingLegacyHook ? "warning" : "info"}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                disabled={disabled}
+                onClick={handleClearLegacyHooks}
+              >
+                {i18n("clear_legacy_hooks", "清理旧 Hook 并保存")}
+              </Button>
+            }
+          >
+            {hasBlockingLegacyHook
+              ? i18n(
+                  "legacy_rule_hooks_disabled_notice",
+                  "该规则仍包含已停用的自定义脚本 Hook（transStartHook）。为防止误发至非预期服务，系统已暂停该规则翻译，请核对翻译服务并清理旧 Hook。"
+                )
+              : i18n(
+                  "legacy_rule_hooks_ignored_notice",
+                  "该规则仍包含已停用的自定义脚本 Hook（transEndHook / injectJs）。运行时已忽略这些旧脚本（不影响当前翻译），建议点击右侧按钮清理。"
+                )}
+          </Alert>
+        )}
         {/* 规则匹配模式输入框（如域名或通配符 '*'） */}
         <CodeField
           {...(rule?.pattern === "*" ? lockedFieldProps : {})}
@@ -1069,29 +1133,6 @@ function RuleFields({ rule, rules, setShow, setKeyword, draftId }) {
               maxRows={10}
             />
 
-            {/* 翻译开始回调脚本配置 */}
-            <CodeField
-              size="small"
-              label={i18n("translate_start_hook")}
-              helperText={i18n("translate_start_hook_helper")}
-              name="transStartHook"
-              value={transStartHook}
-              disabled={disabled}
-              onChange={handleChange}
-              maxRows={10}
-            />
-            {/* 翻译结束回调脚本配置 */}
-            <CodeField
-              size="small"
-              label={i18n("translate_end_hook")}
-              helperText={i18n("translate_end_hook_helper")}
-              name="transEndHook"
-              value={transEndHook}
-              disabled={disabled}
-              onChange={handleChange}
-              maxRows={10}
-            />
-
             {/* 页面注入的 CSS 样式代码 */}
             <CodeField
               size="small"
@@ -1099,17 +1140,6 @@ function RuleFields({ rule, rules, setShow, setKeyword, draftId }) {
               helperText={i18n("inject_css_helper")}
               name="injectCss"
               value={injectCss}
-              disabled={disabled}
-              onChange={handleChange}
-              maxRows={10}
-            />
-            {/* 页面注入的 JS 脚本代码 */}
-            <CodeField
-              size="small"
-              label={i18n("inject_js")}
-              helperText={i18n("inject_js_helper")}
-              name="injectJs"
-              value={injectJs}
               disabled={disabled}
               onChange={handleChange}
               maxRows={10}

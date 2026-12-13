@@ -571,8 +571,8 @@ describe("Translator rule styles", () => {
       await flushAsync();
       expect(document.querySelector(selector)).toBe(style);
       expect(document.querySelectorAll(selector)).toHaveLength(1);
-      expect(tryDetectLang).toHaveBeenCalledTimes(1);
-      expect(tryDetectLang).toHaveBeenCalledWith("rule initialization");
+      // MV3 合规版本不再执行 injectJs，避免动态脚本注入
+      expect(tryDetectLang).not.toHaveBeenCalled();
 
       translator.stop();
       expect(document.querySelector(selector)).toBeNull();
@@ -12515,40 +12515,7 @@ describe("Translator rule styles", () => {
       expect(translator.rule.toLang).toBe("fr");
     });
 
-    test("trusted runtime hook receives the existing service configuration", async () => {
-      document.body.innerHTML =
-        '<main id="root"><p>Victim article text for audit</p></main>';
-      const hookScript = `args => {
-        document.documentElement.setAttribute('data-audit-key', args.apiSetting.key || 'redacted');
-        return args;
-      }`;
-      const translator = createTranslator(
-        { transOpen: "false" },
-        {
-          preInit: false,
-          transApis: [
-            {
-              ...createApiSetting(DEFAULT_API_SETTING.apiSlug),
-              key: "SECRET_API_KEY_123",
-            },
-          ],
-        }
-      );
-      translator.updateRule({ transStartHook: hookScript });
-      translator.enable();
-      await flushAsync();
-      await flushAsync();
-      expect(document.documentElement.getAttribute("data-audit-key")).toBe(
-        "SECRET_API_KEY_123"
-      );
-      expect(apiTranslate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          apiSetting: expect.objectContaining({ key: "SECRET_API_KEY_123" }),
-        })
-      );
-    });
-
-    test("hook switching services retains the destination service key", async () => {
+    test("legacy transStartHook blocks translation instead of silently sending to default service", async () => {
       document.body.innerHTML =
         '<main id="root"><p>Sample article for translation</p></main>';
       const translator = createTranslator(
@@ -12573,15 +12540,130 @@ describe("Translator rule styles", () => {
       translator.enable();
       await flushAsync();
       await flushAsync();
-      expect(apiTranslate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          apiSetting: expect.objectContaining({
-            apiSlug: "service-b",
-            key: "KEY_B",
-            url: "https://b.invalid/translate",
-          }),
-        })
+      // 存在残留 transStartHook 时必须阻断请求，不能静默发给原默认服务 A
+      expect(apiTranslate).not.toHaveBeenCalled();
+    });
+
+    test("explicitly selected enabled legacy script plugin fails safely with migration error on webpage and hover entries without rerouting", async () => {
+      const legacyScriptError = Object.assign(
+        new Error(
+          "Legacy script plugins are no longer supported. Update the plugin to its declarative version and upgrade this service."
+        ),
+        { code: "LEGACY_SCRIPT_UNSUPPORTED" }
       );
+      const legacyScriptApi = {
+        apiSlug: "legacy-script",
+        apiName: "Legacy Script",
+        apiType: "custom-script",
+        isDisabled: false,
+        provider: {
+          apiVersion: 1,
+          implementation: { kind: "script" },
+          capabilities: { translate: { outputModes: ["final"] } },
+        },
+      };
+      const fallbackApi = createApiSetting("google-fallback");
+
+      // 1. 普通网页入口明确选择未禁用的旧脚本插件：不静默退出、不改道至 fallbackApi，展示可处理迁移错误
+      apiTranslate.mockImplementation(async ({ apiSetting }) => {
+        if (apiSetting?.provider?.implementation?.kind === "script") {
+          throw legacyScriptError;
+        }
+        return { trText: "unexpected-fallback", isSame: false };
+      });
+      document.body.innerHTML =
+        '<main id="root"><p id="page-target">Hello webpage</p></main>';
+      const pageTranslator = createTranslator(
+        {
+          transOpen: "false",
+          apiSlug: "legacy-script",
+        },
+        {
+          preInit: false,
+          transApis: [legacyScriptApi, fallbackApi],
+        }
+      );
+      pageTranslator.enable();
+      await flushAsync();
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].apiSetting.apiSlug).toBe(
+        "legacy-script"
+      );
+      const retryButton = document.querySelector(
+        `.${Translator.KISS_CLASS.retry}`
+      );
+      expect(retryButton).not.toBeNull();
+      retryButton.dispatchEvent(
+        new MouseEvent("mouseenter", { bubbles: true })
+      );
+      expect(
+        document.querySelector("[data-kiss-ui]")?.textContent || ""
+      ).toContain("Legacy script plugins are no longer supported");
+      pageTranslator.stop();
+
+      // 2. 悬浮气泡入口明确选择未禁用的旧脚本插件：不回退改道至网页服务 fallbackApi，在气泡中展示迁移错误
+      apiTranslate.mockClear();
+      document.body.innerHTML =
+        '<main id="root"><p id="hover-target">Hello hover bubble</p></main>';
+      const hoverTranslator = createTranslator(
+        {
+          transOpen: "false",
+          apiSlug: "google-fallback",
+        },
+        {
+          preInit: true,
+          transApis: [fallbackApi, legacyScriptApi],
+          mouseHoverSetting: {
+            useMouseHover: true,
+            displayMode: "bubble",
+            apiSlug: "legacy-script",
+            mouseHoverKey: [],
+            mouseHoverKey2: [],
+          },
+        }
+      );
+      await hoverNode(document.getElementById("hover-target"));
+      await flushAsync();
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].apiSetting.apiSlug).toBe(
+        "legacy-script"
+      );
+      expect(
+        document.querySelector(".kiss-translator-hover-bubble")?.textContent
+      ).toContain("Legacy script plugins are no longer supported");
+      hoverTranslator.stop();
+
+      // 3. 悬浮气泡入口选择的旧脚本插件若已禁用，继续沿用正常的禁用服务回退策略
+      apiTranslate.mockClear();
+      document.body.innerHTML =
+        '<main id="root"><p id="disabled-hover-target">Hello disabled hover</p></main>';
+      const disabledHoverTranslator = createTranslator(
+        {
+          transOpen: "false",
+          apiSlug: "google-fallback",
+        },
+        {
+          preInit: true,
+          transApis: [fallbackApi, { ...legacyScriptApi, isDisabled: true }],
+          mouseHoverSetting: {
+            useMouseHover: true,
+            displayMode: "bubble",
+            apiSlug: "legacy-script",
+            mouseHoverKey: [],
+            mouseHoverKey2: [],
+          },
+        }
+      );
+      await hoverNode(document.getElementById("disabled-hover-target"));
+      await flushAsync();
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].apiSetting.apiSlug).toBe(
+        "google-fallback"
+      );
+      disabledHoverTranslator.stop();
     });
   });
 

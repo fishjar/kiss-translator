@@ -415,41 +415,24 @@ describe.each([
     expect(JSON.stringify(messages.at(-1))).toContain("Source");
   });
 
-  test("hook-returned empty conversation preserves INVALID_INPUT", async () => {
+  test("legacy reqHook is rejected with LEGACY_HOOK_UNSUPPORTED", async () => {
     await expect(
       genTransReq({
         ...options,
         nobatchUserPrompt: "{{text}}",
         reqHook: `(args, req) => ({ ...req, body: { ...req.body, ${field}: [] } })`,
       })
-    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    ).rejects.toMatchObject({ code: "LEGACY_HOOK_UNSUPPORTED" });
   });
 
-  test("hook exceptions retain their wrapper", async () => {
-    await expect(
-      genTransReq({
-        ...options,
-        nobatchUserPrompt: "{{text}}",
-        reqHook: '() => { throw new Error("hook failed"); }',
-      })
-    ).rejects.toThrow("Request hook error: hook failed");
+  test("explicit customBody input is validated after history is excluded", async () => {
+    const body = { [field]: [previous] };
+    const [, init] = await genTransReq({
+      ...options,
+      customBody: JSON.stringify(body),
+    });
+    expect(JSON.parse(init.body)[field]).toEqual([previous]);
   });
-
-  test.each(["customBody", "reqHook"])(
-    "explicit %s input is validated after history is excluded",
-    async (override) => {
-      const body = { [field]: [previous] };
-      const [, init] = await genTransReq({
-        ...options,
-        ...(override === "customBody"
-          ? { customBody: JSON.stringify(body) }
-          : {
-              reqHook: `(args, req) => ({ ...req, body: { ...req.body, ...${JSON.stringify(body)} } })`,
-            }),
-      });
-      expect(JSON.parse(init.body)[field]).toEqual([previous]);
-    }
-  );
 });
 
 test.each([

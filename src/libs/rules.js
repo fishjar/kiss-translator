@@ -251,10 +251,16 @@ export const deriveRuleContext = (
       : activePersonalRule;
 
   const candidate = findMatchingRule(subRules, href);
-  const matchedSubRule =
+  const rawSubRule =
     candidate && !disabledPatterns.includes(candidate.pattern)
       ? candidate
       : null;
+  // 订阅规则在进入合并前剔除已停用的旧脚本字段（涵盖旧缓存），避免阻断个人规则翻译
+  const matchedSubRule = rawSubRule
+    ? (({ transStartHook, transEndHook, injectJs, ...rest }) => rest)(
+        rawSubRule
+      )
+    : null;
 
   // Apply global, subscribed and personal rules in increasing priority.
   const inherited = mergeRules(globalRule, matchedSubRule);

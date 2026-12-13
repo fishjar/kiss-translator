@@ -1243,7 +1243,7 @@ describe("pipelineCore", () => {
               outputModes: ["complete"],
             },
           },
-          implementation: { kind: "script" },
+          implementation: { kind: "declarative" },
         },
       };
       const result = await executeImagePipeline({
@@ -1316,7 +1316,7 @@ describe("pipelineCore", () => {
               outputModes: ["complete"],
             },
           },
-          implementation: { kind: "script" },
+          implementation: { kind: "declarative" },
         },
       };
       invokeBackgroundPlugin.mockReturnValueOnce({

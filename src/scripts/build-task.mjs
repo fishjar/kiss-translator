@@ -1,6 +1,7 @@
 import { argv, quote, $, ProcessOutput, fs, path, chalk } from "zx";
 import { ensureLocalAi } from "./local-ai-cache.mjs";
 import { copySubtitleSamplesToWeb } from "./subtitle-samples.mjs";
+import { generatePrivacyContent } from "./gen-privacy-html.mjs";
 
 // 在 Windows 上使用 cmd.exe，避免 zx 默认使用 WSL bash 导致 node not found
 if (process.platform === "win32") {
@@ -71,6 +72,10 @@ try {
     ]
       .filter(Boolean)
       .join(" ");
+
+    if (target === "homepage") {
+      await generatePrivacyContent();
+    }
 
     console.log(chalk.gray(`Running react-app-rewired build...`));
     await $({ stdio: "inherit" })`react-app-rewired build`;
@@ -247,6 +252,7 @@ try {
       "api",
     ])
       await fs.remove(inDest(name));
+    await fs.copy(inDest("index.html"), inDest("privacy.html"));
   }
   if (target === "web") {
     await $({
@@ -256,6 +262,7 @@ try {
     for (const name of [
       "index.html",
       "file-translate.html",
+      "privacy.html",
       "404.html",
       "robots.txt",
       "sitemap.xml",

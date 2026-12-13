@@ -159,20 +159,12 @@ test("the documented hook overrides a session while preserving auth, prompts and
     useStream: true,
     customHeader: JSON.stringify({ "X-OpenCode-Session": "old-session" }),
   };
-  const [url, original, userMsg] = await request(options);
-  const [hookUrl, hooked, hookUserMsg] = await request({
-    ...options,
-    reqHook: hook,
-  });
-  expect(hookUrl).toBe(url);
-  expect(hooked.body).toBe(original.body);
-  expect(hooked.method).toBe(original.method);
-  expect(hookUserMsg).toEqual(userMsg);
-  expect(hooked.headers.Authorization).toBe(original.headers.Authorization);
-  expect(hooked.headers[sessionHeader]).toBe(
-    "8fd946a1-bb92-4aa6-9766-724c9e435832"
-  );
-  expect(hooked.headers).not.toHaveProperty("X-OpenCode-Session");
+  await expect(
+    request({
+      ...options,
+      reqHook: hook,
+    })
+  ).rejects.toMatchObject({ code: "LEGACY_HOOK_UNSUPPORTED" });
 });
 
 test("stream fallback preserves the session sent by the streaming request", async () => {

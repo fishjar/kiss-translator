@@ -305,7 +305,7 @@ test("external ASR runs in the privileged host and holds the slot until its requ
   );
   const external = {
     ...service,
-    provider: { ...service.provider, implementation: { kind: "script" } },
+    provider: { ...service.provider, implementation: { kind: "declarative" } },
   };
   const task = transcribeAudioChunk(external, chunk, {
     signal: controller.signal,

@@ -73,7 +73,7 @@ flowchart TD
     Scene --> Invoke --> Registry
 
     Registry --> Builtin["内置服务插件<br/>src/builtin-plugins/"]
-    Registry --> External["外部接口插件<br/>src/providers/declarative.js<br/>src/providers/scriptWorker.js"]
+    Registry --> External["外部声明式插件<br/>src/providers/declarative.js<br/>src/providers/protocols/"]
     Registry --> Local["端侧 Local AI<br/>src/libs/localAiBackground.js"]
 
     External --> NetGuard["网络白名单与本机授权<br/>src/providers/packageNetwork.js<br/>src/providers/originRules.js"]
@@ -82,7 +82,7 @@ flowchart TD
 - **核心模块与职责**：
   - `src/providers/registry.js` / `capabilities.js` / `sceneInvocation.js`：统一注册表、能力声明（翻译、词典、字幕断句、视觉解析、ASR、TTS 等）与场景调用入口。
   - `src/providers/defaultPrompts.js` / `sdk/template.js`：提示词占位符展开与空模板回退（契约见 [prompt-template-contract.md](contracts/prompt-template-contract.md)）。
-  - `src/providers/packageStore.js` / `packageNetwork.js` / `scriptWorker.js`：外部插件安装、声明式规则（`http` / `protocol`）与独立 Worker 脚本执行；网络请求受插件声明的域名白名单限制，授权状态仅存本机。
+  - `src/providers/packageStore.js` / `packageNetwork.js` / `declarative.js`：外部纯声明式单文件 `manifest.json` 插件安装与规则执行（`http` / `protocol` + 内置固定协议驱动，零外部可执行脚本）；网络请求受插件声明的域名白名单限制，授权状态仅存本机。
   - `src/builtin-plugins/`：内置云端服务（OpenAI、Gemini、Claude、DeepSeek、Google、Microsoft、DeepL、Ollama、Qwen-MT 等）的标准适配器。
   - **仓库边界**：官方外部插件源码与目录索引维护在独立仓库 `fishjar/kiss-translator-plugins`，本仓库仅维护宿主运行时、SDK 与通用测试样例。
 
