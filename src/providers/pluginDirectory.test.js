@@ -299,6 +299,8 @@ test("community metadata reads one default-branch manifest and caches only its d
     })
   );
   const summary = {
+    id: manifest.id,
+    apiVersion: manifest.apiVersion,
     name: manifest.name,
     version: manifest.version,
     description: "Plugin description",
@@ -321,7 +323,7 @@ test("community metadata reads one default-branch manifest and caches only its d
   expect(
     JSON.parse(
       localStorage.getItem(
-        "kiss-plugin-directory-v1:community:manifest:v2:author/plugin"
+        "kiss-plugin-directory-v1:community:manifest:v3:author/plugin"
       )
     ).data
   ).toEqual(summary);

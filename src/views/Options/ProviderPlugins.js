@@ -431,22 +431,50 @@ export default function ProviderPlugins() {
       </Button>
     );
   };
-  const pluginVersionBadges = (id, version, entries, installedFreeTier) => {
-    const update = entries.find(
-      (entry) =>
-        entry.id === id &&
-        !pluginCompatibilityError(entry) &&
-        newerPluginVersion(entry.version, version)
-    );
+  const pluginVersionBadges = (
+    id,
+    version,
+    entries,
+    installedFreeTier,
+    communityUpdate = null,
+    legacyScript = false
+  ) => {
+    const update =
+      entries.find(
+        (entry) =>
+          entry.id === id &&
+          !pluginCompatibilityError(entry) &&
+          newerPluginVersion(entry.version, version)
+      ) || communityUpdate;
+    // 合并更新与停用状态标签：旧版已停用优先展示；可更新统一蓝色并附版本号，仅不可更新时展示橙色
+    const statusChip = legacyScript
+      ? update
+        ? {
+            color: "info",
+            label: `${i18n("plugin_legacy_script_needs_update", "已停用，需更新")} · ${update.version}`,
+          }
+        : {
+            color: "warning",
+            label: i18n(
+              "plugin_legacy_script_awaiting_author",
+              "已停用，待升级"
+            ),
+          }
+      : update
+        ? {
+            color: "info",
+            label: `${i18n("plugin_directory_update_available")} · ${update.version}`,
+          }
+        : null;
     return (
       <>
-        {update && (
+        {statusChip && (
           <Chip
             component="span"
             size="small"
-            color="info"
+            color={statusChip.color}
             sx={{ ml: 1, verticalAlign: "middle" }}
-            label={`${i18n("plugin_directory_update_available")} · ${update.version}`}
+            label={statusChip.label}
           />
         )}
         <PluginFreeBadge freeTier={update?.freeTier ?? installedFreeTier} />
@@ -465,7 +493,8 @@ export default function ProviderPlugins() {
     return (
       <>
         {!(
-          source?.url === `${OFFICIAL_BASE}${id}/${version}.json` &&
+          (source?.url === `${OFFICIAL_BASE}${id}/${version}.json` ||
+            source?.url === `${OFFICIAL_BASE}${id}/${version}.zip`) &&
           source?.archiveSha256
         ) && (
           <Chip
@@ -477,7 +506,19 @@ export default function ProviderPlugins() {
       </>
     );
   };
-  const renderInstalled = (entries, official) => {
+  const renderInstalled = (entries, official, communityMetadata = {}) => {
+    const communityUpdateOf = (id, version, source) => {
+      const meta =
+        source?.kind === "github" && source?.repoUrl
+          ? communityMetadata[source.repoUrl.toLowerCase()]
+          : null;
+      return meta &&
+        meta.id === id &&
+        !pluginCompatibilityError(meta) &&
+        newerPluginVersion(meta.version, version)
+        ? meta
+        : null;
+    };
     const installedPackages = packages.filter(
       (pack) => isOfficial(pack.id, pack.source, entries) === official
     );
@@ -644,80 +685,195 @@ export default function ProviderPlugins() {
             )}
           </Alert>
         )}
-        {installedPackages.map((pack) => (
-          <Accordion key={pack.id} disableGutters sx={{ minWidth: 0 }}>
-            <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-              <Stack
-                direction="row"
-                spacing={1.5}
-                useFlexGap
-                flexWrap="wrap"
-                alignItems="center"
-                sx={{ minWidth: 0, width: "100%" }}
-              >
-                <ApiProviderIcon
-                  apiType="Plugin"
-                  size={36}
-                  imageSize={28}
-                  provider={{
-                    source: {
-                      external: true,
-                      pluginId: pack.id,
-                      version: pack.manifest.version,
-                    },
-                  }}
-                />
-                <Typography
-                  sx={{ flex: 1, minWidth: 160, overflowWrap: "anywhere" }}
+        {installedPackages.map((pack) => {
+          const communityUpdate = communityUpdateOf(
+            pack.id,
+            pack.manifest.version,
+            pack.source
+          );
+          const hasRemoteUpdate = Boolean(
+            entries.some(
+              (entry) =>
+                entry.id === pack.id &&
+                !pluginCompatibilityError(entry) &&
+                newerPluginVersion(entry.version, pack.manifest.version)
+            ) || communityUpdate
+          );
+          return (
+            <Accordion key={pack.id} disableGutters sx={{ minWidth: 0 }}>
+              <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                <Stack
+                  direction="row"
+                  spacing={1.5}
+                  useFlexGap
+                  flexWrap="wrap"
+                  alignItems="center"
+                  sx={{ minWidth: 0, width: "100%" }}
                 >
-                  {providerText(pack.manifest.name, pack.manifest.nameI18n)} ·{" "}
-                  {pack.manifest.version}
-                  {pluginVersionBadges(
+                  <ApiProviderIcon
+                    apiType="Plugin"
+                    size={36}
+                    imageSize={28}
+                    provider={{
+                      source: {
+                        external: true,
+                        pluginId: pack.id,
+                        version: pack.manifest.version,
+                      },
+                    }}
+                  />
+                  <Typography
+                    sx={{ flex: 1, minWidth: 160, overflowWrap: "anywhere" }}
+                  >
+                    {providerText(pack.manifest.name, pack.manifest.nameI18n)} ·{" "}
+                    {pack.manifest.version}
+                    {pluginVersionBadges(
+                      pack.id,
+                      pack.manifest.version,
+                      entries,
+                      pack.manifest.freeTier,
+                      communityUpdate,
+                      hasLegacyScriptService(pack.manifest)
+                    )}
+                  </Typography>
+                  {directoryStatus(
                     pack.id,
                     pack.manifest.version,
-                    entries,
-                    pack.manifest.freeTier
+                    pack.source,
+                    entries
                   )}
-                </Typography>
-                {directoryStatus(
-                  pack.id,
-                  pack.manifest.version,
-                  pack.source,
-                  entries
-                )}
-                {hasLegacyScriptService(pack.manifest) && (
                   <Chip
                     size="small"
-                    color="warning"
-                    label={i18n(
-                      "plugin_legacy_script_needs_update",
-                      "旧版脚本已停用，请更新"
+                    label={i18n("plugin_installed_apis").replace(
+                      "{0}",
+                      () => pack.manifest.services.length
                     )}
                   />
-                )}
-                <Chip
-                  size="small"
-                  label={i18n("plugin_installed_apis").replace(
-                    "{0}",
-                    () => pack.manifest.services.length
+                </Stack>
+              </AccordionSummary>
+              <AccordionDetails
+                sx={{
+                  minWidth: 0,
+                  pt: 1,
+                  pb: 2,
+                  "& .MuiTypography-root": { overflowWrap: "anywhere" },
+                }}
+              >
+                <Stack spacing={2}>
+                  {/* 仅在检测到可用新版本时在顶部警告条上方展示“更新插件 · 版本号”按钮，与官方插件保持一致 */}
+                  {(() => {
+                    const officialBtn = officialAction(
+                      pack.id,
+                      pack.manifest.version,
+                      entries
+                    );
+                    if (officialBtn) return officialBtn;
+                    if (entries.some((entry) => entry.id === pack.id))
+                      return null;
+                    if (communityUpdate) {
+                      return (
+                        <Button
+                          disabled={busy}
+                          onClick={() =>
+                            install(
+                              (signal) =>
+                                downloadProviderSource(pack.source, undefined, {
+                                  signal,
+                                }),
+                              undefined,
+                              pack
+                            )
+                          }
+                        >
+                          {i18n("plugin_update_plugin")} ·{" "}
+                          {communityUpdate.version}
+                        </Button>
+                      );
+                    }
+                    if (
+                      hasLegacyScriptService(pack.manifest) &&
+                      !["github", "json"].includes(pack.source?.kind)
+                    ) {
+                      return (
+                        <LocalPackageInput
+                          disabled={busy}
+                          onRead={(read) => install(read, undefined, pack)}
+                        >
+                          {i18n("plugin_choose_update_json", "选择新版 JSON")}
+                        </LocalPackageInput>
+                      );
+                    }
+                    return null;
+                  })()}
+                  {hasLegacyScriptService(pack.manifest) && (
+                    <Alert severity="warning">
+                      {hasRemoteUpdate
+                        ? i18n(
+                            "plugin_legacy_script_upgrade_notice",
+                            "该插件包含旧版脚本服务，已无法继续运行。请点击「更新插件」（或在下方点击「选择新版 JSON」导入声明式版本），然后到「服务配置」中升级已有实例。"
+                          )
+                        : i18n(
+                            "plugin_legacy_script_awaiting_author_notice",
+                            "该插件包含旧版脚本服务，已无法继续运行。暂未检测到已适配的声明式新版本，需要等待插件作者升级后才能继续使用（或手动导入新版声明式 JSON）。"
+                          )}
+                    </Alert>
                   )}
-                />
-              </Stack>
-            </AccordionSummary>
-            <AccordionDetails
-              sx={{
-                minWidth: 0,
-                pt: 1,
-                pb: 2,
-                "& .MuiTypography-root": { overflowWrap: "anywhere" },
-              }}
-            >
-              <Stack spacing={2}>
-                {/* 官方插件与旧版外部插件统一在顶部警告条上方展示同款更新按钮 */}
-                {officialAction(pack.id, pack.manifest.version, entries) ||
-                  (hasLegacyScriptService(pack.manifest) &&
-                    !entries.some((entry) => entry.id === pack.id) &&
-                    (["github", "json"].includes(pack.source?.kind) ? (
+                  {pluginCompatibilityError(pack.manifest) && (
+                    <Alert severity="warning">
+                      {pluginCompatibilityError(pack.manifest).message}
+                    </Alert>
+                  )}
+                  <PluginDescription
+                    variant="body1"
+                    description={providerText(
+                      pack.manifest.description || "",
+                      pack.manifest.descriptionI18n
+                    )}
+                  />
+                  <Stack
+                    useFlexGap
+                    spacing={1}
+                    sx={{
+                      bgcolor: "action.hover",
+                      p: 2,
+                      borderRadius: 2,
+                      minWidth: 0,
+                    }}
+                  >
+                    <Typography>
+                      {i18n("plugin_plugin_id")}
+                      {pack.id} · API：{pack.manifest.apiVersion}
+                    </Typography>
+                    <Typography>
+                      {i18n("plugin_source")}
+                      {sourceLabel(pack.source, i18n)}
+                    </Typography>
+                    {pack.source?.commitSha && (
+                      <Typography sx={{ overflowWrap: "anywhere" }}>
+                        {i18n("plugin_github_commit")}
+                        {pack.source.commitSha}
+                      </Typography>
+                    )}
+                    <PluginNetworkDetails
+                      summary={summarizePackageNetwork(
+                        packageDefinitions(pack)
+                      )}
+                    />
+                    <Typography>
+                      {i18n("plugin_linked_service_instances")}
+                      {
+                        (setting.transApis || []).filter(
+                          (api) => api.provider?.source?.pluginId === pack.id
+                        ).length
+                      }
+                    </Typography>
+                  </Stack>
+                  <PluginServicesTable services={pack.manifest.services} />
+                  <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+                    {entries.some((entry) => entry.id === pack.id) ? null : [
+                        "github",
+                        "json",
+                      ].includes(pack.source?.kind) ? (
                       <Button
                         disabled={busy}
                         onClick={() =>
@@ -740,139 +896,55 @@ export default function ProviderPlugins() {
                       >
                         {i18n("plugin_choose_update_json", "选择新版 JSON")}
                       </LocalPackageInput>
-                    )))}
-                {hasLegacyScriptService(pack.manifest) && (
-                  <Alert severity="warning">
-                    {i18n(
-                      "plugin_legacy_script_upgrade_notice",
-                      "该插件包含旧版脚本服务，已无法继续运行。请点击「更新插件」（或在下方点击「选择新版 JSON」导入声明式版本），然后到「服务配置」中升级已有实例。"
                     )}
-                  </Alert>
-                )}
-                {pluginCompatibilityError(pack.manifest) && (
-                  <Alert severity="warning">
-                    {pluginCompatibilityError(pack.manifest).message}
-                  </Alert>
-                )}
-                <PluginDescription
-                  variant="body1"
-                  description={providerText(
-                    pack.manifest.description || "",
-                    pack.manifest.descriptionI18n
-                  )}
-                />
-                <Stack
-                  useFlexGap
-                  spacing={1}
-                  sx={{
-                    bgcolor: "action.hover",
-                    p: 2,
-                    borderRadius: 2,
-                    minWidth: 0,
-                  }}
-                >
-                  <Typography>
-                    {i18n("plugin_plugin_id")}
-                    {pack.id} · API：{pack.manifest.apiVersion}
-                  </Typography>
-                  <Typography>
-                    {i18n("plugin_source")}
-                    {sourceLabel(pack.source, i18n)}
-                  </Typography>
-                  {pack.source?.commitSha && (
-                    <Typography sx={{ overflowWrap: "anywhere" }}>
-                      {i18n("plugin_github_commit")}
-                      {pack.source.commitSha}
-                    </Typography>
-                  )}
-                  <PluginNetworkDetails
-                    summary={summarizePackageNetwork(packageDefinitions(pack))}
-                  />
-                  <Typography>
-                    {i18n("plugin_linked_service_instances")}
-                    {
-                      (setting.transApis || []).filter(
-                        (api) => api.provider?.source?.pluginId === pack.id
-                      ).length
-                    }
-                  </Typography>
-                </Stack>
-                <PluginServicesTable services={pack.manifest.services} />
-                <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-                  {entries.some((entry) => entry.id === pack.id) ? null : [
-                      "github",
-                      "json",
-                    ].includes(pack.source?.kind) ? (
                     <Button
                       disabled={busy}
-                      onClick={() =>
-                        install(
-                          (signal) =>
-                            downloadProviderSource(pack.source, undefined, {
-                              signal,
-                            }),
-                          undefined,
-                          pack
-                        )
-                      }
-                    >
-                      {i18n("plugin_update_plugin")}
-                    </Button>
-                  ) : (
-                    <LocalPackageInput
-                      disabled={busy}
-                      onRead={(read) => install(read, undefined, pack)}
-                    >
-                      {i18n("plugin_choose_update_json", "选择新版 JSON")}
-                    </LocalPackageInput>
-                  )}
-                  <Button
-                    disabled={busy}
-                    color="error"
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const count = (setting.transApis || []).filter(
-                          (api) => api.provider?.source?.pluginId === pack.id
-                        ).length;
-                        if (
-                          !(await confirm({
-                            title: i18n("plugin_uninstall_plugin"),
-                            message: i18n(
-                              "plugin_uninstall_and_remove_its_synced_index_existing_instances_and_their_sna"
-                            )
-                              .replace("{0}", () =>
-                                providerText(
-                                  pack.manifest.name,
-                                  pack.manifest.nameI18n
-                                )
+                      color="error"
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const count = (setting.transApis || []).filter(
+                            (api) => api.provider?.source?.pluginId === pack.id
+                          ).length;
+                          if (
+                            !(await confirm({
+                              title: i18n("plugin_uninstall_plugin"),
+                              message: i18n(
+                                "plugin_uninstall_and_remove_its_synced_index_existing_instances_and_their_sna"
                               )
-                              .replace("{1}", () => count),
-                          }))
-                        )
-                          return;
-                        await removeProviderPackage(pack.id);
-                        await updateSetting((previous) => ({
-                          ...previous,
-                          providerPlugins: (
-                            previous.providerPlugins || []
-                          ).filter((index) => index.pluginId !== pack.id),
-                        }));
-                        setPackages(await listProviderPackages());
-                      } catch (err) {
-                        setError(err.message);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    {i18n("plugin_uninstall_plugin")}
-                  </Button>
+                                .replace("{0}", () =>
+                                  providerText(
+                                    pack.manifest.name,
+                                    pack.manifest.nameI18n
+                                  )
+                                )
+                                .replace("{1}", () => count),
+                            }))
+                          )
+                            return;
+                          await removeProviderPackage(pack.id);
+                          await updateSetting((previous) => ({
+                            ...previous,
+                            providerPlugins: (
+                              previous.providerPlugins || []
+                            ).filter((index) => index.pluginId !== pack.id),
+                          }));
+                          setPackages(await listProviderPackages());
+                        } catch (err) {
+                          setError(err.message);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      {i18n("plugin_uninstall_plugin")}
+                    </Button>
+                  </Stack>
                 </Stack>
-              </Stack>
-            </AccordionDetails>
-          </Accordion>
-        ))}
+              </AccordionDetails>
+            </Accordion>
+          );
+        })}
       </Stack>
     );
   };
