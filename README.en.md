@@ -84,7 +84,8 @@ A simple, open-source [bilingual translation extension & userscript](https://git
 
 ### Advanced Usage
 
-- **Using provider plugins**: In **Provider plugins**, import a plugin from a ZIP, folder, or GitHub/HTTPS link, review and authorize permissions; then go to **Service configuration → Add → External plugin** to create and configure a service instance. (Note: Authorization is local to each device and must be granted again after syncing to a new device).
+- **Using declarative provider plugins**: In **Provider plugins**, install from the official/community directory, enter an HTTPS JSON / GitHub link, or import a local single-file `manifest.json` (pure declarative config with zero external executable scripts); then go to **Service configuration → Add → External plugin** to create and configure a service instance. (Note: Authorization is local to each device and must be granted again after syncing to a new device).
+- **Privacy Policy**: See [PRIVACY.md](PRIVACY.md) / [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md).
 - **Enabling Local AI**: Open **Local AI**, verify your device environment (WebGPU/WASM), download the required model in **Model Center**, test it on the task page, then add the local service in **Service configuration** and assign it to your desired scenario.
 - **Translating files**: Open **File translation**, upload your file, set the source and target languages, configure recognition and translation services, and begin processing. PDFs support step-by-step layout recognition and translation, and EPUBs support chapter or whole-book translation. Export in your desired format once complete.
 
@@ -102,6 +103,11 @@ A simple, open-source [bilingual translation extension & userscript](https://git
 - **Firefox**: [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/kiss-translator/)
 - **Thunderbird**: [GitHub Releases (.xpi)](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**: Not yet supported (Mac / iOS planned)
+
+Under **Assets** on [GitHub Releases](https://github.com/fishjar/kiss-translator/releases), Chrome, Edge, and Firefox have full ZIPs and **Lite** ZIPs ending in `-lite.zip`. Lite omits the on-device model runtime and still supports online translation, OCR, and speech recognition. Local models require the full edition.
+
+- **Chrome / Edge**: Extract the Lite ZIP, enable Developer mode on the extensions page, select **Load unpacked**, and choose the folder containing `manifest.json`.
+- **Firefox**: Open `about:debugging#/runtime/this-firefox`, select **Load Temporary Add-on**, and choose the Lite ZIP. Firefox removes temporarily loaded add-ons when it closes.
 
 ### Userscripts
 
@@ -194,6 +200,7 @@ pnpm install
 # 3. Common development and build commands
 pnpm build:chrome      # Build Chrome/Edge extension (output: build/chrome)
 pnpm build:firefox     # Build Firefox extension (output: build/firefox)
+pnpm build:lite        # Build and package the Lite editions for Chrome, Edge, and Firefox
 pnpm start             # Start local Web dev server (http://localhost:3000)
 pnpm check:pr          # Code formatting and build check before submitting a PR
 pnpm build             # Full build for all target platforms

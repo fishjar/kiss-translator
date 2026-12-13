@@ -73,6 +73,14 @@ describe("homepage video showcase", () => {
     expect(container.querySelector("#install-matrix")).not.toBeNull();
   });
 
+  test("ignores inherited Object prototype keys in ?lang= query parameter", () => {
+    window.history.replaceState(null, "", "/?lang=constructor");
+    act(() => root.render(<Homepage />));
+    expect(document.documentElement.lang).toBe("en");
+    expect(container.textContent).toContain("KISS Translator");
+    window.history.replaceState(null, "", "/");
+  });
+
   test("public/404.html executes inline script and corrects links under custom domain and subpath deployments", () => {
     const fs = require("fs");
     const path = require("path");

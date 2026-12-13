@@ -32,7 +32,7 @@ jest.mock("../../hooks/Setting", () => ({
 const service = {
   id: "text",
   name: "Text",
-  implementation: { kind: "script", entry: "text.js" },
+  implementation: { kind: "declarative", entry: "text.js" },
   capabilities: {
     chat: { handler: "chat", outputModes: ["complete", "stream"] },
   },
@@ -108,7 +108,7 @@ test("external submenu adds a default snapshot without authorization and disable
     expect(api.apiName).toBe("Installed · Text");
     expect(api.pluginConfig).toEqual({ model: "first" });
     expect(api.useStream).toBe(true);
-    expect(api.provider.code).toContain("exports.chat");
+    expect(api.provider.implementation.kind).toBe("declarative");
     expect(api.provider.models).toEqual(service.models);
   } finally {
     await act(async () => root.unmount());

@@ -1,7 +1,7 @@
 {
   "name": "kiss-translator",
   "description": "A minimalist bilingual translation Extension & Greasemonkey Script",
-  "version": "2.2.8",
+  "version": "2.2.9",
   "author": "Gabe<yugang2002@gmail.com>",
   "private": true,
   "dependencies": {
@@ -43,7 +43,6 @@
     "remark-rehype": "10.1.0",
     "remark-stringify": "10.0.3",
     "saxes": "6.0.0",
-    "sval": "^0.5.2",
     "unified": "10.1.2",
     "webdav": "^5.3.0",
     "webextension-polyfill": "^0.10.0"
@@ -67,6 +66,7 @@
     "build:safari": "node src/scripts/build-safari.mjs",
     "build:userscript-ios": "zx src/scripts/build-ios.mjs",
     "gen:icons": "node src/scripts/gen-lucide-icons.mjs",
+    "gen:privacy": "node src/scripts/gen-privacy-html.mjs",
     "test:icons-gen": "node --test src/scripts/gen-lucide-icons.test.mjs",
     "build:rules": "babel-node src/rules.js",
     "format": "prettier --write \"**/*.{js,json,html}\"",
@@ -74,6 +74,7 @@
     "check:pr:build": "pnpm run build:web && pnpm run build:rules && pnpm run build:chrome",
     "build": "pnpm sync-version && pnpm format && pnpm build:chrome && pnpm build:edge && pnpm build:thunderbird && pnpm build:firefox && pnpm build:web && pnpm build:rules",
     "zip": "zx src/scripts/archive.mjs",
+    "build:lite": "pnpm build:chrome --lite && pnpm build:edge --lite && pnpm build:firefox --lite && pnpm zip --lite",
     "build+zip": "cross-env CI=true pnpm build && pnpm zip",
     "test": "react-app-rewired test",
     "test:local-ai": "vitest run src/localAi",

@@ -1,6 +1,10 @@
 import { providerError } from "./capabilities";
 import { getSettingOptions } from "./instances";
-import { protocolCapabilities } from "./protocolCapabilities";
+import {
+  protocolCapabilities,
+  getProtocolCapabilities,
+  supportsTaskProtocol,
+} from "./protocolCapabilities";
 
 const object = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -61,25 +65,52 @@ function validateNode(node, fields, code, depth = 0, mode = "protocol") {
       code,
       "Invalid conditional rule."
     );
+    const cond = node.$if;
     check(
-      object(node.$if) &&
-        Object.keys(node.$if).every((key) => ["$ref", "equals"].includes(key)),
+      object(cond) &&
+        Object.keys(cond).every((key) =>
+          ["$ref", "equals", "in", "startsWith", "caseInsensitive"].includes(
+            key
+          )
+        ),
       code,
       "Condition must be a setting reference."
     );
-    const field = fields.find(
-      (field) => `config.${field.key}` === node.$if.$ref
+    const field = fields.find((field) => `config.${field.key}` === cond.$ref);
+    const operators = ["equals", "in", "startsWith"].filter((op) =>
+      Object.hasOwn(cond, op)
     );
     check(
-      !field?.isSecret &&
-        (Object.hasOwn(node.$if, "equals")
-          ? field?.type === "select" &&
-            getSettingOptions(field).some(
-              (option) => option.value === node.$if.equals
-            )
-          : field?.type === "boolean"),
+      operators.length <= 1,
       code,
-      "Condition must reference a nonsecret boolean setting or compare a declared select option."
+      "Condition accepts at most one matcher."
+    );
+    check(
+      cond.caseInsensitive === undefined ||
+        typeof cond.caseInsensitive === "boolean",
+      code,
+      "Invalid caseInsensitive flag."
+    );
+    const isNonEmptyStrings = (arr) =>
+      Array.isArray(arr) &&
+      arr.length > 0 &&
+      arr.length <= 64 &&
+      arr.every((item) => typeof item === "string" && item.length > 0);
+    const matcherValid =
+      operators.length === 0
+        ? field?.type === "boolean"
+        : operators[0] === "equals"
+          ? (field?.type === "select" &&
+              getSettingOptions(field).some(
+                (option) => option.value === cond.equals
+              )) ||
+            (field?.type === "text" && typeof cond.equals === "string")
+          : ["text", "select"].includes(field?.type) &&
+            isNonEmptyStrings(cond[operators[0]]);
+    check(
+      !field?.isSecret && matcherValid,
+      code,
+      "Condition must reference a nonsecret boolean, select or text setting."
     );
     check(
       Object.hasOwn(node, "then") || Object.hasOwn(node, "else"),
@@ -236,13 +267,61 @@ export function validateDeclarativeRules(
     }
     check(
       Object.keys(rule).every((key) =>
-        ["protocol", "task", "request"].includes(key)
+        ["protocol", "task", "request", "options"].includes(key)
       ) &&
         Object.hasOwn(protocolCapabilities, rule.task) &&
-        rule.protocol === protocolCapabilities[rule.task].protocol,
+        supportsTaskProtocol(rule.task, rule.protocol),
       code,
       "Unsupported protocol or task."
     );
+    if (rule.options !== undefined) {
+      check(
+        object(rule.options) &&
+          Object.keys(rule.options).every((key) =>
+            [
+              "imageOrder",
+              "resultFormat",
+              "responseFormat",
+              "includeLanguage",
+              "includeTimestampGranularities",
+            ].includes(key)
+          ),
+        code,
+        "Invalid protocol options."
+      );
+      check(
+        rule.options.imageOrder === undefined ||
+          ["before-text", "after-text"].includes(rule.options.imageOrder),
+        code,
+        "Invalid imageOrder option."
+      );
+      check(
+        rule.options.resultFormat === undefined ||
+          ["text", "markdown"].includes(rule.options.resultFormat),
+        code,
+        "Invalid resultFormat option."
+      );
+      check(
+        rule.options.responseFormat === undefined ||
+          ["default", "json", "verbose_json", "omit"].includes(
+            rule.options.responseFormat
+          ),
+        code,
+        "Invalid responseFormat option."
+      );
+      check(
+        rule.options.includeLanguage === undefined ||
+          typeof rule.options.includeLanguage === "boolean",
+        code,
+        "Invalid includeLanguage option."
+      );
+      check(
+        rule.options.includeTimestampGranularities === undefined ||
+          typeof rule.options.includeTimestampGranularities === "boolean",
+        code,
+        "Invalid includeTimestampGranularities option."
+      );
+    }
     const request = rule.request;
     check(
       object(request) &&
@@ -256,22 +335,24 @@ export function validateDeclarativeRules(
     );
     validateNode(request.baseUrl, fields, code);
     validateNode(request.model, fields, code);
-    check(
-      object(request.auth) &&
-        Object.keys(request.auth).every((key) =>
-          ["type", "secret"].includes(key)
-        ) &&
-        request.auth.type === "bearer" &&
-        object(request.auth.secret) &&
-        Object.keys(request.auth.secret).length === 1 &&
-        fields.some(
-          (field) =>
-            field.key === request.auth.secret.$secret &&
-            (field.isSecret || field.type === "password")
-        ),
-      code,
-      "Bearer auth requires a declared secret."
-    );
+    if (request.auth !== undefined) {
+      check(
+        object(request.auth) &&
+          Object.keys(request.auth).every((key) =>
+            ["type", "secret"].includes(key)
+          ) &&
+          request.auth.type === "bearer" &&
+          object(request.auth.secret) &&
+          Object.keys(request.auth.secret).length === 1 &&
+          fields.some(
+            (field) =>
+              field.key === request.auth.secret.$secret &&
+              (field.isSecret || field.type === "password")
+          ),
+        code,
+        "Bearer auth requires a declared secret."
+      );
+    }
     check(
       request.parameters === undefined || object(request.parameters),
       code,
@@ -320,7 +401,7 @@ export function validateDeclarativeRules(
       code,
       "Protocol task does not match capability."
     );
-    const support = protocolCapabilities[capability];
+    const support = getProtocolCapabilities(capability, rule.protocol);
     check(
       (!descriptor.coordinates || support.coordinates) &&
         (!descriptor.timestamps || support.timestamps) &&

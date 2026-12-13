@@ -75,7 +75,10 @@ function LoadingProviderPlugins() {
   const i18n = useI18n();
   return <div>{i18n("provider_plugins_loading")}</div>;
 }
-const LocalAi = lazy(() => import("./LocalAi"));
+const LocalAi =
+  process.env.REACT_APP_LITE !== "true"
+    ? lazy(() => import("./LocalAi"))
+    : null;
 
 function FileTranslateRedirect() {
   const i18n = useI18n();
@@ -184,9 +187,7 @@ function OptionsRouter({ pendingKeys }) {
             <Route
               path="local-ai"
               element={
-                <Suspense fallback={null}>
-                  <LocalAi />
-                </Suspense>
+                <Suspense fallback={null}>{LocalAi && <LocalAi />}</Suspense>
               }
             />
           )}
@@ -250,7 +251,7 @@ export default function Options() {
         <Divider>
           <Link
             href={process.env.REACT_APP_SITEURL}
-          >{`KISS Translator v${process.env.REACT_APP_VERSION}`}</Link>
+          >{`KISS Translator${process.env.REACT_APP_LITE === "true" ? " Lite" : ""} v${process.env.REACT_APP_VERSION}`}</Link>
         </Divider>
         <Alert severity="error">{error}</Alert>
         {isGm && (

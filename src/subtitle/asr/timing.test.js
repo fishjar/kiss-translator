@@ -54,7 +54,7 @@ test.each([true, false, undefined])(
       sourceType: "local",
       url: "http://localhost:9000",
       provider: {
-        implementation: { kind: "script" },
+        implementation: { kind: "declarative" },
         capabilities: { transcribe: { timestamps } },
       },
     };

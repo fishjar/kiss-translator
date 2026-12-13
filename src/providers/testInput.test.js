@@ -36,7 +36,7 @@ const { buildTextTaskMessages } = require("./sdk/textTasks");
 test.each(["translate", "dictionary"])(
   "%s test keeps absent templates absent and preserves explicit empties",
   (capability) => {
-    const api = { provider: { implementation: { kind: "script" } } };
+    const api = { provider: { implementation: { kind: "declarative" } } };
     const input = applyTestPrompt(capability, { text: "bank" }, api);
     expect(Object.hasOwn(input, "userPrompt")).toBe(false);
     expect(
@@ -82,7 +82,7 @@ test("summary test follows the video scene then service preset, respecting custo
   };
   const api = {
     provider: {
-      implementation: { kind: "script" },
+      implementation: { kind: "declarative" },
       defaultPrompts: { summary: [preset] },
     },
   };
@@ -120,7 +120,7 @@ test("summary test respects the selected global default and falls back after an 
   };
   const api = {
     provider: {
-      implementation: { kind: "script" },
+      implementation: { kind: "declarative" },
       capabilities: { summarize: { outputModes: ["text"] } },
       defaultPrompts: { summary: [preset] },
     },
@@ -157,7 +157,7 @@ test("summary test respects the selected global default and falls back after an 
 test("plugin capability test preparation retains preset selection through configuration resolution", () => {
   const api = {
     provider: {
-      implementation: { kind: "script" },
+      implementation: { kind: "declarative" },
       defaultPrompts: {
         dictionary: [
           { id: "default", systemPrompt: "Define", userPrompt: "{{text}}" },
@@ -188,7 +188,7 @@ test("new plugin instances explicitly select presets before inheriting host form
       {
         id: "text",
         name: "Text",
-        implementation: { kind: "script", entry: "text.js" },
+        implementation: { kind: "declarative", entry: "text.js" },
         capabilities: {
           translate: { handler: "translate", batch: { supported: true } },
           dictionary: { handler: "dictionary" },

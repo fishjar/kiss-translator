@@ -3,10 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Simulate } from "react-dom/test-utils";
 import ProviderPlugins from "./ProviderPlugins";
 import { AlertProvider } from "../../hooks/Alert";
-import {
-  readProviderDirectory,
-  readProviderFile,
-} from "../../providers/package";
+import { readProviderFile } from "../../providers/package";
 import {
   listProviderPackages,
   saveProviderPackage,
@@ -55,7 +52,6 @@ jest.mock("../../providers/packageStore", () => ({
   subscribeProviderPackageChanges: () => () => {},
 }));
 jest.mock("../../providers/package", () => ({
-  readProviderDirectory: jest.fn(),
   readProviderFile: jest.fn(),
 }));
 jest.mock("../../providers/packageFingerprint", () => ({
@@ -98,7 +94,6 @@ beforeEach(() => {
   mockSetting.uiLang = "zh";
   mockSetting.providerPlugins = [];
   mockConfirm.mockResolvedValue(true);
-  readProviderDirectory.mockResolvedValue(pack());
   readProviderFile.mockResolvedValue({ ...pack(), source: { kind: "file" } });
   container = document.createElement("div");
   document.body.append(container);
@@ -246,8 +241,8 @@ test("old local examples merge into the official list and explicit updates retai
   const updated = {
     ...pack("1.2.2", old.id),
     source: {
-      kind: "zip",
-      url: "https://raw.githubusercontent.com/fishjar/kiss-translator-plugins/dist/deepseek/1.2.2.zip",
+      kind: "json",
+      url: "https://raw.githubusercontent.com/fishjar/kiss-translator-plugins/dist/deepseek/1.2.2.json",
       archiveSha256: "a".repeat(64),
     },
   };
@@ -334,42 +329,41 @@ async function choose(label) {
 
 test("folder picker resets so the same directory can be selected again", async () => {
   await render();
-  expect(input("导入文件夹").hasAttribute("webkitdirectory")).toBe(true);
+  expect(input("导入 JSON").accept).toContain(".json");
   const target = {
-    files: [{ webkitRelativePath: "example/manifest.json" }],
+    files: [{ name: "manifest.json" }],
     value: "chosen",
   };
-  await act(async () => Simulate.change(input("导入文件夹"), { target }));
+  await act(async () => Simulate.change(input("导入 JSON"), { target }));
   expect(target.value).toBe("");
   expect(saveProviderPackage).toHaveBeenCalledTimes(1);
   expect(mockConfirm).toHaveBeenCalledWith(
     expect.objectContaining({ confirmText: "安装插件" })
   );
-  await choose("导入文件夹");
-  expect(readProviderDirectory).toHaveBeenCalledTimes(2);
+  await choose("导入 JSON");
+  expect(readProviderFile).toHaveBeenCalledTimes(2);
   expect(mockUpdateSetting).toHaveBeenCalledTimes(2);
 });
 
-test("local plugins offer both update formats and display folder source and missing-template instructions", async () => {
-  mockPackages = [pack()];
+test("local plugins offer JSON update and display local JSON source and missing-template instructions", async () => {
+  mockPackages = [{ ...pack(), source: { kind: "file" } }];
   mockSetting.providerPlugins = [
-    { pluginId: "missing", version: "1.0.0", source: { kind: "directory" } },
+    { pluginId: "missing", version: "1.0.0", source: { kind: "file" } },
   ];
   await render();
-  expect(input("选择更新 ZIP").accept).toBe(".zip");
-  expect(input("选择更新文件夹").hasAttribute("webkitdirectory")).toBe(true);
-  expect(container.textContent).toContain("本地文件夹");
-  expect(container.textContent).toContain("请重新导入原 ZIP 包或插件文件夹");
-  readProviderDirectory.mockResolvedValue(pack("1.0.1"));
-  await choose("选择更新文件夹");
-  expect(saveProviderPackage).toHaveBeenCalledWith(
-    expect.objectContaining({ source: { kind: "directory" } })
+  expect(input("选择新版 JSON").accept).toContain(".json");
+  expect(container.textContent).toContain("本地 JSON 文件");
+  expect(container.textContent).toContain(
+    "请重新导入对应的单文件声明式 JSON 插件"
   );
   readProviderFile.mockResolvedValue({
     ...pack("1.0.1"),
     source: { kind: "file" },
   });
-  await choose("选择更新 ZIP");
+  await choose("选择新版 JSON");
+  expect(saveProviderPackage).toHaveBeenCalledWith(
+    expect.objectContaining({ source: { kind: "file" } })
+  );
   expect(readProviderFile).toHaveBeenCalledTimes(1);
 });
 
@@ -378,21 +372,26 @@ test.each([
   ["1.0.0", "example-plugin", "无需更新"],
   ["0.9.0", "example-plugin", "提高 Manifest 版本"],
 ])(
-  "folder update enforces plugin identity and version: %s %s",
+  "local JSON update enforces plugin identity and version: %s %s",
   async (version, id, message) => {
-    mockPackages = [pack()];
-    readProviderDirectory.mockResolvedValue(pack(version, id));
+    mockPackages = [{ ...pack(), source: { kind: "file" } }];
+    readProviderFile.mockResolvedValue({
+      ...pack(version, id),
+      source: { kind: "file" },
+    });
     await render();
-    await choose("选择更新文件夹");
+    await choose("选择新版 JSON");
     expect(container.textContent).toContain(message);
     expect(saveProviderPackage).not.toHaveBeenCalled();
   }
 );
 
 test("changed content at the same version is rejected", async () => {
-  mockPackages = [{ ...pack(), integrity: "old-fingerprint" }];
+  mockPackages = [
+    { ...pack(), source: { kind: "file" }, integrity: "old-fingerprint" },
+  ];
   await render();
-  await choose("选择更新文件夹");
+  await choose("选择新版 JSON");
   expect(container.textContent).toContain("不能覆盖同版本内容");
   expect(saveProviderPackage).not.toHaveBeenCalled();
 });
@@ -401,10 +400,10 @@ test("declining installation and cancelling the picker do not persist", async ()
   mockConfirm.mockResolvedValue(false);
   await render();
   await act(async () =>
-    Simulate.change(input("导入文件夹"), { target: { files: [], value: "" } })
+    Simulate.change(input("导入 JSON"), { target: { files: [], value: "" } })
   );
-  expect(readProviderDirectory).not.toHaveBeenCalled();
-  await choose("导入文件夹");
+  expect(readProviderFile).not.toHaveBeenCalled();
+  await choose("导入 JSON");
   expect(mockConfirm).toHaveBeenCalledTimes(1);
   expect(saveProviderPackage).not.toHaveBeenCalled();
   expect(mockUpdateSetting).not.toHaveBeenCalled();
@@ -629,7 +628,9 @@ test("missing local templates do not expose previews even for prompt capabilitie
     },
   ];
   await render();
-  expect(container.textContent).toContain("请重新导入原 ZIP 包或插件文件夹");
+  expect(container.textContent).toContain(
+    "请重新导入对应的单文件声明式 JSON 插件"
+  );
   expect(container.textContent).not.toContain("预览提示词");
 });
 
@@ -638,7 +639,7 @@ test("installation needs only the normal install confirmation", async () => {
     mockPackages = [value];
   });
   await render();
-  await choose("导入文件夹");
+  await choose("导入 JSON");
   expect(saveProviderPackage).toHaveBeenCalledTimes(1);
   expect(mockConfirm).toHaveBeenCalledWith(
     expect.objectContaining({ confirmText: "安装插件" })
@@ -672,10 +673,13 @@ test("uninstall is confirmed through MUI hook and retains service snapshots", as
 });
 
 test("updates use the normal confirmation", async () => {
-  mockPackages = [pack()];
-  readProviderDirectory.mockResolvedValue(pack("1.0.1"));
+  mockPackages = [{ ...pack(), source: { kind: "file" } }];
+  readProviderFile.mockResolvedValue({
+    ...pack("1.0.1"),
+    source: { kind: "file" },
+  });
   await render();
-  await choose("选择更新文件夹");
+  await choose("选择新版 JSON");
   expect(mockConfirm).toHaveBeenCalledWith(
     expect.objectContaining({ confirmText: "更新插件" })
   );
@@ -703,13 +707,13 @@ test("plugin metadata and controls follow UI language changes without rewriting 
   mockPackages = [installed];
   mockSetting.uiLang = "en";
   await render();
-  expect(container.textContent).toContain("Import ZIP");
+  expect(container.textContent).toContain("Import JSON");
   expect(container.textContent).toContain("OpenAI-compatible example");
   expect(container.textContent).toContain("Text generation and translation");
   expect(container.textContent).not.toMatch(/[一-龥]/);
   mockSetting.uiLang = "zh_TW";
   await render();
-  expect(container.textContent).toContain("匯入 ZIP");
+  expect(container.textContent).toContain("匯入 JSON");
   expect(container.textContent).toContain("文字生成");
   expect(installed.manifest.services[0].name).toBe("文本生成与翻译");
   expect(mockUpdateSetting).not.toHaveBeenCalled();

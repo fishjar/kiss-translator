@@ -174,13 +174,10 @@ export function createServiceInstance(
   }
   assertPluginCompatibility(manifest);
   const service = manifest.services.find((item) => item.id === serviceId);
-  if (
-    !service ||
-    !["script", "declarative"].includes(service.implementation.kind)
-  ) {
+  if (!service || service.implementation?.kind !== "declarative") {
     throw providerError(
       "INVALID_MANIFEST",
-      "External service implementation must be script or declarative."
+      "External service implementation must be declarative."
     );
   }
   const capabilities = copy(service.capabilities);
@@ -221,11 +218,7 @@ export function createServiceInstance(
       external: true,
     },
   };
-  if (service.implementation.kind === "script") {
-    if (typeof implementation !== "string" || !implementation.trim())
-      throw providerError("INVALID_MANIFEST", "Missing script source.");
-    provider.code = implementation;
-  } else provider.rules = copy(implementation);
+  provider.rules = copy(implementation);
   const candidate = {
     provider,
     pluginConfig: {

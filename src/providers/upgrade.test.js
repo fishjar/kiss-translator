@@ -67,7 +67,7 @@ const manifest = {
     {
       id: "text",
       name: "Text",
-      implementation: { kind: "script", entry: "text.js" },
+      implementation: { kind: "declarative", entry: "text.json" },
       settings: [
         { key: "apiKey", type: "password" },
         { key: "temperature", type: "number", defaultValue: 0 },
@@ -79,12 +79,12 @@ const manifest = {
     },
   ],
 };
-const code = "exports.translate=()=>{}";
+const rules = { format: "protocol", handlers: {} };
 const oldApi = () => ({
   ...createServiceInstance(
     manifest,
     "text",
-    code,
+    rules,
     { apiKey: "saved-key", temperature: 1 },
     "stable-id"
   ),
@@ -115,7 +115,7 @@ test("upgrades the snapshot and resources while preserving identity and every ho
     ...api,
     provider: expect.objectContaining({
       apiVersion: 2,
-      code: pack.implementations.text,
+      rules: pack.implementations.text,
       resources: pack.resources,
       source: expect.objectContaining({ version: "2.0.0" }),
     }),

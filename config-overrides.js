@@ -32,6 +32,9 @@ console.log("process.env.REACT_APP_CLIENT", process.env.REACT_APP_CLIENT);
 // 方案 A：浏览器扩展的 Webpack 覆盖配置 (Popup, Options, Background, Content Scripts)
 const extWebpack = (config, env) => {
   const isEnvProduction = env === "production";
+  const liteChromium =
+    process.env.REACT_APP_CLIENT === "chrome" &&
+    process.env.REACT_APP_LITE === "true";
   // 生产环境下 HTML 及 JS/CSS 压缩选项
   const minify = isEnvProduction && {
     removeComments: true,
@@ -64,6 +67,9 @@ const extWebpack = (config, env) => {
       : {}),
     "injector-shadowroot": paths.appSrc + "/injector-shadowroot.js", // ShadowRoot 拦截注入脚本
     "file-bridge": paths.appSrc + "/fileBridge.js",
+    ...(liteChromium
+      ? { "provider-host": paths.appSrc + "/providerHost.js" }
+      : {}),
   };
 
   configureHtmlDecoder(config, webpack);
@@ -107,6 +113,17 @@ const extWebpack = (config, env) => {
 
   // 4. 重新注入为扩展程序定制的配置
   config.plugins.push(
+    ...(liteChromium
+      ? [
+          new HtmlWebpackPlugin({
+            chunks: ["provider-host"],
+            filename: "provider-host.html",
+            templateContent:
+              '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>KISS Translator Lite</title></head><body></body></html>',
+            minify,
+          }),
+        ]
+      : []),
     // 为设置页定制生成对应的 HTML
     new HtmlWebpackPlugin({
       inject: true,
@@ -144,7 +161,7 @@ const extWebpack = (config, env) => {
         fs.writeFileSync(
           path.join(
             destination,
-            `${process.env.REACT_APP_CLIENT}-webpack.json`
+            `${process.env.REACT_APP_CLIENT}${process.env.REACT_APP_LITE === "true" ? "-lite" : ""}-webpack.json`
           ),
           JSON.stringify(
             stats.toJson({
@@ -204,10 +221,6 @@ const userscriptWebpack = (config, env) => {
   config.resolve.alias = {
     ...config.resolve.alias,
     webdav$: path.resolve(__dirname, "src/libs/stubs/webdav-stub.js"),
-    [path.resolve(__dirname, "src/libs/interpreter.js")]: path.resolve(
-      __dirname,
-      "src/libs/stubs/interpreter-gm.js"
-    ),
     "webextension-polyfill$": path.resolve(
       __dirname,
       "src/libs/stubs/empty-object.js"
@@ -650,18 +663,24 @@ module.exports = {
     const onAfterSetupMiddleware = config.onAfterSetupMiddleware;
     const setupMiddlewares = config.setupMiddlewares;
 
-    if (onBeforeSetupMiddleware || onAfterSetupMiddleware) {
-      config.setupMiddlewares = (middlewares, devServer) => {
-        if (onBeforeSetupMiddleware) onBeforeSetupMiddleware(devServer);
-        const nextMiddlewares = setupMiddlewares
-          ? setupMiddlewares(middlewares, devServer)
-          : middlewares;
-        if (onAfterSetupMiddleware) onAfterSetupMiddleware(devServer);
-        return nextMiddlewares;
-      };
-      delete config.onBeforeSetupMiddleware;
-      delete config.onAfterSetupMiddleware;
-    }
+    const prevSetupMiddlewares = config.setupMiddlewares;
+    config.setupMiddlewares = (middlewares, devServer) => {
+      if (onBeforeSetupMiddleware) onBeforeSetupMiddleware(devServer);
+      // 开发态访问 /privacy.html 时交由主页 React SPA 的 index.html 渲染（共用 Header 与主题）
+      devServer.app.use((req, _res, next) => {
+        if (/^\/privacy(?:\.html)?$/i.test(req.path)) {
+          req.url = "/index.html";
+        }
+        next();
+      });
+      const nextMiddlewares = prevSetupMiddlewares
+        ? prevSetupMiddlewares(middlewares, devServer)
+        : middlewares;
+      if (onAfterSetupMiddleware) onAfterSetupMiddleware(devServer);
+      return nextMiddlewares;
+    };
+    delete config.onBeforeSetupMiddleware;
+    delete config.onAfterSetupMiddleware;
 
     return config;
   },

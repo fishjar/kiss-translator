@@ -22,10 +22,6 @@ import {
   INPUT_PLACE_FROM,
   INPUT_PLACE_TO,
   INPUT_PLACE_TEXT,
-  defaultSystemPrompt,
-  defaultSubtitlePrompt,
-  defaultNobatchPrompt,
-  defaultNobatchUserPrompt,
   INPUT_PLACE_TONE,
   INPUT_PLACE_TITLE,
   INPUT_PLACE_DESCRIPTION,
@@ -33,8 +29,6 @@ import {
   INPUT_PLACE_FROM_LANG,
   INPUT_PLACE_GLOSSARY,
   INPUT_PLACE_SEGMENTS,
-  defaultSystemPromptXml,
-  defaultSystemPromptLines,
   INPUT_PLACE_SUMMARY,
   INPUT_PLACE_CONTEXT,
   isGeminiInteractionsUrl,
@@ -49,13 +43,7 @@ import { isExt } from "../libs/client";
 import { isBg } from "../libs/browser";
 
 import {
-  callLegacyRequestHook,
-  callLegacyResponseHook,
-} from "../providers/legacyHooks";
-
-import {
   parseJsonObj,
-  extractJson,
   stripMarkdownCodeBlock,
   parseAITerms,
 } from "../libs/utils";
@@ -90,6 +78,7 @@ import {
 } from "../providers/sdk/template";
 
 import { selectNativeEndpoint } from "../builtin-plugins/credentials";
+import { hasCustomLegacyApiHooks } from "./legacyHooksCheck";
 
 /**
  * 依据配置参数和当前页面元数据生成大模型 Prompt 系统指示。
@@ -284,7 +273,8 @@ const parseAIRes = (
   raw,
   useBatchFetch = true,
   batchProtocol = "",
-  textFormat = "text"
+  textFormat = "text",
+  expectedCount = 0
 ) => {
   if (!raw) {
     return [];
@@ -308,6 +298,8 @@ const parseAIRes = (
   // 清洗自定义标签后导致非流式路径拿不到 <t> 译文。
   const structuredSegments = parseCompleteTranslationSegments(content, {
     decodeText,
+    protocol: batchProtocol,
+    expectedCount,
   });
   if (structuredSegments.length > 0) {
     return structuredSegments;
@@ -577,7 +569,12 @@ const genInit = ({
  * @param {*}
  * @returns
  */
-export const genTransReq = async ({ reqHook, renderedPrompts, ...args }) => {
+export const genTransReq = async ({ renderedPrompts, ...args }) => {
+  if (
+    process.env.REACT_APP_LITE === "true" &&
+    args.apiType === OPT_TRANS_LOCALAI
+  )
+    throw new Error("Local AI is unavailable in the Lite edition.");
   if (!args.events && args.vlmPrompt === undefined && !renderedPrompts)
     args = resolveEmptyApiPrompts(args);
   Object.assign(args, selectNativeEndpoint(args));
@@ -729,40 +726,15 @@ export const genTransReq = async ({ reqHook, renderedPrompts, ...args }) => {
     headers["x-opencode-session"] = getOpenCodeSessionId({ apiSlug, url });
   }
 
-  // 执行 request hook
-  if (apiType !== OPT_TRANS_LOCALAI && reqHook?.trim() && !events) {
-    let hookResult;
-    try {
-      const req = {
-        url,
-        body,
-        headers,
-        userMsg,
-        method,
-      };
-      hookResult = await callLegacyRequestHook(
-        reqHook,
-        {
-          ...args,
-          defaultSystemPrompt,
-          defaultSystemPromptXml,
-          defaultSystemPromptLines,
-          defaultSubtitlePrompt,
-          defaultNobatchPrompt,
-          defaultNobatchUserPrompt,
-          req,
-        },
-        req
-      );
-    } catch (err) {
-      logger.child("translation").info("run req hook", err);
-      throw new Error(`Request hook error: ${err.message}`);
-    }
-    if (hookResult && hookResult.url) {
-      return finalizeRequest(hookResult);
-    }
+  // 依据 Chrome MV3 合规要求，已停用 reqHook / resHook 动态脚本执行；
+  // 忽略旧版内置的纯日志示例模板，仅对用户实际修改过的旧 Hook 阻断请求避免误发。
+  if (hasCustomLegacyApiHooks(args)) {
+    const err = new Error(
+      "LEGACY_HOOK_UNSUPPORTED: Custom API reqHook/resHook scripts are no longer supported. Please clear them in API settings."
+    );
+    err.code = "LEGACY_HOOK_UNSUPPORTED";
+    throw err;
   }
-
   const historyUserMsg = compactUserMsgForHistory(
     userMsg,
     externalDocInfo || args.docInfo
@@ -791,7 +763,6 @@ export const parseTransRes = async (
     fromLang,
     toLang,
     langMap,
-    resHook,
     // thinkIgnore,
     history,
     userMsg,
@@ -801,36 +772,7 @@ export const parseTransRes = async (
     textFormat = "text",
   }
 ) => {
-  // 执行 response hook
-  if (apiType !== OPT_TRANS_LOCALAI && resHook?.trim()) {
-    try {
-      const hookResult = await callLegacyResponseHook(resHook, {
-        apiType,
-        userMsg,
-        res,
-        texts,
-        from,
-        to,
-        fromLang,
-        toLang,
-        langMap,
-        extractJson,
-        parseAIRes,
-      });
-      if (hookResult && Array.isArray(hookResult.translations)) {
-        if (history && userMsg && hookResult.modelMsg) {
-          history.add(userMsg, hookResult.modelMsg);
-        }
-        return hookResult.translations;
-      } else if (Array.isArray(hookResult)) {
-        return hookResult;
-      }
-    } catch (err) {
-      logger.child("translation").info("run res hook", err);
-      throw new Error(`Response hook error: ${err.message}`);
-    }
-  }
-
+  // 依据 Chrome MV3 合规要求，已移除旧版 resHook 动态脚本执行。
   const parser = nativeResponseParsers[apiType];
   if (parser) {
     const result = parser(
@@ -1465,7 +1407,8 @@ async function* handleTranslateStreamInternal(
       fullContent,
       useBatchFetch,
       batchProtocol,
-      textFormat
+      textFormat,
+      texts.length
     );
     for (let i = 0; i < parsed.length; i++) {
       const item = parsed[i];
@@ -1847,7 +1790,7 @@ export const handleNativeSummarize = async ({
   assertPromptMessages(systemPrompt, userPrompt);
 
   // 2. 本地大模型 (LocalAI)
-  if (apiType === OPT_TRANS_LOCALAI) {
+  if (process.env.REACT_APP_LITE !== "true" && apiType === OPT_TRANS_LOCALAI) {
     const messages = compactMessages([
       ...buildSystemRoleMessages(systemPrompt),
       { role: "user", content: userPrompt },

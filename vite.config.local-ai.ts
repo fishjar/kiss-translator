@@ -1,8 +1,31 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import { resolve } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { patchOpencvCsp } from "./src/localAi/patchOpencvCsp";
 import { paddleBuild, paddleEntry } from "./src/localAi/paddleBuild";
+
+// 剥离 @wllama/wllama 内置的 jsDelivr CDN 兼容运行时地址，确保 MV3 扩展包中完全不存在远程 JS/WASM URL
+function stripWllamaCdnCompat(): Plugin {
+  return {
+    name: "kiss-strip-wllama-cdn-compat",
+    transform(code, id) {
+      if (!id.replace(/\\/g, "/").includes("@wllama/wllama/")) return null;
+      if (!code.includes("cdn.jsdelivr.net")) return null;
+      const next = code
+        .replace(
+          /var WasmCompatFromCDN\s*=\s*\{[\s\S]*?\};/,
+          "var WasmCompatFromCDN = null;"
+        )
+        .replace(/this\.setCompat\("default"\);/g, "this.setCompat(null);");
+      if (next.includes("cdn.jsdelivr.net")) {
+        throw new Error(
+          `stripWllamaCdnCompat: unexpected cdn.jsdelivr.net reference left in ${id}`
+        );
+      }
+      return { code: next, map: null };
+    },
+  };
+}
 
 export default defineConfig({
   publicDir: resolve(__dirname, "src/localAi/assets"),
@@ -12,6 +35,7 @@ export default defineConfig({
   plugins: [
     paddleBuild(),
     patchOpencvCsp(),
+    stripWllamaCdnCompat(),
     {
       name: "kiss-module-report",
       writeBundle(options, bundle) {

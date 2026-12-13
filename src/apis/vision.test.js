@@ -227,7 +227,7 @@ test.each([
 test.each([
   { apiType: "Microsoft", sourceType: "network" },
   { apiType: "OpenAI", sourceType: "network" },
-  { provider: { implementation: { kind: "script" } } },
+  { provider: { implementation: { kind: "declarative" } } },
   undefined,
 ])(
   "cancelled recognition takes precedence over invalid config: %p",

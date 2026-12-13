@@ -19,7 +19,7 @@ import {
 const service = {
   id: "text",
   name: "Text",
-  implementation: { kind: "script", entry: "text.js" },
+  implementation: { kind: "declarative", entry: "text.js" },
   capabilities: {
     translate: { handler: "translate" },
     dictionary: { handler: "dictionary" },

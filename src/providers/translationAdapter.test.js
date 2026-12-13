@@ -1,7 +1,7 @@
 import { translatePlugin } from "./translationAdapter";
 import { invokePlugin } from "./bridge";
 jest.mock("./bridge", () => ({ invokePlugin: jest.fn() }));
-const provider = { implementation: { kind: "script" } };
+const provider = { implementation: { kind: "declarative" } };
 
 test("plugin adapter maps stable IDs back to BatchQueue indexes regardless of order", async () => {
   const cancel = jest.fn();

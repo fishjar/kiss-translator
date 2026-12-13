@@ -3,7 +3,7 @@ import { translatePlugin } from "./translationAdapter";
 import { invokePlugin } from "./bridge";
 jest.mock("./bridge", () => ({ invokePlugin: jest.fn() }));
 const provider = {
-  implementation: { kind: "script" },
+  implementation: { kind: "declarative" },
   capabilities: {
     translate: { outputModes: ["text"] },
     dictionary: { outputModes: ["text"] },
@@ -30,7 +30,7 @@ test.each(["transcribe", "parseImage"])(
   (capability) => {
     const api = {
       provider: {
-        implementation: { kind: "script" },
+        implementation: { kind: "declarative" },
         capabilities: { [capability]: { outputModes: ["text"] } },
       },
     };

@@ -49,7 +49,7 @@ describe("handleDict", () => {
       const apiSetting = {
         ...openaiApi,
         aiTerms: "bank,河岸\nReact,",
-        provider: { implementation: { kind: "script" } },
+        provider: { implementation: { kind: "declarative" } },
       };
       await handler({ text: "bank", fromLang: "en", toLang: "zh", apiSetting });
       expect(invokeTextScene).toHaveBeenLastCalledWith(

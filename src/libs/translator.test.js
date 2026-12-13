@@ -412,6 +412,22 @@ describe("Translator rule styles", () => {
     expect(tryDetectLang).not.toHaveBeenCalled();
   });
 
+  test("preview skips the KISS UI ancestor lookup for a nonmatching keep selector", () => {
+    document.body.innerHTML = '<main id="root"><p>Plain paragraph</p></main>';
+    const translator = createTranslator(
+      { transOpen: "false", keepSelector: "code" },
+      { preInit: false }
+    );
+    const paragraph = document.querySelector("p");
+    const closest = jest.spyOn(paragraph, "closest");
+    try {
+      expect(translator.previewRule().targets).toEqual([paragraph]);
+      expect(closest).not.toHaveBeenCalledWith(Translator.KISS_IGNORE_SELECTOR);
+    } finally {
+      closest.mockRestore();
+    }
+  });
+
   test("translation does not force unloaded inline images to zero size", async () => {
     document.body.innerHTML =
       '<main id="root"><p>Mod description <img id="preview" src="preview.jpg"></p></main>';
@@ -555,8 +571,8 @@ describe("Translator rule styles", () => {
       await flushAsync();
       expect(document.querySelector(selector)).toBe(style);
       expect(document.querySelectorAll(selector)).toHaveLength(1);
-      expect(tryDetectLang).toHaveBeenCalledTimes(1);
-      expect(tryDetectLang).toHaveBeenCalledWith("rule initialization");
+      // MV3 合规版本不再执行 injectJs，避免动态脚本注入
+      expect(tryDetectLang).not.toHaveBeenCalled();
 
       translator.stop();
       expect(document.querySelector(selector)).toBeNull();
@@ -903,6 +919,35 @@ describe("Translator rule styles", () => {
         expect(old.isConnected).toBe(true);
       }
     );
+
+    test("checks the UI ancestor once per mutation batch and refreshes it on the next delivery", async () => {
+      document.body.innerHTML =
+        '<main id="root"><section data-kiss-ui><p>Initial text</p></section></main>';
+      createTranslator();
+      await flushMutations();
+      const paragraph = document.querySelector("p");
+      const source = paragraph.firstChild;
+      const closest = jest.spyOn(paragraph, "closest");
+      try {
+        for (let i = 0; i < 20; i++) source.nodeValue = `UI update ${i}`;
+        await flushMutations();
+        expect(
+          closest.mock.calls.filter(
+            ([selector]) => selector === Translator.KISS_IGNORE_SELECTOR
+          )
+        ).toHaveLength(1);
+        expect(apiTranslate).not.toHaveBeenCalled();
+
+        paragraph.parentElement.removeAttribute("data-kiss-ui");
+        source.nodeValue = "Visible page update";
+        await flushMutations();
+        expect(apiTranslate).toHaveBeenCalledWith(
+          expect.objectContaining({ text: "Visible page update" })
+        );
+      } finally {
+        closest.mockRestore();
+      }
+    });
 
     test("rescans content edited while detached across observer deliveries", async () => {
       document.body.innerHTML =
@@ -1834,6 +1879,41 @@ describe("Translator rule styles", () => {
           ([args]) => args.text === "Revealed source"
         )
       ).toBe(true);
+    });
+
+    test("rescans content revealed by removing an adjacent translation wrapper", async () => {
+      document.head.innerHTML = `<style>.${Translator.KISS_CLASS.warpper} + #revealed { display: none; }</style>`;
+      document.body.innerHTML =
+        '<main id="root"><div id="host">Original source</div></main>';
+      const host = document.getElementById("host");
+      const source = host.firstChild;
+      createTranslator({
+        autoScan: "false",
+        selector: "#host, #revealed",
+        wrapOriginal: "false",
+      });
+      await flushMutations();
+
+      const wrapper = host.querySelector(`.${Translator.KISS_CLASS.warpper}`);
+      expect(wrapper).not.toBeNull();
+      const revealed = document.createElement("p");
+      revealed.id = "revealed";
+      revealed.textContent = "Newly visible source";
+      wrapper.after(revealed);
+      expect(getComputedStyle(revealed).display).toBe("none");
+
+      apiTranslate.mockClear();
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: "Translated",
+        isSame: text === "Updated source",
+      }));
+      source.nodeValue = "Updated source";
+      await flushMutations();
+
+      expect(wrapper.isConnected).toBe(false);
+      expect(apiTranslate).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "Newly visible source" })
+      );
     });
 
     test("plain-text preprocessing preserves hidden descendants", async () => {
@@ -4247,7 +4327,439 @@ describe("Translator rule styles", () => {
     expect(requestedTexts.every((text) => text.trim())).toBe(true);
   });
 
+  describe("translated link activation", () => {
+    const innerSelector = `.${Translator.KISS_CLASS.inner}`;
+    const translatedLinkSelector = `${innerSelector} a`;
+
+    test.each(["true", "false"])(
+      "translates the whole paragraph including a short link (translation only: %s)",
+      async (transOnly) => {
+        document.body.innerHTML =
+          '<main id="root"><p>Download manual <a href="/manual">A</a> before setup.</p></main>';
+        apiTranslate.mockImplementation(async ({ text }) => ({
+          trText: text
+            .replace("Download manual", "下载手册")
+            .replace(">A<", ">甲<"),
+        }));
+
+        createTranslator({ transOnly });
+        await flushMutations();
+
+        expect(apiTranslate.mock.calls.map(([{ text }]) => text)).toEqual([
+          expect.stringMatching(/Download manual .+A.+ before setup\./),
+        ]);
+        const host = document.querySelector("p");
+        expect(host.querySelectorAll(innerSelector)).toHaveLength(1);
+        expect(host.querySelector("br").hidden).toBe(transOnly === "true");
+        expect(host.querySelector(translatedLinkSelector).textContent).toBe(
+          "甲"
+        );
+      }
+    );
+
+    test("dispatches reordered translated links once through their respective sources", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Open <a href="#topic">the topic</a> or <a href="#topic">the alias</a>.</p></main>';
+      const root = document.getElementById("root");
+      const sources = [...root.querySelectorAll("a")];
+      const captured = jest.fn();
+      const delegated = jest.fn((event) => event.preventDefault());
+      const direct = sources.map((source) => {
+        const click = jest.fn();
+        source.addEventListener("click", click);
+        return click;
+      });
+      root.addEventListener("click", captured, true);
+      root.addEventListener("click", (event) => {
+        if (event.target.matches('a[href="#topic"]')) delegated(event);
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text
+          .replace("the topic", "主题")
+          .replace("the alias", "别名")
+          .replace(/^Open (.*?) or (.*?)\.$/, "打开 $2 或 $1。"),
+      }));
+
+      createTranslator();
+      await flushMutations();
+
+      const translations = [...root.querySelectorAll(translatedLinkSelector)];
+      expect(translations.map((link) => link.textContent)).toEqual([
+        "别名",
+        "主题",
+      ]);
+      expect(translations.map((link) => link.getAttributeNames())).toEqual([
+        ["href"],
+        ["href"],
+      ]);
+      const documentCapture = jest.fn();
+      document.addEventListener("click", documentCapture, true);
+      try {
+        translations.forEach((link) => link.click());
+      } finally {
+        document.removeEventListener("click", documentCapture, true);
+      }
+      const events = captured.mock.calls.map(([event]) => event);
+      expect(events.map((event) => event.target)).toEqual([
+        sources[1],
+        sources[0],
+      ]);
+      expect(documentCapture.mock.calls).toEqual(captured.mock.calls);
+      expect(delegated.mock.calls).toEqual(captured.mock.calls);
+      expect(direct.map((click) => click.mock.calls)).toEqual([
+        [[events[1]]],
+        [[events[0]]],
+      ]);
+    });
+
+    test("preserves native modified clicks and uses the current source href", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const root = document.getElementById("root");
+      const source = root.querySelector("a");
+      const events = [];
+      root.addEventListener("click", (event) => {
+        const link = event.target.closest("a");
+        events.push([link, link.getAttribute("href"), event.ctrlKey]);
+        event.preventDefault();
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+
+      createTranslator();
+      await flushAsync();
+
+      const translatedLink = root.querySelector(translatedLinkSelector);
+      source.setAttribute("href", "#different-details");
+      translatedLink.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+        })
+      );
+      translatedLink.click();
+      expect(events).toEqual([
+        [translatedLink, "#different-details", true],
+        [source, "#different-details", false],
+      ]);
+    });
+
+    test.each(["false", "true"])(
+      "lets a source link with target=_blank cancel navigation (translation only: %s)",
+      async (transOnly) => {
+        document.body.innerHTML =
+          '<main id="root"><p>Read <a href="/details" target="_blank">the details</a> before continuing.</p></main>';
+        const source = document.querySelector("a");
+        const siteClick = jest.fn((event) => event.preventDefault());
+        source.addEventListener("click", siteClick);
+        apiTranslate.mockImplementation(async ({ text }) => ({
+          trText: `译文 ${text}`,
+        }));
+
+        createTranslator({ transOnly });
+        await flushMutations();
+
+        const translatedLink = document.querySelector(translatedLinkSelector);
+        translatedLink.click();
+        expect(siteClick).toHaveBeenCalledTimes(1);
+        expect(translatedLink.target).toBe("_blank");
+        const [[event]] = siteClick.mock.calls;
+        expect(event.target).toBe(source);
+        expect(event.defaultPrevented).toBe(true);
+      }
+    );
+
+    test("forwards translated clicks inside a closed shadow root", async () => {
+      document.body.innerHTML =
+        '<main id="root"><div id="widget"></div></main>';
+      const host = document.getElementById("widget");
+      const shadow = host.attachShadow({ mode: "closed" });
+      shadow.innerHTML =
+        '<p>Read the <a href="#details">full details</a> before continuing.</p>';
+      const source = shadow.querySelector("a");
+      const siteClick = jest.fn();
+      source.addEventListener("click", (event) => {
+        siteClick(event.target);
+        event.preventDefault();
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text.replace("full details", "完整详情"),
+      }));
+
+      const previousChrome = globalThis.chrome;
+      globalThis.chrome = {
+        ...previousChrome,
+        dom: { openOrClosedShadowRoot: (el) => (el === host ? shadow : null) },
+      };
+      try {
+        createTranslator({ hasShadowroot: "true", transOnly: "true" });
+        await flushMutations();
+        const translatedLink = shadow.querySelector(translatedLinkSelector);
+        expect(translatedLink.textContent).toBe("完整详情");
+        translatedLink.click();
+        expect(siteClick).toHaveBeenCalledTimes(1);
+        expect(siteClick).toHaveBeenCalledWith(source);
+      } finally {
+        globalThis.chrome = previousChrome;
+      }
+    });
+
+    test.each([
+      ["original-first", "false"],
+      ["translation-first", "true"],
+    ])(
+      "activates a link in translation-only mode (%s, wrapped: %s)",
+      async (transOrder, wrapOriginal) => {
+        document.body.innerHTML =
+          '<main id="root"><p>Read <a href="/details">the details</a> before continuing.</p></main>';
+        const host = document.querySelector("p");
+        const source = host.querySelector("a");
+        const label = source.firstChild;
+        const events = [];
+        host.addEventListener("click", (event) => {
+          events.push([event.target, host.contains(source), source.href]);
+          event.preventDefault();
+        });
+        apiTranslate.mockImplementation(async ({ text }) => ({
+          trText: `译文 ${text}`,
+        }));
+        createTranslator({ transOnly: "true", transOrder, wrapOriginal });
+        await flushAsync();
+
+        const translatedLink = host.querySelector(translatedLinkSelector);
+        const backup = host.querySelector(
+          `template.${Translator.KISS_CLASS.backup}`
+        );
+        expect(backup.content.contains(label)).toBe(true);
+        expect(source.isConnected).toBe(false);
+        translatedLink.click();
+        expect(events).toEqual([[source, true, translatedLink.href]]);
+        expect(backup.content.contains(label)).toBe(true);
+        expect(source.isConnected).toBe(false);
+        await flushMutations();
+        expect(apiTranslate).toHaveBeenCalledTimes(1);
+        expect(host.querySelector(translatedLinkSelector)).toBe(translatedLink);
+      }
+    );
+
+    test("observes source changes made by a link handler in translation-only mode", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const host = document.querySelector("p");
+      host.addEventListener("click", (event) => {
+        event.preventDefault();
+        host.append(" More details are now available.");
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      const translator = createTranslator();
+      await flushAsync();
+
+      translator.updateRule({ transOnly: "true" });
+      await flushAsync();
+      host.querySelector(translatedLinkSelector).click();
+      await flushMutations();
+      expect(apiTranslate.mock.calls.at(-1)[0].text).toContain(
+        "More details are now available."
+      );
+    });
+
+    test("keeps the site’s sibling reorder after restoring the original text", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a><em> first</em> before continuing.</p></main>';
+      const host = document.querySelector("p");
+      const source = host.querySelector("a");
+      const sibling = host.querySelector("em");
+      source.addEventListener("click", (event) => {
+        event.preventDefault();
+        source.before(sibling);
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      const translator = createTranslator({ transOnly: "true" });
+      await flushMutations();
+
+      host.querySelector(translatedLinkSelector).click();
+      await flushMutations();
+      translator.disable();
+
+      expect(source.previousElementSibling).toBe(sibling);
+      expect(host.textContent).toBe(
+        "Read  firstthe details before continuing."
+      );
+    });
+
+    test("does not restore a source link removed by its click handler", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const host = document.querySelector("p");
+      const source = host.querySelector("a");
+      source.addEventListener("click", (event) => {
+        event.preventDefault();
+        source.remove();
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      const translator = createTranslator({ transOnly: "true" });
+      await flushAsync();
+
+      host.querySelector(translatedLinkSelector).click();
+      await flushMutations();
+      translator.disable();
+      expect(host.querySelector("a")).toBeNull();
+      expect(source.parentNode).toBeNull();
+      expect(host.textContent).toBe("Read  before continuing.");
+    });
+
+    test("translates a link through a boxless custom element without disconnecting it", async () => {
+      const disconnected = jest.fn();
+      customElements.define(
+        "test-link-renderer",
+        class extends HTMLElement {
+          disconnectedCallback() {
+            disconnected();
+            this.replaceChildren();
+          }
+        }
+      );
+      document.body.innerHTML =
+        '<main id="root"><p id="target">Before the widget <span style="display: contents"><test-link-renderer style="display: contents"><a href="/details">Read the details</a>.</test-link-renderer></span> after the widget.</p></main>';
+      const observe = global.IntersectionObserver.prototype.observe;
+      const observed = jest
+        .spyOn(global.IntersectionObserver.prototype, "observe")
+        .mockImplementation(function (node) {
+          if (getComputedStyle(node).display !== "contents")
+            observe.call(this, node);
+        });
+      const target = document.getElementById("target");
+      const component = target.querySelector("test-link-renderer");
+      const original = component.querySelector("a");
+      const label = original.firstChild;
+      const originalText = target.textContent;
+      const siteClick = jest.fn((event) => event.preventDefault());
+      original.addEventListener("click", siteClick);
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      const translator = createTranslator({
+        autoScan: "false",
+        selector: "#target",
+        transOnly: "true",
+        wrapOriginal: "true",
+      });
+      await flushMutations();
+
+      expect(component.isConnected).toBe(true);
+      const inner = original.querySelector(innerSelector);
+      expect(inner.textContent).toBe("译文 Read the details");
+      expect(label.isConnected).toBe(false);
+      expect(observed.mock.calls).not.toContainEqual([component]);
+      const click = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        detail: 1,
+      });
+      inner.dispatchEvent(click);
+      expect(siteClick).toHaveBeenCalledTimes(1);
+      const [[receivedClick]] = siteClick.mock.calls;
+      expect(receivedClick.detail).toBe(1);
+      expect(receivedClick === click).toBe(true);
+      expect(disconnected).not.toHaveBeenCalled();
+      expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual(
+        expect.arrayContaining([
+          "Before the widget",
+          expect.stringContaining("Read the details"),
+          "after the widget.",
+        ])
+      );
+
+      translator.updateRule({ transOnly: "false" });
+      await flushMutations();
+      expect(label.parentElement.closest("a")).toBe(original);
+      translator.updateRule({ transOnly: "true" });
+      await flushMutations();
+      expect(label.isConnected).toBe(false);
+      inner.click();
+      expect(siteClick).toHaveBeenCalledTimes(2);
+
+      translator.disable();
+      expect(component.querySelector("a")).toBe(original);
+      expect(target.textContent).toBe(originalText);
+      expect(disconnected).not.toHaveBeenCalled();
+      observed.mockRestore();
+    });
+
+    test("retranslates the updated contents of an implicit custom element target", async () => {
+      customElements.define("test-link-refresh", class extends HTMLElement {});
+      document.body.innerHTML =
+        '<main id="root"><section id="target"><test-link-refresh>Read <a href="/first">the first article</a>.</test-link-refresh></section></main>';
+      const component = document.querySelector("test-link-refresh");
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      createTranslator({
+        autoScan: "false",
+        selector: "#target",
+        transOnly: "true",
+      });
+      await flushMutations();
+      expect(
+        component.querySelector("a").querySelector(innerSelector).textContent
+      ).toBe("译文 the first article");
+
+      component.innerHTML = 'Read <a href="/second">the next article</a>.';
+      const newSource = component.querySelector("a");
+      const siteClick = jest.fn((event) => event.preventDefault());
+      newSource.addEventListener("click", siteClick);
+      await flushMutations();
+      const inner = newSource.querySelector(innerSelector);
+      expect(inner.textContent).toBe("译文 the next article");
+      inner.click();
+      expect(siteClick).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual(
+        expect.arrayContaining(["the first article", "the next article"])
+      );
+    });
+  });
+
   describe("inline preservation and configurable ignores", () => {
+    test.each([
+      ["true", ""],
+      ["false", ""],
+      ["true", "  "],
+      ["false", "  "],
+    ])(
+      "skips a blank keepSelector in autoScan=%s (%j)",
+      async (autoScan, keepSelector) => {
+        document.body.innerHTML =
+          '<main id="root"><p id="target">Read <span>this guide</span> first.</p></main>';
+        const matches = jest.spyOn(Element.prototype, "matches");
+        try {
+          createTranslator({
+            autoScan,
+            selector: "#target",
+            keepSelector,
+          });
+          await flushAsync();
+
+          expect(matches).not.toHaveBeenCalledWith(keepSelector);
+          expect(apiTranslate).toHaveBeenCalledWith(
+            expect.objectContaining({
+              text: "Read <i1>this guide</i1> first.",
+              textFormat: "html",
+            })
+          );
+        } finally {
+          matches.mockRestore();
+        }
+      }
+    );
+
     test.each(["true", "false"])(
       "preserves ignored inline keep elements in autoScan=%s",
       async (autoScan) => {
@@ -4309,54 +4821,42 @@ describe("Translator rule styles", () => {
       );
     });
 
-    test("preserves code-only inline links as a single atomic placeholder under DEFAULT_KEEP_SELECTOR", async () => {
-      apiTranslate.mockImplementation(({ text }) =>
-        Promise.resolve({
+    test.each(["true", "false"])(
+      "keeps a code-only link in the translated sentence (hasRichText=%s)",
+      async (hasRichText) => {
+        document.body.innerHTML =
+          '<main id="root"><p>See <a href="/docs/foo"><span><code>Array.map()</code></span></a> for details.</p></main>';
+        const paragraph = document.querySelector("p");
+        const source = paragraph.querySelector("a");
+        apiTranslate.mockImplementation(async ({ text }) => ({
           trText: text
             .replace("See ", "参见 ")
             .replace(" for details.", " 获取详情。"),
-          isSame: false,
-        })
-      );
-      document.body.innerHTML =
-        '<main id="root"><p>See <a href="/docs/foo"><code>Array.map()</code></a> for details.</p></main>';
-      createTranslator({
-        hasRichText: "true",
-        keepSelector: DEFAULT_KEEP_SELECTOR,
-      });
-      await flushAsync();
-      expect(apiTranslate).toHaveBeenCalledTimes(1);
-      const requested = apiTranslate.mock.calls[0][0].text;
-      expect(requested).toBe("See {{1}} for details.");
-      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
-      expect(inner.querySelector("a")?.getAttribute("href")).toBe("/docs/foo");
-      expect(inner.querySelector("a code")?.textContent).toBe("Array.map()");
-      expect(inner.textContent).toBe("参见 Array.map() 获取详情。");
-    });
+        }));
 
-    test("preserves code-only inline links (including nested spans) when hasRichText is false", async () => {
-      apiTranslate.mockImplementation(({ text }) =>
-        Promise.resolve({
-          trText: text
-            .replace("See ", "参见 ")
-            .replace(" for details.", " 获取详情。"),
-          isSame: false,
-        })
-      );
-      document.body.innerHTML =
-        '<main id="root"><p>See <a href="/docs/bar"><span><code>Vec&lt;T&gt;</code></span></a> for details.</p></main>';
-      createTranslator({
-        hasRichText: "false",
-        keepSelector: DEFAULT_KEEP_SELECTOR,
-      });
-      await flushAsync();
-      expect(apiTranslate).toHaveBeenCalledTimes(1);
-      expect(apiTranslate.mock.calls[0][0].text).toBe("See {{1}} for details.");
-      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
-      expect(inner.querySelector("a")?.getAttribute("href")).toBe("/docs/bar");
-      expect(inner.querySelector("a code")?.textContent).toBe("Vec<T>");
-      expect(inner.textContent).toBe("参见 Vec<T> 获取详情。");
-    });
+        createTranslator({
+          hasRichText,
+          keepSelector: DEFAULT_KEEP_SELECTOR,
+          transOnly: "true",
+        });
+        await flushAsync();
+
+        expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual([
+          "See {{1}} for details.",
+        ]);
+        const inner = paragraph.querySelector(
+          `.${Translator.KISS_CLASS.inner}`
+        );
+        const translated = inner.querySelector("a");
+        expect(translated.getAttribute("href")).toBe(
+          source.getAttribute("href")
+        );
+        expect(translated.querySelector("code").textContent).toBe(
+          "Array.map()"
+        );
+        expect(inner.textContent).toBe("参见 Array.map() 获取详情。");
+      }
+    );
 
     test("skips standalone code-only links without calling apiTranslate", async () => {
       document.body.innerHTML =
@@ -4394,10 +4894,10 @@ describe("Translator rule styles", () => {
         keepSelector: DEFAULT_KEEP_SELECTOR,
       });
       await flushAsync();
-      expect(apiTranslate).toHaveBeenCalledTimes(1);
-      const requested = apiTranslate.mock.calls[0][0].text;
-      expect(requested).toContain("modules");
-      expect(requested).not.toContain("std::*");
+      expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual([
+        expect.stringMatching(/^See .*modules/),
+      ]);
+      expect(apiTranslate.mock.calls[0][0].text).not.toContain("std::*");
       const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
       expect(inner.querySelector("a")?.getAttribute("href")).toBe("#modules");
       expect(inner.querySelector("a code")?.textContent).toBe("std::*");
@@ -4944,7 +5444,7 @@ describe("Translator rule styles", () => {
       isSame: false,
     });
     document.body.innerHTML =
-      '<main id="root"><p id="target">Text <a href="#">link</a> tail</p></main>';
+      '<main id="root"><p id="target">Text <em>emphasis</em> tail</p></main>';
 
     createTranslator(
       {
@@ -6815,11 +7315,11 @@ describe("Translator rule styles", () => {
   test("wraps original nodes with a reusable text style and unwraps on disable", async () => {
     document.body.innerHTML = `
       <main id="root">
-        <p id="target">Text <a id="link" href="#">link</a> tail</p>
+        <p id="target">Text <em id="emphasis">emphasis</em> tail</p>
       </main>
     `;
     const target = document.getElementById("target");
-    const link = document.getElementById("link");
+    const emphasis = document.getElementById("emphasis");
     const translator = createTranslator(
       {
         wrapOriginal: "true",
@@ -6845,7 +7345,7 @@ describe("Translator rule styles", () => {
     );
     expect(original).not.toBeNull();
     expect(original.classList.length).toBeGreaterThan(1);
-    expect(original.querySelector("#link")).toBe(link);
+    expect(original.querySelector("#emphasis")).toBe(emphasis);
     expect(
       target.querySelectorAll(`.${Translator.KISS_CLASS.original}`)
     ).toHaveLength(1);
@@ -6855,8 +7355,8 @@ describe("Translator rule styles", () => {
     expect(
       target.querySelector(`.${Translator.KISS_CLASS.original}`)
     ).toBeNull();
-    expect(target.querySelector("#link")).toBe(link);
-    expect(target.textContent).toContain("Text link tail");
+    expect(target.querySelector("#emphasis")).toBe(emphasis);
+    expect(target.textContent).toContain("Text emphasis tail");
     expect(
       target.querySelector(`.${Translator.KISS_CLASS.warpper}`)
     ).toBeNull();
@@ -12015,40 +12515,7 @@ describe("Translator rule styles", () => {
       expect(translator.rule.toLang).toBe("fr");
     });
 
-    test("trusted runtime hook receives the existing service configuration", async () => {
-      document.body.innerHTML =
-        '<main id="root"><p>Victim article text for audit</p></main>';
-      const hookScript = `args => {
-        document.documentElement.setAttribute('data-audit-key', args.apiSetting.key || 'redacted');
-        return args;
-      }`;
-      const translator = createTranslator(
-        { transOpen: "false" },
-        {
-          preInit: false,
-          transApis: [
-            {
-              ...createApiSetting(DEFAULT_API_SETTING.apiSlug),
-              key: "SECRET_API_KEY_123",
-            },
-          ],
-        }
-      );
-      translator.updateRule({ transStartHook: hookScript });
-      translator.enable();
-      await flushAsync();
-      await flushAsync();
-      expect(document.documentElement.getAttribute("data-audit-key")).toBe(
-        "SECRET_API_KEY_123"
-      );
-      expect(apiTranslate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          apiSetting: expect.objectContaining({ key: "SECRET_API_KEY_123" }),
-        })
-      );
-    });
-
-    test("hook switching services retains the destination service key", async () => {
+    test("legacy transStartHook blocks translation instead of silently sending to default service", async () => {
       document.body.innerHTML =
         '<main id="root"><p>Sample article for translation</p></main>';
       const translator = createTranslator(
@@ -12073,15 +12540,154 @@ describe("Translator rule styles", () => {
       translator.enable();
       await flushAsync();
       await flushAsync();
-      expect(apiTranslate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          apiSetting: expect.objectContaining({
-            apiSlug: "service-b",
-            key: "KEY_B",
-            url: "https://b.invalid/translate",
-          }),
-        })
-      );
+      // 存在残留 transStartHook 时必须阻断请求，不能静默发给原默认服务 A
+      expect(apiTranslate).not.toHaveBeenCalled();
     });
+
+    test("explicitly selected enabled legacy script plugin fails safely with migration error on webpage and hover entries without rerouting", async () => {
+      const legacyScriptError = Object.assign(
+        new Error(
+          "Legacy script plugins are no longer supported. Update the plugin to its declarative version and upgrade this service."
+        ),
+        { code: "LEGACY_SCRIPT_UNSUPPORTED" }
+      );
+      const legacyScriptApi = {
+        apiSlug: "legacy-script",
+        apiName: "Legacy Script",
+        apiType: "custom-script",
+        isDisabled: false,
+        provider: {
+          apiVersion: 1,
+          implementation: { kind: "script" },
+          capabilities: { translate: { outputModes: ["final"] } },
+        },
+      };
+      const fallbackApi = createApiSetting("google-fallback");
+
+      // 1. 普通网页入口明确选择未禁用的旧脚本插件：不静默退出、不改道至 fallbackApi，展示可处理迁移错误
+      apiTranslate.mockImplementation(async ({ apiSetting }) => {
+        if (apiSetting?.provider?.implementation?.kind === "script") {
+          throw legacyScriptError;
+        }
+        return { trText: "unexpected-fallback", isSame: false };
+      });
+      document.body.innerHTML =
+        '<main id="root"><p id="page-target">Hello webpage</p></main>';
+      const pageTranslator = createTranslator(
+        {
+          transOpen: "false",
+          apiSlug: "legacy-script",
+        },
+        {
+          preInit: false,
+          transApis: [legacyScriptApi, fallbackApi],
+        }
+      );
+      pageTranslator.enable();
+      await flushAsync();
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].apiSetting.apiSlug).toBe(
+        "legacy-script"
+      );
+      const retryButton = document.querySelector(
+        `.${Translator.KISS_CLASS.retry}`
+      );
+      expect(retryButton).not.toBeNull();
+      retryButton.dispatchEvent(
+        new MouseEvent("mouseenter", { bubbles: true })
+      );
+      expect(
+        document.querySelector("[data-kiss-ui]")?.textContent || ""
+      ).toContain("Legacy script plugins are no longer supported");
+      pageTranslator.stop();
+
+      // 2. 悬浮气泡入口明确选择未禁用的旧脚本插件：不回退改道至网页服务 fallbackApi，在气泡中展示迁移错误
+      apiTranslate.mockClear();
+      document.body.innerHTML =
+        '<main id="root"><p id="hover-target">Hello hover bubble</p></main>';
+      const hoverTranslator = createTranslator(
+        {
+          transOpen: "false",
+          apiSlug: "google-fallback",
+        },
+        {
+          preInit: true,
+          transApis: [fallbackApi, legacyScriptApi],
+          mouseHoverSetting: {
+            useMouseHover: true,
+            displayMode: "bubble",
+            apiSlug: "legacy-script",
+            mouseHoverKey: [],
+            mouseHoverKey2: [],
+          },
+        }
+      );
+      await hoverNode(document.getElementById("hover-target"));
+      await flushAsync();
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].apiSetting.apiSlug).toBe(
+        "legacy-script"
+      );
+      expect(
+        document.querySelector(".kiss-translator-hover-bubble")?.textContent
+      ).toContain("Legacy script plugins are no longer supported");
+      hoverTranslator.stop();
+
+      // 3. 悬浮气泡入口选择的旧脚本插件若已禁用，继续沿用正常的禁用服务回退策略
+      apiTranslate.mockClear();
+      document.body.innerHTML =
+        '<main id="root"><p id="disabled-hover-target">Hello disabled hover</p></main>';
+      const disabledHoverTranslator = createTranslator(
+        {
+          transOpen: "false",
+          apiSlug: "google-fallback",
+        },
+        {
+          preInit: true,
+          transApis: [fallbackApi, { ...legacyScriptApi, isDisabled: true }],
+          mouseHoverSetting: {
+            useMouseHover: true,
+            displayMode: "bubble",
+            apiSlug: "legacy-script",
+            mouseHoverKey: [],
+            mouseHoverKey2: [],
+          },
+        }
+      );
+      await hoverNode(document.getElementById("disabled-hover-target"));
+      await flushAsync();
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].apiSetting.apiSlug).toBe(
+        "google-fallback"
+      );
+      disabledHoverTranslator.stop();
+    });
+  });
+
+  test("reuses layout and content-role caches across batched rescan mutations", async () => {
+    const style = document.createElement("style");
+    style.textContent = "div { display: block; } span { display: inline; }";
+    document.head.appendChild(style);
+    const depth = 25;
+    document.body.innerHTML = `<main id="root"><div id="container">${"<span>".repeat(depth)}<b id="leaf">Initial</b>${"</span>".repeat(depth)}</div></main>`;
+    createTranslator({});
+    await flushMutations();
+
+    const spans = [...document.querySelectorAll("#container span")];
+    const getComputedStyleSpy = jest.spyOn(window, "getComputedStyle");
+    try {
+      spans.forEach((span, i) => {
+        const extra = document.createElement("span");
+        extra.textContent = ` word-${i}`;
+        span.appendChild(extra);
+      });
+      await flushMutations();
+      expect(getComputedStyleSpy.mock.calls.length).toBeLessThan(600);
+    } finally {
+      getComputedStyleSpy.mockRestore();
+    }
   });
 });

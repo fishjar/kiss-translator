@@ -103,6 +103,11 @@
 - **Thunderbird**：[GitHub Releases (.xpi)](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**：未対応（Mac / iOS 計画中）
 
+[GitHub Releases](https://github.com/fishjar/kiss-translator/releases) の **Assets** には、Chrome、Edge、Firefox 向けの完全版 ZIP と、ファイル名が `-lite.zip` で終わる **Lite** 版 ZIP があります。Lite 版では端末上のモデル実行環境を省き、オンライン翻訳・OCR・音声認識は引き続き利用できます。ローカルモデルを使うには完全版が必要です。
+
+- **Chrome / Edge**：Lite 版 ZIP を展開し、拡張機能の管理ページでデベロッパーモードを有効にします。「パッケージ化されていない拡張機能を読み込む」を選び、`manifest.json` のあるフォルダーを指定します。
+- **Firefox**：`about:debugging#/runtime/this-firefox` を開き、「一時的なアドオンを読み込む」で Lite 版 ZIP を選びます。Firefox を終了すると一時的に読み込んだアドオンは削除されます。
+
 ### ユーザースクリプト
 
 - **デスクトップ（Chrome / Edge / Firefox）**：[Tampermonkey](https://www.tampermonkey.net/) または [Violentmonkey](https://violentmonkey.github.io/) を導入後、以下からインストール：
@@ -194,6 +199,7 @@ pnpm install
 # 3. よく使う開発・ビルドコマンド
 pnpm build:chrome      # Chrome/Edge 向け拡張機能のビルド（build/chrome に出力）
 pnpm build:firefox     # Firefox 向け拡張機能のビルド（build/firefox に出力）
+pnpm build:lite        # Chrome、Edge、Firefox 向け Lite 版をビルドして ZIP にまとめる
 pnpm start             # Web 版ローカル開発サーバー起動（http://localhost:3000）
 pnpm check:pr          # PR 提出前のフォーマット＆ビルド検証
 pnpm build             # 全プラットフォーム向けの一括フルビルド

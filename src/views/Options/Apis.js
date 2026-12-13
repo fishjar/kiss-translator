@@ -8,6 +8,7 @@ import useServiceFeedback, {
   describeConfigurationError,
 } from "./ServiceFeedback";
 import CapabilityOptions from "./CapabilityOptions";
+import localModelTasks from "../../config/localModelTasks.json";
 import {
   ServiceFormHeader,
   BooleanServiceOption,
@@ -82,18 +83,12 @@ import { useConfirm } from "../../hooks/Confirm";
 import { fetchModelCatalog } from "../../libs/modelList";
 import Box from "@mui/material/Box";
 import ReusableAutocomplete from "./ReusableAutocomplete";
-import LocalModelSelect from "./LocalModelSelect";
 import TtsVoiceSelect from "./TtsVoiceSelect";
 import { OPT_TRANS_SYSTEM_TTS } from "../../config/apiConstants";
-import {
-  localTtsVoiceOptions,
-  defaultLocalTtsVoice,
-} from "../../localAi/core/ttsVoices";
 import ShowMoreButton from "./ShowMoreButton";
 import {
   OPT_TRANS_DEEPLX,
   // OPT_TRANS_OLLAMA,
-  OPT_TRANS_CUSTOMIZE,
   OPT_TRANS_EPHONEAI,
   OPT_TRANS_APIMART,
   OPT_TRANS_BUILTINAI,
@@ -139,6 +134,7 @@ import {
 } from "../../config/prompt";
 import { usePromptList } from "../../hooks/Prompt";
 import ApiProviderIcon from "../../components/ApiProviderIcon";
+import { hasCustomLegacyApiHooks } from "../../apis/legacyHooksCheck";
 import {
   useRevealSearchTarget,
   useSettingsSearchTarget,
@@ -297,6 +293,11 @@ function LegacyApiFields({
     if (type === "checkbox" || type === "switch") {
       value = checked;
     }
+    const backends =
+      name === "modelRef" ? localModelTasks.backends[value] : null;
+    // 切换模型时先选定支持的设备，避免按旧设备计算能力导致服务失效。
+    const nextDevice =
+      backends && !backends.includes(device || "webgpu") ? backends[0] : null;
 
     const shouldNormalizeThinking = [
       "model",
@@ -332,6 +333,7 @@ function LegacyApiFields({
       const supported = supportedApiCapabilities({
         ...baseData,
         [name]: value,
+        ...(nextDevice && { device: nextDevice }),
       });
       const previous = enabledApiCapabilities(baseData);
       if (
@@ -350,15 +352,21 @@ function LegacyApiFields({
       const newData = {
         ...baseData,
         [name]: value,
+        ...(nextDevice && { device: nextDevice }),
       };
 
-      if (
-        name === "modelRef" &&
-        !localTtsVoiceOptions(value).some(
-          (voice) => voice.value === baseData.voice
+      if (process.env.REACT_APP_LITE !== "true" && name === "modelRef") {
+        const {
+          localTtsVoiceOptions,
+          defaultLocalTtsVoice,
+        } = require("../../localAi/core/ttsVoices");
+        if (
+          !localTtsVoiceOptions(value).some(
+            (voice) => voice.value === baseData.voice
+          )
         )
-      )
-        newData.voice = defaultLocalTtsVoice(value);
+          newData.voice = defaultLocalTtsVoice(value);
+      }
 
       if (["model", "modelRef", "device", "url"].includes(name)) {
         const supported = supportedApiCapabilities(newData);
@@ -588,8 +596,6 @@ function LegacyApiFields({
     fetchLimit = DEFAULT_FETCH_LIMIT,
     fetchInterval = DEFAULT_FETCH_INTERVAL,
     httpTimeout = DEFAULT_HTTP_TIMEOUT,
-    reqHook = "",
-    resHook = "",
     temperature = 0,
     maxTokens = 20480,
     apiName = "",
@@ -621,6 +627,10 @@ function LegacyApiFields({
     subtitlePromptSlug = "",
     dictPromptSlug = "",
   } = activeFormData;
+  const LocalModelSelect =
+    process.env.REACT_APP_LITE !== "true"
+      ? require("./LocalModelSelect").default
+      : null;
   const hasCapability = (cap) => supportsApiCapability(activeFormData, cap);
   const { batch: hasBatch, stream: hasStreaming } =
     serviceTransportFeatures(activeFormData);
@@ -871,9 +881,81 @@ function LegacyApiFields({
     url,
   ]);
 
+  const hasLegacyApiHooks = hasCustomLegacyApiHooks(activeFormData);
+
+  const handleClearLegacyApiHooks = async () => {
+    if (pendingSave.current) return;
+    const previousApi = lastSyncedApiRef.current;
+    const previousHooks = {};
+    if (Object.prototype.hasOwnProperty.call(activeFormData, "reqHook")) {
+      previousHooks.reqHook = activeFormData.reqHook;
+    }
+    if (Object.prototype.hasOwnProperty.call(activeFormData, "resHook")) {
+      previousHooks.resHook = activeFormData.resHook;
+    }
+    const clearedHooks = { reqHook: "", resHook: "" };
+    pendingSave.current = previousApi;
+    setSaving(true);
+    try {
+      await update(clearedHooks);
+      setFormData((prevData) => {
+        if (prevData?.apiSlug && prevData.apiSlug !== apiSlug) {
+          return prevData;
+        }
+        const baseData = prevData?.apiSlug === apiSlug ? prevData : api || {};
+        return { ...baseData, ...clearedHooks };
+      });
+    } catch (error) {
+      // 乐观写入失败回滚时恢复旧 Hook 字段，确保一键清理重试入口与未保存草稿不被破坏
+      setFormData((prevData) => {
+        if (prevData?.apiSlug && prevData.apiSlug !== apiSlug) {
+          return prevData;
+        }
+        const baseData = prevData?.apiSlug === apiSlug ? prevData : api || {};
+        const restored = { ...baseData };
+        for (const key of ["reqHook", "resHook"]) {
+          if (Object.prototype.hasOwnProperty.call(previousHooks, key)) {
+            restored[key] = previousHooks[key];
+          } else {
+            delete restored[key];
+          }
+        }
+        return restored;
+      });
+      showFeedback({
+        title: i18n("plugin_save_failed"),
+        severity: "error",
+        message: error?.message || String(error),
+      });
+    } finally {
+      pendingSave.current = false;
+      setSaving(false);
+    }
+  };
+
   return (
     <Stack spacing={3} useFlexGap>
       <Stack className="kt-service-card kt-service-configuration" spacing={3}>
+        {hasLegacyApiHooks && (
+          <Alert
+            severity="warning"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                disabled={saving}
+                onClick={handleClearLegacyApiHooks}
+              >
+                {i18n("clear_legacy_hooks", "清理旧 Hook 并保存")}
+              </Button>
+            }
+          >
+            {i18n(
+              "legacy_api_hooks_disabled_notice",
+              "该接口仍包含已停用的 reqHook / resHook 脚本配置。系统已暂停调用该接口，请清理旧 Hook 后重试，或改用声明式接口插件。"
+            )}
+          </Alert>
+        )}
         <ServiceFormHeader
           api={activeFormData}
           onChange={(name, value) => handleChange({ target: { name, value } })}
@@ -890,7 +972,7 @@ function LegacyApiFields({
             />
           </Box>
 
-          {sourceType === "local" && (
+          {process.env.REACT_APP_LITE !== "true" && sourceType === "local" && (
             <>
               <Stack spacing={2} sx={{ gridColumn: "1 / -1" }}>
                 <LocalModelSelect
@@ -913,10 +995,22 @@ function LegacyApiFields({
                   "WebGPU（推荐，硬件 GPU 加速）；WASM（CPU 模式，高兼容）"
                 )}
               >
-                <MenuItem value="webgpu">
+                <MenuItem
+                  value="webgpu"
+                  disabled={
+                    localModelTasks.backends[modelRef]?.includes("webgpu") ===
+                    false
+                  }
+                >
                   {i18n("compute_device_webgpu", "WebGPU（GPU 加速，推荐）")}
                 </MenuItem>
-                <MenuItem value="wasm">
+                <MenuItem
+                  value="wasm"
+                  disabled={
+                    localModelTasks.backends[modelRef]?.includes("wasm") ===
+                    false
+                  }
+                >
                   {i18n("compute_device_wasm", "WASM（CPU 模式，高兼容）")}
                 </MenuItem>
               </TextField>
@@ -1133,45 +1227,6 @@ function LegacyApiFields({
           />
         </>
       )} */}
-
-          {apiType === OPT_TRANS_CUSTOMIZE && (
-            <>
-              <CodeField
-                size="small"
-                sx={{ gridColumn: "1 / -1" }}
-                label={"Request Hook"}
-                name="reqHook"
-                value={reqHook}
-                onChange={handleChange}
-                maxRows={10}
-                FormHelperTextProps={{
-                  component: "div",
-                }}
-                helperText={
-                  <Box component="pre" sx={{ overflowX: "auto" }}>
-                    {i18n("request_hook_helper")}
-                  </Box>
-                }
-              />
-              <CodeField
-                size="small"
-                sx={{ gridColumn: "1 / -1" }}
-                label={"Response Hook"}
-                name="resHook"
-                value={resHook}
-                onChange={handleChange}
-                maxRows={10}
-                FormHelperTextProps={{
-                  component: "div",
-                }}
-                helperText={
-                  <Box component="pre" sx={{ overflowX: "auto" }}>
-                    {i18n("response_hook_helper")}
-                  </Box>
-                }
-              />
-            </>
-          )}
 
           {hasBatch && (
             <>
@@ -1640,48 +1695,6 @@ function LegacyApiFields({
                   />
                 </>
               )}
-
-              {sourceType === "network" &&
-                hasTranslation &&
-                apiType !== OPT_TRANS_CUSTOMIZE &&
-                apiType !== OPT_TRANS_BUILTINAI && (
-                  <>
-                    <CodeField
-                      size="small"
-                      sx={{ gridColumn: "1 / -1" }}
-                      label={"Request Hook"}
-                      name="reqHook"
-                      value={reqHook}
-                      onChange={handleChange}
-                      maxRows={10}
-                      FormHelperTextProps={{
-                        component: "div",
-                      }}
-                      helperText={
-                        <Box component="pre" sx={{ overflowX: "auto" }}>
-                          {i18n("request_hook_helper")}
-                        </Box>
-                      }
-                    />
-                    <CodeField
-                      size="small"
-                      sx={{ gridColumn: "1 / -1" }}
-                      label={"Response Hook"}
-                      name="resHook"
-                      value={resHook}
-                      onChange={handleChange}
-                      maxRows={10}
-                      FormHelperTextProps={{
-                        component: "div",
-                      }}
-                      helperText={
-                        <Box component="pre" sx={{ overflowX: "auto" }}>
-                          {i18n("response_hook_helper")}
-                        </Box>
-                      }
-                    />
-                  </>
-                )}
             </>
           )}
         </Box>
@@ -1990,7 +2003,13 @@ export default function Apis() {
   const detailPanelRef = useRef(null);
 
   const apiItems = useMemo(
-    () => transApis.map((api) => ({ api })),
+    () =>
+      transApis
+        .filter(
+          (api) =>
+            process.env.REACT_APP_LITE !== "true" || api.apiType !== "LocalAI"
+        )
+        .map((api) => ({ api })),
     [transApis]
   );
 
@@ -2311,7 +2330,7 @@ export default function Apis() {
           <br />
           {i18n("about_api_4")}
           <Link
-            href="https://github.com/fishjar/kiss-translator/blob/master/custom-api_v2.md"
+            href="https://github.com/fishjar/kiss-translator-plugins/blob/main/docs/plugin-development-guide.md"
             target="_blank"
           >
             {i18n("goto_custom_api_example")}

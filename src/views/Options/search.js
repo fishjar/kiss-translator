@@ -525,6 +525,14 @@ export function searchSettingsGroups(groups, query, uiLang) {
       ...group,
       items: group.items
         .map(([id, label, path, Icon, entries]) => {
+          if (
+            process.env.REACT_APP_LITE === "true" &&
+            id === "local-ai" &&
+            terms.every((term) =>
+              normalizeSearchText(label, uiLang).includes(term)
+            )
+          )
+            return [id, label, path, Icon, []];
           const matches = entries.filter((entry) =>
             terms.every((term) => entry.text.includes(term))
           );

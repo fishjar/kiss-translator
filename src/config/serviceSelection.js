@@ -11,7 +11,6 @@ import {
 } from "../providers/capabilities";
 import { getBuiltinServiceDefinition } from "../builtin-plugins/definitions";
 import { resolveBuiltinCapabilities } from "../builtin-plugins/capabilities";
-import localModelTasks from "./localModelTasks.json";
 import { validateServiceConfig } from "../providers/instances";
 
 export const SOURCE_TYPES = ["builtin", "local", "network"];
@@ -19,7 +18,11 @@ export const CAPABILITIES = PROVIDER_CAPABILITIES;
 
 /** Pure metadata projection shared by forms, selectors and task admission. */
 export function projectApiCapabilities(api) {
-  if (!api) return {};
+  if (
+    !api ||
+    (process.env.REACT_APP_LITE === "true" && api.apiType === OPT_TRANS_LOCALAI)
+  )
+    return {};
   const definition = getBuiltinServiceDefinition(api.apiType);
   if (
     !definition ||
@@ -95,10 +98,14 @@ export const isApiAvailableFor = (
     if (!isApiConfigured(projected)) return false;
     return ["chrome", "edge", "firefox"].includes(process.env.REACT_APP_CLIENT);
   }
-  if (api.apiType === OPT_TRANS_LOCALAI) {
+  if (
+    process.env.REACT_APP_LITE !== "true" &&
+    api.apiType === OPT_TRANS_LOCALAI
+  ) {
     if (!["chrome", "edge", "firefox"].includes(process.env.REACT_APP_CLIENT))
       return false;
     if (context.installedModels) {
+      const localModelTasks = require("./localModelTasks.json");
       const group = localModelTasks.ocrGroups.find(
         (item) => item.id === api.modelRef
       );

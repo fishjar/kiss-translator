@@ -3757,7 +3757,7 @@ export default function FileTranslateView() {
         }
       />
 
-      {connected && (
+      {connected && context.features?.localAi !== false && (
         <LocalServiceNotice
           apis={(setting?.transApis || []).filter((api) =>
             [

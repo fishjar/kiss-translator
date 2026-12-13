@@ -84,7 +84,8 @@
 
 ### 进阶功能上手
 
-- **使用接口插件**：在「接口插件」页面导入 ZIP 文件、文件夹或 GitHub/HTTPS 仓库链接，完成权限检查并授权；随后在「服务配置 → 添加 → 外部插件」中创建服务实例并配置使用。（注：授权属于本机状态，同步到新设备后需重新授权）。
+- **使用声明式接口插件**：在「接口插件」页面从官方/社区目录安装、输入 HTTPS JSON / GitHub 链接，或直接导入本地单文件 `manifest.json`（纯声明式配置，零外部可执行脚本）；随后在「服务配置 → 添加 → 外部插件」中创建服务实例并配置使用。（注：授权属于本机状态，同步到新设备后需重新授权）。
+- **隐私权政策**：详见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md) / [PRIVACY.md](PRIVACY.md)。
 - **启用本地 AI**：打开「本地 AI」模块，先检测设备环境（WebGPU/WASM 等）；在「模型中心」下载所需任务模型，并在任务测试页调试；随后在「服务配置」中添加对应的本地 AI 服务并在各场景中选用。
 - **文档与图片翻译**：打开「文件翻译」页面，上传文件并设定源语言与目标语言；分别选择识别与翻译服务后点击处理。PDF 支持逐步执行版面识别与翻译，EPUB 支持单章或全书翻译，处理完成后选择相应格式导出。
 
@@ -102,6 +103,11 @@
 - **Firefox**：[Firefox 附加组件安装](https://addons.mozilla.org/zh-CN/firefox/addon/kiss-translator/)
 - **Thunderbird**：[GitHub Releases 下载 xpi](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**：暂未支持（Mac / iOS 规划中）
+
+在 [GitHub Releases](https://github.com/fishjar/kiss-translator/releases) 的 **Assets** 中，Chrome、Edge 和 Firefox 提供完整版 ZIP 和以 `-lite.zip` 结尾的 **Lite** ZIP。Lite 省去端侧模型运行时，仍可使用网络翻译、网络 OCR 和网络 ASR。本地模型需要完整版。
+
+- **Chrome / Edge**：解压对应的 Lite ZIP，在扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，再选中包含 `manifest.json` 的目录。
+- **Firefox**：在 `about:debugging#/runtime/this-firefox` 中选择「临时载入附加组件」，选中 Lite ZIP。临时加载在关闭 Firefox 后失效。
 
 ### 油猴脚本
 
@@ -194,6 +200,7 @@ pnpm install
 # 3. 常用开发与构建命令
 pnpm build:chrome      # 构建 Chrome/Edge 扩展（输出至 build/chrome）
 pnpm build:firefox     # 构建 Firefox 扩展（输出至 build/firefox）
+pnpm build:lite        # 构建 Chrome、Edge、Firefox 的 Lite 版并打包
 pnpm start             # 启动 Web 端本地开发调试（http://localhost:3000）
 pnpm check:pr          # 提交 PR 前代码格式化与构建自检
 pnpm build             # 全量打包构建所有平台

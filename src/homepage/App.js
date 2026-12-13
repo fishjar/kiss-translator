@@ -30,6 +30,7 @@ import CssBaseline from "@mui/material/CssBaseline";
 import FormControl from "@mui/material/FormControl";
 import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
+import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
 import ThemeProvider from "@mui/material/styles/ThemeProvider";
@@ -37,6 +38,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { homepageContent, languageOptions } from "./content";
+import privacyContent from "./privacyContent.generated.json";
 import { getHomepageTheme, getHomepageTokens } from "./theme";
 import { useHomepageSettings } from "./useHomepageSettings";
 
@@ -91,8 +93,10 @@ function Header({
   themeMode,
   toggleThemeMode,
   tokens,
+  showTelegram = true,
 }) {
   const compact = useMediaQuery("(max-width:520px)");
+  const homeHref = `./?lang=${language === "zh_CN" ? "zh" : language}`;
 
   return (
     <Stack
@@ -106,7 +110,15 @@ function Header({
         borderBottom: `1px solid ${tokens.border}`,
       }}
     >
-      <Stack direction="row" spacing={1.4} alignItems="center">
+      <Stack
+        component={Link}
+        href={homeHref}
+        underline="none"
+        color="inherit"
+        direction="row"
+        spacing={1.4}
+        alignItems="center"
+      >
         <LogoMark tokens={tokens} />
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="h6" sx={{ fontWeight: 760, lineHeight: 1 }}>
@@ -131,18 +143,20 @@ function Header({
         justifyContent={{ xs: "space-between", md: "flex-end" }}
         sx={{ flexWrap: "wrap", rowGap: 1 }}
       >
-        <Button
-          component={Link}
-          href="https://t.me/+RRCu_4oNwrM2NmFl"
-          {...externalLinkProps}
-          startIcon={<TelegramIcon />}
-          endIcon={compact ? null : <OpenInNewIcon />}
-          variant="text"
-          color="inherit"
-          sx={{ minWidth: 0 }}
-        >
-          {content.navTelegram}
-        </Button>
+        {showTelegram && (
+          <Button
+            component={Link}
+            href="https://t.me/+RRCu_4oNwrM2NmFl"
+            {...externalLinkProps}
+            startIcon={<TelegramIcon />}
+            endIcon={compact ? null : <OpenInNewIcon />}
+            variant="text"
+            color="inherit"
+            sx={{ minWidth: 0 }}
+          >
+            {content.navTelegram}
+          </Button>
+        )}
         <Button
           component={Link}
           href={process.env.REACT_APP_HOMEPAGE}
@@ -156,11 +170,11 @@ function Header({
           {content.navGithub}
         </Button>
         <FormControl size="small" sx={{ minWidth: { xs: 132, sm: 168 } }}>
+          {/* 使用 MUI 标准 Select（非 native），避免不同宽度/浏览器下原生 <select> 额外渲染系统下拉箭头 */}
           <Select
-            native
             value={language}
             onChange={(event) => setLanguage(event.target.value)}
-            aria-label={content.languageLabel}
+            inputProps={{ "aria-label": content.languageLabel }}
             sx={{
               borderRadius: 2,
               fontWeight: 700,
@@ -170,9 +184,9 @@ function Header({
             }}
           >
             {languageOptions.map((option) => (
-              <option key={option.value} value={option.value}>
+              <MenuItem key={option.value} value={option.value}>
                 {option.label}
-              </option>
+              </MenuItem>
             ))}
           </Select>
         </FormControl>
@@ -403,7 +417,7 @@ function Hero({ content, tokens }) {
           >
             <Box>{"> page.translate({ mode: 'bilingual' })"}</Box>
             <Box>{"> subtitle.youtube({ aiSegment: true })"}</Box>
-            <Box>{"> api.hooks({ streaming: true })"}</Box>
+            <Box>{"> provider.declarative({ streaming: true })"}</Box>
           </Box>
         </Stack>
       </Card>
@@ -753,21 +767,94 @@ function Donation({ content, tokens }) {
   );
 }
 
+function PrivacyArticle({ html, tokens }) {
+  return (
+    <Box component="main" sx={{ py: { xs: 3, sm: 5 } }}>
+      <Card
+        elevation={0}
+        sx={{
+          maxWidth: 880,
+          mx: "auto",
+          p: { xs: 2.5, sm: 4.5 },
+          border: `1px solid ${tokens.border}`,
+          bgcolor: tokens.panel,
+          boxShadow: tokens.shadow,
+          backdropFilter: "blur(8px)",
+          "& h1": {
+            fontSize: { xs: "1.6rem", sm: "1.9rem" },
+            fontWeight: 760,
+            mt: 0,
+            mb: 1.5,
+            lineHeight: 1.25,
+          },
+          "& h2": {
+            fontSize: "1.25rem",
+            fontWeight: 720,
+            mt: 3.5,
+            mb: 1.25,
+            pb: 1,
+            borderBottom: `1px solid ${tokens.border}`,
+          },
+          "& p, & li": {
+            fontSize: "0.95rem",
+            lineHeight: 1.75,
+          },
+          "& ul": {
+            pl: 2.75,
+          },
+          "& li + li": {
+            mt: 0.75,
+          },
+          "& code": {
+            fontFamily:
+              "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+            fontSize: "0.88em",
+            color: tokens.code,
+            bgcolor: tokens.panelSoft,
+            border: `1px solid ${tokens.border}`,
+            px: 0.75,
+            py: 0.15,
+            borderRadius: 1,
+          },
+          "& a": {
+            color: "primary.main",
+            textDecoration: "none",
+            fontWeight: 500,
+            "&:hover": { textDecoration: "underline" },
+          },
+        }}
+      >
+        <Box component="article" dangerouslySetInnerHTML={{ __html: html }} />
+      </Card>
+    </Box>
+  );
+}
+
+const isPrivacyPage = () =>
+  typeof window !== "undefined" &&
+  /\/privacy(?:\.html)?$/i.test(window.location.pathname);
+
 function Homepage() {
   const { language, setLanguage, themeMode, toggleThemeMode } =
     useHomepageSettings();
   const content = homepageContent[language] || homepageContent.en;
   const theme = useMemo(() => getHomepageTheme(themeMode), [themeMode]);
   const tokens = useMemo(() => getHomepageTokens(themeMode), [themeMode]);
+  const privacyMode = isPrivacyPage();
+  const privacyHtml = language.startsWith("zh")
+    ? privacyContent.zh
+    : privacyContent.en;
 
   useEffect(() => {
     if (typeof document === "undefined") return;
-    document.title = `${content.title} | KISS Translator`;
+    document.title = privacyMode
+      ? `${content.privacyPolicy} | KISS Translator`
+      : `${content.title} | KISS Translator`;
     const descMeta = document.querySelector('meta[name="description"]');
     if (descMeta && content.subtitle) {
       descMeta.setAttribute("content", content.subtitle);
     }
-  }, [content.title, content.subtitle]);
+  }, [content.title, content.subtitle, content.privacyPolicy, privacyMode]);
 
   return (
     <ThemeProvider theme={theme}>
@@ -800,13 +887,44 @@ function Homepage() {
             themeMode={themeMode}
             toggleThemeMode={toggleThemeMode}
             tokens={tokens}
+            showTelegram={!privacyMode}
           />
-          <Hero content={content} tokens={tokens} />
-          <VideoShowcase content={content} tokens={tokens} />
-          <InstallMatrix content={content} tokens={tokens} />
-          <FeatureDashboard content={content} tokens={tokens} />
-          <Ecosystem content={content} tokens={tokens} />
-          <Donation content={content} tokens={tokens} />
+          {privacyMode ? (
+            <PrivacyArticle html={privacyHtml} tokens={tokens} />
+          ) : (
+            <>
+              <Hero content={content} tokens={tokens} />
+              <VideoShowcase content={content} tokens={tokens} />
+              <InstallMatrix content={content} tokens={tokens} />
+              <FeatureDashboard content={content} tokens={tokens} />
+              <Ecosystem content={content} tokens={tokens} />
+              <Donation content={content} tokens={tokens} />
+              <Box
+                component="footer"
+                sx={{
+                  py: 3,
+                  mt: 2,
+                  borderTop: `1px solid ${tokens.border}`,
+                  textAlign: "center",
+                }}
+              >
+                <Link
+                  href={`./privacy.html?lang=${
+                    language.startsWith("zh") ? "zh" : "en"
+                  }`}
+                  underline="hover"
+                  sx={{
+                    color: "text.secondary",
+                    fontSize: "0.9rem",
+                    fontWeight: 500,
+                    "&:hover": { color: "primary.main" },
+                  }}
+                >
+                  {content.privacyPolicy}
+                </Link>
+              </Box>
+            </>
+          )}
         </Box>
       </Box>
     </ThemeProvider>
