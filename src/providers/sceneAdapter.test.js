@@ -23,7 +23,7 @@ test.each([1])(
       apiSlug: "subtitle",
       tone: "formal",
       aiTerms: "world,世界",
-      provider: { apiVersion, implementation: { kind: "script" } },
+      provider: { apiVersion, implementation: { kind: "declarative" } },
     };
     const events = [
       { text: "Hello", start: 1000, end: 1400 },
@@ -129,7 +129,7 @@ test("a final failure is not replaced by a successful partial text event", async
   });
   await expect(
     invokeTextScene(
-      { apiSlug: "id", provider: { implementation: { kind: "script" } } },
+      { apiSlug: "id", provider: { implementation: { kind: "declarative" } } },
       "summarize",
       {}
     )

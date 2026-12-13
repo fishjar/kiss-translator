@@ -26,12 +26,16 @@ const updateSyncDataCache = async (url) => {
  * @param {{shouldCommit?: () => boolean}} [options] Optional cache commit guard.
  * @returns {Promise<Array<Object>>} 过滤清洗后的规则列表
  */
+// 剔除订阅规则中已停用的动态脚本字段，避免历史订阅缓存触发本地旧 Hook 阻断
+const stripLegacySubRuleHooks = (list = []) =>
+  list.map(({ transStartHook, transEndHook, injectJs, ...rest }) => rest);
+
 export const syncSubRules = async (url, { shouldCommit = () => true } = {}) => {
   // 从远程拉取规则数据
   const res = await apiFetch(url);
   // 校验规则格式，并过滤掉 pattern 为全局匹配星号 "*" 的规则，以防止订阅规则劫持用户的全局设置
-  const rules = checkRules(res).filter(
-    ({ pattern }) => !isAllchar(pattern, GLOBAL_KEY)
+  const rules = stripLegacySubRuleHooks(
+    checkRules(res).filter(({ pattern }) => !isAllchar(pattern, GLOBAL_KEY))
   );
   if (rules.length > 0 && shouldCommit()) {
     await setSubRules(url, rules);
@@ -94,6 +98,8 @@ export const loadOrFetchSubRules = async (url) => {
   if (!rules || rules.length === 0) {
     rules = await syncSubRules(url);
     await updateSyncDataCache(url);
+  } else {
+    rules = stripLegacySubRuleHooks(rules);
   }
   return rules || [];
 };

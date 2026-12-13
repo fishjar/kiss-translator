@@ -152,7 +152,7 @@ const mockSetting = {
       apiType: "Plugin",
       provider: {
         apiVersion: 1,
-        implementation: { kind: "script", entry: "layout.js" },
+        implementation: { kind: "declarative", entry: "layout.js" },
         capabilities: {
           analyzeLayout: { handler: "layout", coordinates: true },
         },

@@ -172,3 +172,110 @@ test.each([true, false])(
   },
   15000
 );
+
+test("clearing legacy rule hooks preserves retry button and other drafts on persistence failure, then updates only hook fields on retry", async () => {
+  localStorage.clear();
+  await storage.setObj(STOKEY_SETTING, {
+    ...DEFAULT_SETTING,
+    injectRules: false,
+    subrulesList: [],
+  });
+  await storage.setObj(STOKEY_SYNC, DEFAULT_SYNC);
+  await storage.setObj(STOKEY_RULES, [
+    {
+      pattern: "legacy.example",
+      enabled: true,
+      rootsSelector: "article",
+      transStartHook: "args => args",
+      transEndHook: "args => args",
+      injectJs: "console.log('old')",
+    },
+    { pattern: "*", selector: "p", rootsSelector: "body" },
+  ]);
+
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const saveSpy = jest
+    .spyOn(storage, "saveEdit")
+    .mockRejectedValueOnce(new Error("Storage unavailable"));
+
+  try {
+    await act(async () => {
+      root.render(
+        <AlertProvider>
+          <SettingProvider>
+            <Rules />
+          </SettingProvider>
+        </AlertProvider>
+      );
+    });
+    await clickText(container, '[role="tab"]', "personal_rules");
+    await act(async () =>
+      container.querySelector(".MuiAccordionSummary-root").click()
+    );
+
+    // 修改其他字段作为未保存草稿
+    changeField(container, "rootsSelector", "main");
+    expect(
+      Array.from(container.querySelectorAll("button")).find(
+        (btn) => btn.textContent === "clear_legacy_hooks"
+      )
+    ).toBeDefined();
+
+    // 首次点击失败：报错、按钮保留供一键重试、未保存草稿不丢失、存储仍保持旧 Hook
+    await clickText(container, "button", "clear_legacy_hooks");
+    expect(document.body.textContent).toContain("Storage unavailable");
+    expect(
+      Array.from(container.querySelectorAll("button")).find(
+        (btn) => btn.textContent === "clear_legacy_hooks"
+      )
+    ).toBeDefined();
+    expect(container.querySelector('[name="rootsSelector"]').value).toBe(
+      "main"
+    );
+    expect((await storage.getObj(STOKEY_RULES))[0]).toEqual(
+      expect.objectContaining({
+        pattern: "legacy.example",
+        rootsSelector: "article",
+        transStartHook: "args => args",
+      })
+    );
+
+    // 再次点击一键重试成功：仅清空 3 个 Hook 字段，未保存的 rootsSelector 草稿保留在表单中且不写入存储
+    await clickText(container, "button", "clear_legacy_hooks");
+    expect(
+      Array.from(container.querySelectorAll("button")).find(
+        (btn) => btn.textContent === "clear_legacy_hooks"
+      )
+    ).toBeUndefined();
+    expect(container.querySelector('[name="rootsSelector"]').value).toBe(
+      "main"
+    );
+    expect((await storage.getObj(STOKEY_RULES))[0]).toEqual(
+      expect.objectContaining({
+        pattern: "legacy.example",
+        rootsSelector: "article",
+        transStartHook: "",
+        transEndHook: "",
+        injectJs: "",
+      })
+    );
+  } finally {
+    saveSpy.mockRestore();
+    act(() => root.unmount());
+    container.remove();
+    localStorage.clear();
+  }
+}, 15000);
+
+test("legacy_rule_hooks_disabled_notice only mentions blocking transStartHook across all locales", () => {
+  const { I18N } = require("../../config/i18n");
+  const entry = I18N.legacy_rule_hooks_disabled_notice;
+  expect(entry).toBeDefined();
+  for (const [, text] of Object.entries(entry)) {
+    expect(text).toContain("transStartHook");
+    expect(text).not.toContain("transEndHook");
+    expect(text).not.toContain("injectJs");
+  }
+});

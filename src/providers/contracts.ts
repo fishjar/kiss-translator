@@ -286,10 +286,16 @@ export interface ProviderSetting {
   max?: number;
   visibleForCapabilities?: Capability[];
 }
+export type ServiceImplementation =
+  | { kind: "native"; entry: string }
+  | { kind: "declarative"; rules?: DeclarativeRules; entry?: string };
+
+export type LegacyScriptImplementation = { kind: "script"; entry: string };
+
 export interface ServiceDefinition {
   id: string;
   name: string;
-  implementation: { kind: "native" | "script" | "declarative"; entry: string };
+  implementation: ServiceImplementation;
   capabilities: Partial<Record<Capability, CapabilityDescriptor>>;
   settings?: ProviderSetting[];
   modelField?: string;
@@ -329,6 +335,11 @@ export interface PluginCompatibility {
   kind?: "provider";
 }
 
+export interface InlineIcon {
+  data: string;
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
+}
+
 export interface PluginManifest extends PluginCompatibility {
   id: string;
   name: string;
@@ -339,8 +350,8 @@ export interface PluginManifest extends PluginCompatibility {
   freeTier?: "free" | "quota-limited" | "some-models" | "time-limited";
   services: ServiceDefinition[];
   sharedSettings?: ProviderSetting[];
-  icon?: string;
-  resources?: Array<{ id: string; path: string; mimeType: string }>;
+  icon?: InlineIcon | string;
+  resources?: Record<string, { data: string; mimeType: string }>;
   permissions?: {
     network?: string[];
     endpointFields?: string[];
@@ -348,7 +359,13 @@ export interface PluginManifest extends PluginCompatibility {
   };
 }
 export interface DeclarativeCondition {
-  $if: { $ref: string };
+  $if: {
+    $ref: string;
+    equals?: unknown;
+    in?: string[];
+    startsWith?: string[];
+    caseInsensitive?: boolean;
+  };
   then?: unknown;
   else?: unknown;
 }
@@ -359,16 +376,31 @@ export interface DeclarativeReference {
   omitValues?: unknown[];
   transform?: "languages.toIso6391";
 }
+export type BuiltinProtocolId =
+  | "openai-chat-completions"
+  | "openai-audio-transcriptions"
+  | "openai-audio-transcriptions-json"
+  | "openai-audio-speech"
+  | "dashscope-multimodal-asr"
+  | "dashscope-omni-transcribe"
+  | "dashscope-omni-vision"
+  | "dashscope-mt-uni"
+  | "paddleocr-async-v2";
+
 export interface ProtocolHandlerRule {
-  protocol:
-    | "openai-chat-completions"
-    | "openai-audio-transcriptions"
-    | "openai-audio-speech";
+  protocol: BuiltinProtocolId;
   task: Exclude<Capability, "speak">;
+  options?: {
+    imageOrder?: "before-text" | "after-text";
+    resultFormat?: "text" | "markdown";
+    responseFormat?: "default" | "json" | "verbose_json" | "omit";
+    includeLanguage?: boolean;
+    includeTimestampGranularities?: boolean;
+  };
   request: {
     baseUrl: unknown;
     model: unknown;
-    auth: { type: "bearer"; secret: { $secret: string } };
+    auth?: { type: "bearer"; secret: { $secret: string } };
     parameters?: Record<string, unknown>;
   };
 }
@@ -383,8 +415,9 @@ export type DeclarativeRules =
   | { format: "protocol"; handlers: Record<string, ProtocolHandlerRule> };
 
 export interface ProviderSnapshot
-  extends ServiceDefinition,
+  extends Omit<ServiceDefinition, "implementation">,
     PluginCompatibility {
+  implementation: ServiceImplementation | LegacyScriptImplementation;
   source?: {
     pluginId: string;
     pluginName?: string;
@@ -392,6 +425,7 @@ export interface ProviderSnapshot
     version: string;
     external?: boolean;
   };
+  /** 仅用于展示/升级旧版脚本实例快照，新版运行时禁止执行 */
   code?: string;
   resources?: Record<string, { data: string; mimeType: string }>;
   rules?: DeclarativeRules;
@@ -405,11 +439,17 @@ export interface ProviderInstance {
   asrMaxDurationSeconds?: number;
   asrTimestampSupport?: "auto" | "supported" | "unsupported";
 }
-export type PackageSource =
+
+export type ActivePackageSource =
   | { kind: "github"; repoUrl: string; commitSha: string }
+  | { kind: "json"; url: string; archiveSha256?: string }
+  | { kind: "file" };
+
+export type LegacyPackageSource =
   | { kind: "zip"; url: string }
-  | { kind: "file" }
   | { kind: "directory" };
+
+export type PackageSource = ActivePackageSource | LegacyPackageSource;
 
 export interface ProviderPackageIndex extends PluginCompatibility {
   pluginId: string;

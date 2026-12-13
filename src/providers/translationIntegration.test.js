@@ -1,4 +1,3 @@
-import Sval from "sval";
 import { testPackage } from "./testSupport/packages";
 import { createServiceInstance, projectInstanceConfig } from "./instances";
 import { createProviderRegistry } from "./registry";
@@ -85,11 +84,6 @@ function invoke(api, input, wire, streaming, terminal = true) {
     }),
     runners: {
       declarative: runDeclarative,
-      script: async (snapshot, handler, value, ctx) => {
-        const interpreter = new Sval({ ecmaVer: "latest", sandBox: true });
-        interpreter.run(snapshot.code);
-        return interpreter.exports[handler](value, ctx.config, ctx);
-      },
     },
   });
   return {
@@ -100,7 +94,7 @@ function invoke(api, input, wire, streaming, terminal = true) {
   };
 }
 
-describe.each(["declarative", "script"])("SDK %s translation", (folder) => {
+describe.each(["declarative"])("SDK %s translation", (folder) => {
   test("declared templates match SDK mode defaults", () => {
     const api = example(folder);
     expect(api.provider.defaultPrompts).toEqual({

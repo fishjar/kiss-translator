@@ -1,4 +1,3 @@
-import { unzipSync, strFromU8 } from "fflate";
 import { providerError } from "./capabilities";
 import { isFreeTier } from "./freeTier";
 import { validateDefaultPrompts } from "./defaultPrompts";
@@ -10,259 +9,247 @@ import {
   validatePermissions,
   validateFieldCapabilities,
 } from "./instances";
-
 import { assertPluginCompatibility } from "./compatibility";
 
-const MAX_PACKAGE = 5 * 1024 * 1024;
-const MAX_UNPACKED = 10 * 1024 * 1024;
-export async function readProviderFile(file, signal) {
-  if (file.size > MAX_PACKAGE)
-    throw providerError("PACKAGE_TOO_LARGE", "Plugin package exceeds 5 MiB.");
-  if (signal?.aborted)
-    throw providerError("REQUEST_CANCELLED", "插件安装已取消");
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (signal?.aborted)
-    throw providerError("REQUEST_CANCELLED", "插件安装已取消");
-  return { ...readProviderPackage(bytes), source: { kind: "file" } };
-}
-function validPath(name) {
+// 单文件声明式插件体积上限（2 MiB）
+const MAX_PACKAGE = 2 * 1024 * 1024;
+const MAX_ICON_BYTES = 256 * 1024;
+const MAX_RESOURCE_FILE = 256 * 1024;
+const MAX_RESOURCES_TOTAL = 1024 * 1024;
+
+// GitHub Release 资产下载会返回 302 跳转至以下受信任主机；
+// 浏览器 Fetch 规范下 redirect: "manual" 返回 opaqueredirect 且无法读取 Location，
+// 因此仅对 GitHub Release 下载链接启用 follow 并在响应后校验最终落点域名。
+const GITHUB_RELEASE_ASSET_HOSTS = new Set([
+  "github.com",
+  "release-assets.githubusercontent.com",
+  "objects.githubusercontent.com",
+]);
+
+function isGithubReleaseDownloadUrl(url) {
   return (
-    typeof name === "string" &&
-    name &&
-    !name.startsWith("/") &&
-    !name.includes("\\") &&
-    !name.includes(":") &&
-    !name.split("/").some((part) => part === ".." || part === ".")
+    url.protocol === "https:" &&
+    url.hostname === "github.com" &&
+    /^\/[\w.-]+\/[\w.-]+\/releases\/(?:latest\/download\/[^/]+|download\/[^/]+(?:\/[^/]+)+)$/.test(
+      url.pathname
+    )
   );
 }
 
-export async function readProviderDirectory(fileList, signal) {
-  const selected = Array.from(fileList);
-  const files = Object.create(null);
-  const paths = new Set();
-  let root;
-  let total = 0;
-  const checkCancelled = () => {
-    if (signal?.aborted)
-      throw providerError("REQUEST_CANCELLED", "插件安装已取消");
-  };
-  checkCancelled();
-  if (selected.length > 100)
-    throw providerError("PACKAGE_TOO_LARGE", "插件文件夹最多包含 100 个文件");
-  const entries = selected.map((file) => {
-    const path = file.webkitRelativePath;
-    if (!validPath(path) || path.split("/").some((part) => !part))
-      throw providerError("INVALID_PACKAGE", "插件文件夹包含非法路径");
-    const [directory, ...parts] = path.split("/");
-    root ||= directory;
-    const relative = parts.join("/");
-    if (directory !== root || !relative || paths.has(relative))
-      throw providerError(
-        "INVALID_PACKAGE",
-        "请选择单个插件文件夹，且文件路径不能重复"
-      );
-    paths.add(relative);
-    total += file.size;
-    if (total > MAX_UNPACKED)
-      throw providerError("PACKAGE_TOO_LARGE", "插件文件夹不能超过 10 MiB");
-    return { file, relative };
-  });
-  if (!paths.has("manifest.json"))
+function assertGithubReleaseRedirectTarget(response) {
+  if (!response?.url && !response?.redirected) return;
+  let resolved;
+  try {
+    resolved = new URL(response.url);
+  } catch {
     throw providerError(
-      "INVALID_PACKAGE",
-      "所选文件夹根目录必须包含 manifest.json"
-    );
-  total = 0;
-  for (const { file, relative } of entries) {
-    checkCancelled();
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    checkCancelled();
-    total += bytes.byteLength;
-    if (total > MAX_UNPACKED)
-      throw providerError("PACKAGE_TOO_LARGE", "插件文件夹不能超过 10 MiB");
-    files[relative] = bytes;
-  }
-  return { ...parseProviderFiles(files), source: { kind: "directory" } };
-}
-
-export function readProviderPackage(bytes, { githubArchive = false } = {}) {
-  if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_PACKAGE)
-    throw providerError("PACKAGE_TOO_LARGE", "Plugin package exceeds 5 MiB.");
-  let total = 0;
-  let count = 0;
-  let files = unzipSync(bytes, {
-    filter: (entry) => {
-      if (!validPath(entry.name))
-        throw providerError("INVALID_PACKAGE", "Invalid ZIP path.");
-      total += entry.originalSize;
-      if (++count > 100 || total > MAX_UNPACKED)
-        throw providerError(
-          "PACKAGE_TOO_LARGE",
-          "Unpacked plugin exceeds limits."
-        );
-      return !entry.name.endsWith("/");
-    },
-  });
-  if (
-    Object.values(files).reduce((size, bytes) => size + bytes.byteLength, 0) >
-    MAX_UNPACKED
-  )
-    throw providerError(
-      "PACKAGE_TOO_LARGE",
-      "Decoded plugin exceeds unpacked limits."
-    );
-  if (githubArchive) {
-    // GitHub adds exactly one directory; never search arbitrary nested projects.
-    const root = Object.keys(files)[0]?.split("/")[0];
-    if (
-      !root ||
-      !Object.keys(files).every((name) => name.startsWith(root + "/"))
-    )
-      throw providerError(
-        "INVALID_PACKAGE",
-        "GitHub archive must contain one root directory."
-      );
-    files = Object.fromEntries(
-      Object.entries(files).map(([name, value]) => [
-        name.slice(root.length + 1),
-        value,
-      ])
+      "INVALID_URL",
+      "Unexpected redirect destination for plugin package."
     );
   }
-  return parseProviderFiles(files);
+  if (
+    resolved.protocol !== "https:" ||
+    resolved.username ||
+    resolved.password ||
+    !GITHUB_RELEASE_ASSET_HOSTS.has(resolved.hostname)
+  ) {
+    throw providerError(
+      "INVALID_URL",
+      "Unexpected redirect destination for plugin package."
+    );
+  }
 }
 
-function parseProviderFiles(files) {
-  if (!files["manifest.json"])
-    throw providerError(
-      "INVALID_PACKAGE",
-      "manifest.json must be at package root."
-    );
-  const manifest = JSON.parse(strFromU8(files["manifest.json"]));
+function decodeBase64Bytes(base64) {
+  if (typeof base64 !== "string" || !base64.trim()) return null;
+  try {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function validateInlineIcon(icon) {
+  if (icon === undefined || typeof icon === "string") return undefined;
   if (
-    Object.hasOwn(manifest, "manifestVersion") ||
-    Object.hasOwn(manifest, "rulesVersion") ||
-    !/^[a-z][a-z0-9-]{1,100}$/.test(manifest.id) ||
-    !/^\d+\.\d+\.\d+$/.test(manifest.version) ||
-    (manifest.freeTier !== undefined && !isFreeTier(manifest.freeTier)) ||
-    !Array.isArray(manifest.services) ||
-    !manifest.services.length ||
-    (manifest.resources !== undefined &&
-      (!Array.isArray(manifest.resources) || manifest.resources.length > 8))
-  )
-    throw providerError("INVALID_MANIFEST", "Unsupported or invalid manifest.");
-  assertPluginCompatibility(manifest);
-  const ids = new Set();
-  const implementations = {};
+    !icon ||
+    typeof icon !== "object" ||
+    !["image/png", "image/jpeg", "image/webp"].includes(icon.mimeType)
+  ) {
+    throw providerError(
+      "INVALID_MANIFEST",
+      "Icon must be a PNG, JPEG or WebP under 256 KiB."
+    );
+  }
+  const bytes = decodeBase64Bytes(icon.data);
+  if (!bytes || bytes.length > MAX_ICON_BYTES) {
+    throw providerError(
+      "INVALID_MANIFEST",
+      "Icon must be a PNG, JPEG or WebP under 256 KiB."
+    );
+  }
+  const mimeType = icon.mimeType;
+  const signature =
+    mimeType === "image/png"
+      ? bytes.slice(0, 8).join(",") === "137,80,78,71,13,10,26,10"
+      : mimeType === "image/jpeg"
+        ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+        : mimeType === "image/webp"
+          ? new TextDecoder().decode(bytes.slice(0, 4)) === "RIFF" &&
+            new TextDecoder().decode(bytes.slice(8, 12)) === "WEBP"
+          : false;
+  if (!signature) {
+    throw providerError(
+      "INVALID_MANIFEST",
+      "Icon must be a PNG, JPEG or WebP under 256 KiB."
+    );
+  }
+  return { data: icon.data, mimeType };
+}
+
+function validateInlineResources(rawResources) {
+  if (rawResources === undefined) return {};
+  if (
+    !rawResources ||
+    typeof rawResources !== "object" ||
+    Array.isArray(rawResources)
+  ) {
+    throw providerError("INVALID_MANIFEST", "Invalid package resource.");
+  }
+  const entries = Object.entries(rawResources);
+  if (entries.length > 8) {
+    throw providerError("INVALID_MANIFEST", "Invalid package resource.");
+  }
   const resources = {};
-  let resourceBytes = 0;
-  for (const resource of manifest.resources || []) {
+  let totalBytes = 0;
+  for (const [id, resource] of entries) {
     if (
+      !/^[A-Za-z_$][\w$]*$/.test(id) ||
+      ["__proto__", "constructor", "prototype"].includes(id) ||
       !resource ||
-      !/^[A-Za-z_$][\w$]*$/.test(resource.id) ||
-      ["__proto__", "constructor", "prototype"].includes(resource.id) ||
-      Object.prototype.hasOwnProperty.call(resources, resource.id) ||
-      !validPath(resource.path) ||
-      !files[resource.path] ||
+      typeof resource !== "object" ||
       typeof resource.mimeType !== "string"
-    )
+    ) {
       throw providerError("INVALID_MANIFEST", "Invalid package resource.");
-    const bytes = files[resource.path];
+    }
+    const bytes = decodeBase64Bytes(resource.data);
+    if (!bytes) {
+      throw providerError("INVALID_MANIFEST", "Invalid package resource.");
+    }
     if (
-      bytes.byteLength > 256 * 1024 ||
-      (resourceBytes += bytes.byteLength) > 1024 * 1024
-    )
+      bytes.byteLength > MAX_RESOURCE_FILE ||
+      (totalBytes += bytes.byteLength) > MAX_RESOURCES_TOTAL
+    ) {
       throw providerError(
         "PACKAGE_TOO_LARGE",
         "Execution resources exceed 256 KiB per file or 1 MiB total."
       );
-    let binary = "";
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    resources[resource.id] = {
-      data: btoa(binary),
-      mimeType: resource.mimeType,
-    };
+    }
+    resources[id] = { data: resource.data, mimeType: resource.mimeType };
   }
-  let icon;
-  if (manifest.icon !== undefined) {
-    const bytes = files[manifest.icon];
-    const mimeType = /\.png$/i.test(manifest.icon)
-      ? "image/png"
-      : /\.webp$/i.test(manifest.icon)
-        ? "image/webp"
-        : /\.jpe?g$/i.test(manifest.icon)
-          ? "image/jpeg"
-          : undefined;
-    const signature =
-      mimeType === "image/png"
-        ? bytes?.slice(0, 8).join(",") === "137,80,78,71,13,10,26,10"
-        : mimeType === "image/jpeg"
-          ? bytes?.[0] === 255 && bytes?.[1] === 216 && bytes?.[2] === 255
-          : mimeType === "image/webp"
-            ? strFromU8(bytes?.slice(0, 4) || []) === "RIFF" &&
-              strFromU8(bytes?.slice(8, 12) || []) === "WEBP"
-            : false;
-    if (
-      !validPath(manifest.icon) ||
-      !bytes ||
-      bytes.length > 256 * 1024 ||
-      !signature
-    )
-      throw providerError(
-        "INVALID_MANIFEST",
-        "Icon must be a PNG, JPEG or WebP under 256 KiB."
-      );
-    let binary = "";
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    icon = { data: btoa(binary), mimeType };
+  return resources;
+}
+
+/**
+ * 解析单文件声明式插件 manifest.json。
+ * 所有服务必须为 kind === "declarative" 且内联 rules；禁止任何可执行脚本。
+ */
+export function parseProviderJson(input) {
+  let raw;
+  if (typeof input === "string") {
+    try {
+      raw = JSON.parse(input);
+    } catch {
+      throw providerError("INVALID_MANIFEST", "Invalid plugin JSON.");
+    }
+  } else if (input instanceof Uint8Array) {
+    if (input.byteLength > MAX_PACKAGE)
+      throw providerError("PACKAGE_TOO_LARGE", "Plugin package exceeds 2 MiB.");
+    try {
+      raw = JSON.parse(new TextDecoder().decode(input));
+    } catch {
+      throw providerError("INVALID_MANIFEST", "Invalid plugin JSON.");
+    }
+  } else {
+    raw = input;
   }
-  for (const service of manifest.services) {
+
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw providerError("INVALID_MANIFEST", "Unsupported or invalid manifest.");
+  }
+  if (
+    Object.hasOwn(raw, "manifestVersion") ||
+    Object.hasOwn(raw, "rulesVersion") ||
+    !/^[a-z][a-z0-9-]{1,100}$/.test(raw.id) ||
+    !/^\d+\.\d+\.\d+$/.test(raw.version) ||
+    (raw.freeTier !== undefined && !isFreeTier(raw.freeTier)) ||
+    !Array.isArray(raw.services) ||
+    !raw.services.length
+  ) {
+    throw providerError("INVALID_MANIFEST", "Unsupported or invalid manifest.");
+  }
+  assertPluginCompatibility(raw);
+
+  const icon = validateInlineIcon(raw.icon);
+  const resources = validateInlineResources(raw.resources);
+  const ids = new Set();
+  const implementations = {};
+  const sanitizedServices = [];
+
+  for (const service of raw.services) {
     try {
       if (
         !/^[A-Za-z][\w-]{0,100}$/.test(service?.id) ||
         ["__proto__", "constructor", "prototype"].includes(service.id) ||
         ids.has(service.id) ||
-        !["script", "declarative"].includes(service.implementation?.kind) ||
-        !validPath(service.implementation.entry) ||
-        !files[service.implementation.entry]
-      )
+        service.implementation?.kind !== "declarative" ||
+        !service.implementation?.rules ||
+        typeof service.implementation.rules !== "object" ||
+        Array.isArray(service.implementation.rules)
+      ) {
         throw providerError(
           "INVALID_MANIFEST",
-          "Missing or invalid service entry."
+          "Only declarative services with inline rules are supported."
         );
+      }
       ids.add(service.id);
       validateCapabilities(service.capabilities, { external: true });
       validateDefaultPrompts(service);
-      validateFieldCapabilities(
-        service,
-        mergeSettingFields(manifest.sharedSettings, service.settings),
-        manifest.permissions
+      const mergedFields = mergeSettingFields(
+        raw.sharedSettings,
+        service.settings
       );
-      validateModels(
-        service,
-        mergeSettingFields(manifest.sharedSettings, service.settings)
+      validateFieldCapabilities(service, mergedFields, raw.permissions);
+      validateModels(service, mergedFields);
+      validatePermissions(raw.permissions, mergedFields);
+      validateDeclarativeRules(
+        service.implementation.rules,
+        service.capabilities,
+        mergedFields,
+        "INVALID_MANIFEST"
       );
-      validatePermissions(
-        manifest.permissions,
-        mergeSettingFields(manifest.sharedSettings, service.settings)
-      );
-      const text = strFromU8(files[service.implementation.entry]);
-      implementations[service.id] =
-        service.implementation.kind === "script" ? text : JSON.parse(text);
-      if (service.implementation.kind === "declarative") {
-        const rules = implementations[service.id];
-        validateDeclarativeRules(
-          rules,
-          service.capabilities,
-          mergeSettingFields(manifest.sharedSettings, service.settings),
-          "INVALID_MANIFEST"
-        );
-      }
+      implementations[service.id] = service.implementation.rules;
+      // manifest 中剥离大体积 inline rules，保持与 packageStore 原有结构一致
+      const { rules: _rules, ...implMeta } = service.implementation;
+      sanitizedServices.push({
+        ...service,
+        implementation: implMeta,
+      });
     } catch (error) {
-      error.message = `Service ${service?.id || "?"} (${service?.implementation?.entry || "?"}): ${error.message}`;
+      error.message = `Service ${service?.id || "?"}: ${error.message}`;
       throw error;
     }
   }
+
+  const { resources: _rawRes, icon: _rawIcon, ...manifestRest } = raw;
+  // 单文件 JSON 插件不包含本地文件系统，不再保留无法加载的相对路径字符串 icon
+  const manifest = {
+    ...manifestRest,
+    services: sanitizedServices,
+  };
   return {
     manifest,
     implementations,
@@ -271,10 +258,21 @@ function parseProviderFiles(files) {
   };
 }
 
+export async function readProviderFile(file, signal) {
+  if (file.size > MAX_PACKAGE)
+    throw providerError("PACKAGE_TOO_LARGE", "Plugin package exceeds 2 MiB.");
+  if (signal?.aborted)
+    throw providerError("REQUEST_CANCELLED", "插件安装已取消");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (signal?.aborted)
+    throw providerError("REQUEST_CANCELLED", "插件安装已取消");
+  return { ...parseProviderJson(bytes), source: { kind: "file" } };
+}
+
 export async function downloadProviderPackage(
   url,
   fetchImpl = globalThis.fetch,
-  { signal, timeoutMs = 60000, githubArchive = false, archiveSha256 } = {}
+  { signal, timeoutMs = 60000, archiveSha256 } = {}
 ) {
   const target = new URL(url);
   if (target.protocol !== "https:" || target.username || target.password)
@@ -303,8 +301,6 @@ export async function downloadProviderPackage(
     controller.abort(abortReason);
   }, timeoutMs);
   let reader;
-  // Bound the entire download, including waiting for headers and stalled body reads.
-  // Abort reaches fetch; the race also settles custom transports that ignore it.
   let rejectAbort;
   const aborted = new Promise((_, reject) => {
     rejectAbort = reject;
@@ -313,16 +309,21 @@ export async function downloadProviderPackage(
   const onAbort = () => rejectAbort(abortReason);
   controller.signal.addEventListener("abort", onAbort, { once: true });
   if (controller.signal.aborted) onAbort();
+  const allowGithubReleaseRedirect = isGithubReleaseDownloadUrl(target);
   try {
     if (controller.signal.aborted) throw abortReason;
     const response = await Promise.race([
       fetchImpl(target.href, {
         credentials: "omit",
-        redirect: "error",
+        redirect: allowGithubReleaseRedirect ? "follow" : "error",
         signal: controller.signal,
+        headers: { Accept: "application/json" },
       }),
       aborted,
     ]);
+    if (allowGithubReleaseRedirect) {
+      assertGithubReleaseRedirectTarget(response);
+    }
     if (!response.ok)
       throw providerError(
         "HTTP_ERROR",
@@ -340,7 +341,7 @@ export async function downloadProviderPackage(
       if (length > MAX_PACKAGE)
         throw providerError(
           "PACKAGE_TOO_LARGE",
-          "Plugin package exceeds 5 MiB."
+          "Plugin package exceeds 2 MiB."
         );
       chunks.push(value);
     }
@@ -356,15 +357,12 @@ export async function downloadProviderPackage(
         value.toString(16).padStart(2, "0")
       ).join("");
       if (hash !== archiveSha256)
-        throw providerError(
-          "INVALID_PACKAGE",
-          "Plugin archive SHA-256 mismatch."
-        );
+        throw providerError("INVALID_PACKAGE", "Plugin JSON SHA-256 mismatch.");
     }
     return {
-      ...readProviderPackage(bytes, { githubArchive }),
+      ...parseProviderJson(bytes),
       source: {
-        kind: "zip",
+        kind: "json",
         url: target.href,
         ...(archiveSha256 && { archiveSha256 }),
       },

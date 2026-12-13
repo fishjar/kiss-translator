@@ -52,10 +52,7 @@ import {
 } from "@mui/material";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { useSetting } from "../../hooks/Setting";
-import {
-  readProviderFile,
-  readProviderDirectory,
-} from "../../providers/package";
+import { readProviderFile } from "../../providers/package";
 import {
   listProviderPackages,
   saveProviderPackage,
@@ -241,24 +238,19 @@ function PluginServicesTable({ services = [], previewAvailable = true }) {
   );
 }
 
-function LocalPackageInput({ directory = false, disabled, children, onRead }) {
+function LocalPackageInput({ disabled, children, onRead }) {
   return (
     <Button component="label" disabled={disabled} sx={{ flexShrink: 0 }}>
       {children}
       <input
         hidden
         type="file"
-        accept={directory ? undefined : ".zip"}
-        {...(directory ? { webkitdirectory: "", multiple: true } : {})}
+        accept=".json,application/json"
         onChange={(event) => {
           const files = Array.from(event.target.files || []);
           event.target.value = "";
           if (files.length)
-            onRead((signal) =>
-              directory
-                ? readProviderDirectory(files, signal)
-                : readProviderFile(files[0], signal)
-            );
+            onRead((signal) => readProviderFile(files[0], signal));
         }}
       />
     </Button>
@@ -266,11 +258,13 @@ function LocalPackageInput({ directory = false, disabled, children, onRead }) {
 }
 
 const sourceLabel = (source, i18n) =>
-  source?.repoUrl ||
-  source?.url ||
-  (source?.kind === "directory"
-    ? i18n("plugin_local_folder")
-    : i18n("plugin_local_zip"));
+  source?.repoUrl || source?.url || i18n("plugin_local_json", "本地 JSON 文件");
+
+const hasLegacyScriptService = (manifest) =>
+  Array.isArray(manifest?.services) &&
+  manifest.services.some(
+    (service) => service?.implementation?.kind === "script"
+  );
 
 export default function ProviderPlugins() {
   const providerText = useProviderI18n();
@@ -471,7 +465,7 @@ export default function ProviderPlugins() {
     return (
       <>
         {!(
-          source?.url === `${OFFICIAL_BASE}${id}/${version}.zip` &&
+          source?.url === `${OFFICIAL_BASE}${id}/${version}.json` &&
           source?.archiveSha256
         ) && (
           <Chip
@@ -587,7 +581,7 @@ export default function ProviderPlugins() {
                   (entry) =>
                     entry.id === index.pluginId &&
                     entry.version === index.version
-                ) ? null : ["github", "zip"].includes(index.source?.kind) ? (
+                ) ? null : ["github", "json"].includes(index.source?.kind) ? (
                   <Button
                     disabled={busy}
                     onClick={() =>
@@ -606,7 +600,8 @@ export default function ProviderPlugins() {
                 ) : (
                   <Typography>
                     {i18n(
-                      "plugin_import_the_original_zip_package_or_plugin_folder_again"
+                      "plugin_import_the_original_json_again",
+                      "请重新导入对应的单文件声明式 JSON 插件。"
                     )}
                   </Typography>
                 )}
@@ -690,6 +685,16 @@ export default function ProviderPlugins() {
                   pack.source,
                   entries
                 )}
+                {hasLegacyScriptService(pack.manifest) && (
+                  <Chip
+                    size="small"
+                    color="warning"
+                    label={i18n(
+                      "plugin_legacy_script_needs_update",
+                      "旧版脚本已停用，请更新"
+                    )}
+                  />
+                )}
                 <Chip
                   size="small"
                   label={i18n("plugin_installed_apis").replace(
@@ -709,6 +714,14 @@ export default function ProviderPlugins() {
             >
               <Stack spacing={2}>
                 {officialAction(pack.id, pack.manifest.version, entries)}
+                {hasLegacyScriptService(pack.manifest) && (
+                  <Alert severity="warning">
+                    {i18n(
+                      "plugin_legacy_script_upgrade_notice",
+                      "该插件包含旧版脚本服务，已无法继续运行。请点击上方按钮更新为新版纯声明式插件，或在服务配置中升级/替换实例。"
+                    )}
+                  </Alert>
+                )}
                 {pluginCompatibilityError(pack.manifest) && (
                   <Alert severity="warning">
                     {pluginCompatibilityError(pack.manifest).message}
@@ -761,7 +774,7 @@ export default function ProviderPlugins() {
                 <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
                   {entries.some((entry) => entry.id === pack.id) ? null : [
                       "github",
-                      "zip",
+                      "json",
                     ].includes(pack.source?.kind) ? (
                     <Button
                       disabled={busy}
@@ -779,21 +792,12 @@ export default function ProviderPlugins() {
                       {i18n("plugin_update_plugin")}
                     </Button>
                   ) : (
-                    <>
-                      <LocalPackageInput
-                        disabled={busy}
-                        onRead={(read) => install(read, undefined, pack)}
-                      >
-                        {i18n("plugin_choose_update_zip")}
-                      </LocalPackageInput>
-                      <LocalPackageInput
-                        directory
-                        disabled={busy}
-                        onRead={(read) => install(read, undefined, pack)}
-                      >
-                        {i18n("plugin_choose_update_folder")}
-                      </LocalPackageInput>
-                    </>
+                    <LocalPackageInput
+                      disabled={busy}
+                      onRead={(read) => install(read, undefined, pack)}
+                    >
+                      {i18n("plugin_choose_update_json", "选择新版 JSON")}
+                    </LocalPackageInput>
                   )}
                   <Button
                     disabled={busy}
@@ -884,10 +888,7 @@ export default function ProviderPlugins() {
             }}
           >
             <LocalPackageInput disabled={busy} onRead={install}>
-              {i18n("plugin_import_zip")}
-            </LocalPackageInput>
-            <LocalPackageInput directory disabled={busy} onRead={install}>
-              {i18n("plugin_import_folder")}
+              {i18n("plugin_import_json", "导入 JSON")}
             </LocalPackageInput>
             <TextField
               fullWidth
@@ -897,7 +898,10 @@ export default function ProviderPlugins() {
                 order: { xs: -1, sm: 0 },
               }}
               size="small"
-              label={i18n("plugin_github_project_or_https_zip_url")}
+              label={i18n(
+                "plugin_github_project_or_https_json_url",
+                "GitHub 项目地址或 HTTPS JSON 链接"
+              )}
               value={url}
               onChange={(event) => setUrl(event.target.value)}
             />

@@ -84,7 +84,8 @@ A simple, open-source [bilingual translation extension & userscript](https://git
 
 ### Advanced Usage
 
-- **Using provider plugins**: In **Provider plugins**, import a plugin from a ZIP, folder, or GitHub/HTTPS link, review and authorize permissions; then go to **Service configuration → Add → External plugin** to create and configure a service instance. (Note: Authorization is local to each device and must be granted again after syncing to a new device).
+- **Using declarative provider plugins**: In **Provider plugins**, install from the official/community directory, enter an HTTPS JSON / GitHub link, or import a local single-file `manifest.json` (pure declarative config with zero external executable scripts); then go to **Service configuration → Add → External plugin** to create and configure a service instance. (Note: Authorization is local to each device and must be granted again after syncing to a new device).
+- **Privacy Policy**: See [PRIVACY.md](PRIVACY.md) / [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md).
 - **Enabling Local AI**: Open **Local AI**, verify your device environment (WebGPU/WASM), download the required model in **Model Center**, test it on the task page, then add the local service in **Service configuration** and assign it to your desired scenario.
 - **Translating files**: Open **File translation**, upload your file, set the source and target languages, configure recognition and translation services, and begin processing. PDFs support step-by-step layout recognition and translation, and EPUBs support chapter or whole-book translation. Export in your desired format once complete.
 

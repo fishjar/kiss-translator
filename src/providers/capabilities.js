@@ -85,6 +85,7 @@ export function supportsProviderCapability(
     !descriptor ||
     descriptor.outputModes?.length === 0 ||
     instance.isDisabled ||
+    instance.provider?.implementation?.kind === "script" ||
     !supportsSdkVersion(instance.provider.apiVersion) ||
     (capability === "speak" &&
       (instance.provider.implementation?.kind !== "native" ||

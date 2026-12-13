@@ -43,7 +43,6 @@
     "remark-rehype": "10.1.0",
     "remark-stringify": "10.0.3",
     "saxes": "6.0.0",
-    "sval": "^0.5.2",
     "unified": "10.1.2",
     "webdav": "^5.3.0",
     "webextension-polyfill": "^0.10.0"
@@ -67,6 +66,7 @@
     "build:safari": "node src/scripts/build-safari.mjs",
     "build:userscript-ios": "zx src/scripts/build-ios.mjs",
     "gen:icons": "node src/scripts/gen-lucide-icons.mjs",
+    "gen:privacy": "node src/scripts/gen-privacy-html.mjs",
     "test:icons-gen": "node --test src/scripts/gen-lucide-icons.test.mjs",
     "build:rules": "babel-node src/rules.js",
     "format": "prettier --write \"**/*.{js,json,html}\"",

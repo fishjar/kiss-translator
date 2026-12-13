@@ -543,7 +543,7 @@ describe("visual parsing prompt settings", () => {
         provider: {
           source: { pluginId, serviceId: "vision" },
           capabilities: { parseImage: { includesTranslation: true } },
-          implementation: { kind: "script" },
+          implementation: { kind: "declarative" },
           defaultPrompts: {
             vlm: [{ id: "plain-text", userPrompt: "Extract source only" }],
           },
@@ -735,7 +735,7 @@ test.each([false, true])(
       batchUserPrompt: "{{segments}}",
       ...(plugin && {
         provider: {
-          implementation: { kind: "script" },
+          implementation: { kind: "declarative" },
           defaultPrompts: {
             batch: [
               {
@@ -763,7 +763,7 @@ test.each(["batch", "nobatch", "dictionary"])(
     }[slot];
     const resolved = resolveApiPromptSettings({
       provider: {
-        implementation: { kind: "script" },
+        implementation: { kind: "declarative" },
         capabilities: {
           translate: { outputModes: ["text"] },
           dictionary: { outputModes: ["text"] },

@@ -44,7 +44,6 @@ import {
   availableApiForScene,
   withScenePrompt,
 } from "../config/serviceSelection";
-import { getInterpreter } from "./interpreter";
 import { supportsServiceFeature } from "../providers/features";
 import { debounce, scheduleIdle, genEventName, parseAITerms } from "./utils";
 import {
@@ -134,6 +133,23 @@ function getRuntimeApiSettings(api) {
   delete settings.apiName;
   delete settings.sortOrder;
   return settings;
+}
+
+function resolveTranslatorSceneApi(scene, apis) {
+  const api = availableApiForScene(scene, apis);
+  if (api && !api.isDisabled) {
+    return api;
+  }
+  const apiSlug = scene?.apiSlug;
+  if (!apiSlug) return undefined;
+  // 若用户为当前场景显式选择了仍存在且未禁用的旧版脚本插件，保留该实例以便在执行入口
+  // 抛出 LEGACY_SCRIPT_UNSUPPORTED 迁移错误，避免静默退出或自动改道至其他服务。
+  return apis?.find(
+    (item) =>
+      item?.apiSlug === apiSlug &&
+      !item.isDisabled &&
+      item.provider?.implementation?.kind === "script"
+  );
 }
 
 function hasFavoriteHighlights(mode) {
@@ -1049,8 +1065,7 @@ export class Translator {
   // 接口参数
   // todo: 不用频繁查找计算
   get #apiSetting() {
-    const api = availableApiForScene(this.#rule, this.#setting.transApis);
-    return api && !api.isDisabled ? api : undefined;
+    return resolveTranslatorSceneApi(this.#rule, this.#setting.transApis);
   }
 
   // 气泡模式可使用独立接口；配置失效时继续跟随当前网页规则。
@@ -1061,8 +1076,11 @@ export class Translator {
       return this.#apiSetting;
     }
 
-    const apiSetting = availableApiForScene(scene, this.#setting.transApis);
-    return apiSetting && !apiSetting.isDisabled ? apiSetting : this.#apiSetting;
+    const apiSetting = resolveTranslatorSceneApi(
+      scene,
+      this.#setting.transApis
+    );
+    return apiSetting || this.#apiSetting;
   }
 
   get #transAllnow() {
@@ -4151,7 +4169,6 @@ export class Translator {
     const {
       transTag,
       textStyle,
-      transEndHook,
       transOnly,
       termsStyle,
       textExtStyle,
@@ -4491,35 +4508,7 @@ export class Translator {
             this.#favoriteHighlightScopes.add(hostNode);
             [...nodes].forEach((node) => this.#highlightWordsDeeply(node));
           }
-
-          // 翻译完成钩子函数（在隔离沙盒内安全执行用户自定义的译后处理脚本）
-          // REVIEW: 共享 Sval 实例导致 Hook 竞态条件 (Race Condition) 隐患。
-          // 由于 interpreter 是全局单例，当页面中同时有多个并发的 translateNodeGroup 任务异步执行时，
-          // 同步运行的 `interpreter.run('exports.transEndHook = ...')` 会直接覆盖上一个任务尚未执行完毕的 exports.transEndHook 引用。
-          // 这可能导致后一个任务的 Hook 函数被错误地执行多次，或者前一个任务执行了不匹配的、新覆盖的 Hook 函数，出现非预期的运行时状态混乱。
-          if (transEndHook?.trim()) {
-            getInterpreter()
-              .then((interpreter) => {
-                interpreter.run(`exports.transEndHook = ${transEndHook}`);
-                interpreter.exports.transEndHook(
-                  {
-                    hostNode,
-                    parentNode,
-                    nodes,
-                    wrapperNode: wrapper,
-                    innerNode: inner,
-                  },
-                  {
-                    text: processedString,
-                    fromLang: deLang || this.#rule.fromLang,
-                    toLang,
-                  }
-                );
-              })
-              .catch((err) => {
-                logger.child("translator").warn("transEndHook", err);
-              });
-          }
+          // 依据 Chrome MV3 合规要求，已移除 transEndHook 动态脚本执行；保留兼容读取不报错。
         },
         nodes
       );
@@ -5276,7 +5265,7 @@ overflow-wrap: anywhere !important;`;
     terminology = null,
     sceneOverride = null
   ) {
-    const { toLang, transStartHook } = this.#rule;
+    const { toLang } = this.#rule;
     const fromLang = deLang || this.#rule.fromLang;
     const hoverScene = apiSettingOverride && this.#setting.mouseHoverSetting;
     const scene = sceneOverride || hoverScene || this.#rule;
@@ -5300,7 +5289,6 @@ overflow-wrap: anywhere !important;`;
     );
 
     const glossary = { ...terminology.resolved.glossary };
-    const apisMap = this.#apisMap;
 
     const args = {
       text,
@@ -5318,27 +5306,18 @@ overflow-wrap: anywhere !important;`;
       translateVariants: this.#setting.translateVariants,
     };
 
-    // 翻译开始钩子函数（允许用户在翻译请求发送前修改文本、语言或词典配置）
-    // REVIEW: 共享 Sval 实例导致 Hook 竞态条件 (Race Condition) 隐患。
-    // 由于 interpreter 是全局单例，当短时间内有多个并发的 translateFetch 触发时，
-    // 同步执行的 `interpreter.run('exports.transStartHook = ...')` 会直接覆盖上一个翻译请求的 exports.transStartHook。
-    // 这可能导致先前发起的、仍在执行准备阶段的请求，在调用 transStartHook 时执行成了后一个翻译源的钩子逻辑。
-    if (transStartHook?.trim()) {
-      try {
-        const interpreter = await getInterpreter();
-        interpreter.run(`exports.transStartHook = ${transStartHook}`);
-        const hookResult = interpreter.exports.transStartHook({
-          ...args,
-          apisMap,
-        });
-        if (hookResult) {
-          Object.assign(args, hookResult);
-        }
-      } catch (err) {
-        logger.child("translator").warn("transStartHook", err);
-      }
+    // 依据 Chrome MV3 合规要求，已停用 transStartHook 动态脚本执行；
+    // 若本地规则仍残留旧 Hook，阻断请求避免在用户不知情时误发至原默认服务。
+    if (
+      typeof this.#rule.transStartHook === "string" &&
+      this.#rule.transStartHook.trim()
+    ) {
+      const err = new Error(
+        "LEGACY_HOOK_UNSUPPORTED: transStartHook is no longer supported. Please review and save your rule settings."
+      );
+      err.code = "LEGACY_HOOK_UNSUPPORTED";
+      throw err;
     }
-
     // Hooks and request preparation may finish after this session was cancelled.
     if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
     return apiTranslate({ ...args, signal });
@@ -6186,34 +6165,16 @@ overflow-wrap: anywhere !important;`;
       //   injectCss && injectInternalCss(injectCss);
       // }
 
-      const { injectJs, injectCss, toLang } = this.#rule;
+      const { injectCss } = this.#rule;
 
       if (isExt) {
         injectCss && sendBgMsg(MSG_INJECT_CSS, injectCss);
       } else {
         injectCss && injectInternalCss(injectCss);
       }
-
-      if (injectJs?.trim()) {
-        const apiSetting = { ...this.#apiSetting };
-        const glossary = { ...this.#glossary };
-        const apisMap = this.#apisMap;
-        const apiDectect = tryDetectLang;
-        const interpreter = await getInterpreter();
-        interpreter.import({
-          KT: {
-            apiTranslate,
-            apiDectect,
-            apiSetting,
-            apisMap,
-            toLang,
-            glossary,
-          },
-        });
-        interpreter.run(injectJs);
-      }
+      // 依据 Chrome MV3 合规要求，已移除 injectJs 动态脚本执行，仅保留样式注入。
     } catch (err) {
-      logger.child("translator").warn("inject js", err);
+      logger.child("translator").warn("inject css", err);
     }
   }
 
@@ -6590,17 +6551,15 @@ overflow-wrap: anywhere !important;`;
     this.#setting = { ...this.#setting, transApis: nextApis };
     this.#apisMap = new Map(nextApis.map((api) => [api.apiSlug, api]));
     const nextRule = normalizeRuleApi(this.#rule, nextApis);
-    const nextApi = availableApiForScene(nextRule, nextApis);
-    const enabledApi = nextApi && !nextApi.isDisabled ? nextApi : undefined;
+    const enabledApi = resolveTranslatorSceneApi(nextRule, nextApis);
     const selectionChanged = oldApi?.apiSlug !== enabledApi?.apiSlug;
     const hoverScene = this.#setting.mouseHoverSetting;
     const hoverApiSlug = hoverScene?.apiSlug;
     const hoverApi =
       hoverApiSlug && hoverApiSlug !== GLOBAL_KEY
-        ? availableApiForScene(hoverScene, nextApis)
+        ? resolveTranslatorSceneApi(hoverScene, nextApis)
         : undefined;
-    const nextHoverApi =
-      hoverApi && !hoverApi.isDisabled ? hoverApi : enabledApi;
+    const nextHoverApi = hoverApi || enabledApi;
     const apiSettingsChanged =
       !isSameStorageValue(
         getRuntimeApiSettings(oldApi),

@@ -14,7 +14,7 @@ KISS Translator ist eine minimalistische, quelloffene Browser-Erweiterung für z
 [Integrierte Dienste, Lokale KI & Plugins]
 • Umfangreiche Übersetzungs- und KI-Anbieter: Unterstützt gängige maschinelle Übersetzungsdienste, Cloud-APIs für große Sprachmodelle, selbst gehostete Modelldienste sowie die integrierte Browser-KI. Mit Batch-Übersetzung, Streaming, Kontextgedächtnis, Glossaren und eigenen Prompt-Vorlagen.
 • Lokale KI auf dem Gerät (Privat & Offline): Integriertes Model Center mit lokaler Hardwarebeschleunigung für Textübersetzung, Bildverständnis, Texterkennung, Spracherkennung, Sprachsynthese und Layoutanalyse. Nach dem Modell-Download läuft die gesamte Verarbeitung offline auf Ihrem Gerät.
-• Erweiterbares Plugin-System: Installieren Sie offizielle Plugins direkt online oder importieren Sie externe Plugin-Pakete für beliebige benutzerdefinierte APIs. Netzwerkanfragen bleiben auf deklarierte Domains beschränkt und Freigaben bleiben lokal.
+• Deklarative Dienstkonfigurationen: Abonnieren Sie offizielle deklarative Konfigurationen oder importieren Sie lokale JSON-Dateien für kompatible APIs ganz ohne externe ausführbare Skripte. Netzwerkanfragen bleiben strikt auf deklarierte Domains beschränkt und Zugangsdaten verbleiben lokal.
 
 [Regel-Engine & verschlüsselte Synchronisation]
 • Intelligente Regeln & visueller Element-Auswähler: Dreistufige Regelpriorität (Persönlich > Abonniert > Global) mit interaktiver Auswahl, Rückgängig/Wiederholen und Live-Vorschau des Übersetzungsbereichs.

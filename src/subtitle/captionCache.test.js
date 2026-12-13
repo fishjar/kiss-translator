@@ -167,7 +167,7 @@ test("object order is stable but content configuration and credentials remain au
     { resHook: "changed" },
     {
       provider: {
-        implementation: { kind: "script", code: "new" },
+        implementation: { kind: "declarative", code: "new" },
         settings: [],
       },
     },

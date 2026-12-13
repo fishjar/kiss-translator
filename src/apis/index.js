@@ -695,6 +695,14 @@ const executeApiTranslate = async ({
     throw new DOMException("The operation was aborted.", "AbortError");
   }
 
+  if (apiSetting?.provider?.implementation?.kind === "script")
+    throw Object.assign(
+      new Error(
+        "Legacy script plugins are no longer supported. Update the plugin to its declarative version and upgrade this service."
+      ),
+      { code: "LEGACY_SCRIPT_UNSUPPORTED" }
+    );
+
   if (!supportsApiCapability(apiSetting, "translate"))
     throw Object.assign(
       new Error("Translation capability is disabled or unsupported."),

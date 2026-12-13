@@ -13,7 +13,7 @@ const api = {
   apiSlug: "vision",
   apiType: "Plugin",
   provider: {
-    implementation: { kind: "script" },
+    implementation: { kind: "declarative" },
     source: { pluginId: "test", serviceId: "vision" },
     defaultPrompts: {
       vlm: [

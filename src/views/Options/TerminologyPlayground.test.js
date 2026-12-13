@@ -2854,13 +2854,6 @@ describe("TerminologyPlayground", () => {
         }),
       },
     ],
-    [
-      "request hook",
-      {
-        reqHook:
-          '(ctx, req) => ({ ...req, body: { ...req.body, messages: [{ role: "user", content: "rewritten final prompt without terms" }] } })',
-      },
-    ],
   ])(
     "uses the final genTransReq body for both delivery and prompt display after %s",
     async (_name, requestOverride) => {

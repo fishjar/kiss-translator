@@ -14,7 +14,7 @@ KISS Translator là tiện ích mở rộng trình duyệt mã nguồn mở tố
 [Dịch vụ tích hợp, AI cục bộ và hệ thống Plugin]
 • Đa dạng dịch vụ dịch và AI: Tích hợp sẵn các công cụ dịch máy phổ biến, API mô hình ngôn ngữ lớn trên đám mây, dịch vụ mô hình tự triển khai và AI tích hợp trình duyệt. Hỗ trợ dịch hàng loạt, xuất luồng trực tiếp, ghi nhớ ngữ cảnh, bảng thuật ngữ và mẫu prompt tùy chỉnh.
 • AI cục bộ trên thiết bị (Riêng tư và ngoại tuyến): Trung tâm mô hình tích hợp hỗ trợ tăng tốc phần cứng cục bộ cho dịch văn bản, hiểu hình ảnh, nhận diện chữ, nhận diện giọng nói, tổng hợp giọng nói và phân tích bố cục tài liệu. Sau khi tải mô hình, mọi suy luận chạy hoàn toàn ngoại tuyến.
-• Hệ thống Plugin mở rộng: Cài đặt plugin chính thức trực tuyến hoặc nhập gói plugin ngoài để kết nối mọi API tùy chỉnh. Yêu cầu mạng bị giới hạn trong tên miền đã khai báo và quyền truy cập chỉ lưu trên thiết bị.
+• Cấu hình dịch vụ khai báo: đăng ký cấu hình khai báo chính thức hoặc nhập tệp JSON cục bộ để kết nối các API tương thích mà không có bất kỳ mã thực thi bên ngoài nào. Yêu cầu mạng bị giới hạn nghiêm ngặt trong các tên miền đã khai báo và thông tin xác thực mặc định lưu cục bộ và được mã hóa khi bật đồng bộ hóa.
 
 [Quy tắc thông minh và đồng bộ mã hóa]
 • Quy tắc thông minh và bộ chọn trực quan: Ba cấp ưu tiên quy tắc (Cá nhân > Đăng ký > Toàn cục) kèm bộ chọn phần tử trực quan, hoàn tác/làm lại và xem trước vùng dịch trực tiếp.

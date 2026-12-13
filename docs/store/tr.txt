@@ -14,7 +14,7 @@ KISS Translator, iki dilli çeviri için tasarlanmış minimalist ve açık kayn
 [Yerleşik Servisler, Yerel Yapay Zeka ve Eklentiler]
 • Geniş Çeviri ve Yapay Zeka Desteği: Yaygın makine çevirisi motorları, bulut tabanlı büyük dil modeli API'leri, kendi barındırdığınız model servisleri ve tarayıcı yerleşik yapay zekası için yerleşik destek. Toplu çeviri, akışlı çıktı, bağlam belleği, terim sözlüğü ve özel istem şablonlarını destekler.
 • Cihaz İçi Yerel Yapay Zeka (Gizli ve Çevrimdışı): Yerel donanım hızlandırmalı yerleşik Model Merkezi ile metin çevirisi, görsel anlama, metin tanıma, konuşma tanıma, ses sentezi ve belge düzeni analizi. Modeller indirildikten sonra tüm işlemler tamamen çevrimdışı çalışır.
-• Açık Eklenti Sistemi: Resmi eklentileri çevrimiçi kurun veya harici eklenti paketlerini içe aktararak dilediğiniz özel API'yi bağlayın. Ağ istekleri yalnızca beyan edilen alan adlarıyla sınırlıdır ve yetkiler cihazda yerel olarak saklanır.
+• Bildirimsel Hizmet Yapılandırmaları: Harici çalıştırılabilir betikler olmadan uyumlu API’lere bağlanmak için resmi bildirimsel yapılandırmalara abone olun veya yerel JSON dosyalarını içe aktarın. Ağ istekleri yalnızca beyan edilen alan adlarıyla sınırlandırılır ve kimlik bilgileri yalnızca cihazda saklanır.
 
 [Akıllı Kurallar ve Şifreli Senkronizasyon]
 • Akıllı Kurallar ve Görsel Seçici: Üç kademeli kural önceliği (Kişisel > Abone > Genel), etkileşimli görsel öğe seçici, geri al/yinele ve canlı çeviri alanı önizlemesi.

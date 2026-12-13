@@ -192,7 +192,7 @@ test.each([
       {
         apiSlug: "plugin",
         provider: {
-          implementation: { kind: "script" },
+          implementation: { kind: "declarative" },
           capabilities: { translate: { batch: { supported: true } } },
         },
       },
@@ -245,7 +245,7 @@ test("explicit empty prompt templates use protocol defaults", () => {
 test("empty inline fields and empty presets use defaults without mutating storage", () => {
   const base = {
     provider: {
-      implementation: { kind: "script" },
+      implementation: { kind: "declarative" },
       capabilities: { translate: { outputModes: ["text"] } },
     },
     nobatchPrompt: "",
