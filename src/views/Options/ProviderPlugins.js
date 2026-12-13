@@ -715,7 +715,42 @@ export default function ProviderPlugins() {
               <Stack spacing={2}>
                 {officialAction(pack.id, pack.manifest.version, entries)}
                 {hasLegacyScriptService(pack.manifest) && (
-                  <Alert severity="warning">
+                  <Alert
+                    severity="warning"
+                    action={
+                      // 外部插件没有顶部的 officialAction 按钮，直接在警告条右侧提供更新入口，避免被下方服务表挤出视野
+                      entries.some((entry) => entry.id === pack.id) ? null : [
+                          "github",
+                          "json",
+                        ].includes(pack.source?.kind) ? (
+                        <Button
+                          color="inherit"
+                          size="small"
+                          variant="outlined"
+                          disabled={busy}
+                          onClick={() =>
+                            install(
+                              (signal) =>
+                                downloadProviderSource(pack.source, undefined, {
+                                  signal,
+                                }),
+                              undefined,
+                              pack
+                            )
+                          }
+                        >
+                          {i18n("plugin_update_plugin")}
+                        </Button>
+                      ) : (
+                        <LocalPackageInput
+                          disabled={busy}
+                          onRead={(read) => install(read, undefined, pack)}
+                        >
+                          {i18n("plugin_choose_update_json", "选择新版 JSON")}
+                        </LocalPackageInput>
+                      )
+                    }
+                  >
                     {i18n(
                       "plugin_legacy_script_upgrade_notice",
                       "该插件包含旧版脚本服务，已无法继续运行。请点击「更新插件」（或在下方点击「选择新版 JSON」导入声明式版本），然后到「服务配置」中升级已有实例。"
