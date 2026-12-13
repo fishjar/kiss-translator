@@ -132,7 +132,8 @@ function parseLocalaiResponse(
     message?.content,
     useBatchFetch,
     batchProtocol,
-    textFormat
+    textFormat,
+    texts?.length
   );
   if (alignBatchTranslations(parsed, texts.length).length !== texts.length)
     throw new Error("Local translation returned incomplete segments");
@@ -142,7 +143,7 @@ function parseLocalaiResponse(
 
 function parseEphoneaiResponse(
   res,
-  { history, userMsg, useBatchFetch, batchProtocol, textFormat },
+  { texts, history, userMsg, useBatchFetch, batchProtocol, textFormat },
   { parseAIRes }
 ) {
   let modelMsg = "";
@@ -155,13 +156,14 @@ function parseEphoneaiResponse(
     modelMsg?.content,
     useBatchFetch,
     batchProtocol,
-    textFormat
+    textFormat,
+    texts?.length
   );
 }
 
 function parseGeminiResponse(
   res,
-  { history, userMsg, useBatchFetch, batchProtocol, textFormat },
+  { texts, history, userMsg, useBatchFetch, batchProtocol, textFormat },
   { parseAIRes }
 ) {
   let modelMsg = "";
@@ -179,13 +181,14 @@ function parseGeminiResponse(
     geminiResponseText(res),
     useBatchFetch,
     batchProtocol,
-    textFormat
+    textFormat,
+    texts?.length
   );
 }
 
 function parseClaudeResponse(
   res,
-  { history, userMsg, useBatchFetch, batchProtocol, textFormat },
+  { texts, history, userMsg, useBatchFetch, batchProtocol, textFormat },
   { parseAIRes }
 ) {
   let modelMsg = "";
@@ -221,7 +224,13 @@ function parseClaudeResponse(
   }
   // 译文取首个文本块：开启 thinking 时首块是 {type:"thinking"}，没有 .text。
   const firstText = claudeResponseText(res);
-  return parseAIRes(firstText ?? "", useBatchFetch, batchProtocol, textFormat);
+  return parseAIRes(
+    firstText ?? "",
+    useBatchFetch,
+    batchProtocol,
+    textFormat,
+    texts?.length
+  );
 }
 
 function parseCloudflareaiResponse(res) {
@@ -230,7 +239,7 @@ function parseCloudflareaiResponse(res) {
 
 function parseOllamaResponse(
   res,
-  { history, userMsg, useBatchFetch, batchProtocol, textFormat },
+  { texts, history, userMsg, useBatchFetch, batchProtocol, textFormat },
   { parseAIRes }
 ) {
   let modelMsg = "";
@@ -242,7 +251,8 @@ function parseOllamaResponse(
     modelMsg?.content,
     useBatchFetch,
     batchProtocol,
-    textFormat
+    textFormat,
+    texts?.length
   );
 }
 

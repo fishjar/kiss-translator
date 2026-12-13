@@ -8,6 +8,7 @@ import useServiceFeedback, {
   describeConfigurationError,
 } from "./ServiceFeedback";
 import CapabilityOptions from "./CapabilityOptions";
+import localModelTasks from "../../config/localModelTasks.json";
 import {
   ServiceFormHeader,
   BooleanServiceOption,
@@ -292,6 +293,11 @@ function LegacyApiFields({
     if (type === "checkbox" || type === "switch") {
       value = checked;
     }
+    const backends =
+      name === "modelRef" ? localModelTasks.backends[value] : null;
+    // 切换模型时先选定支持的设备，避免按旧设备计算能力导致服务失效。
+    const nextDevice =
+      backends && !backends.includes(device || "webgpu") ? backends[0] : null;
 
     const shouldNormalizeThinking = [
       "model",
@@ -327,6 +333,7 @@ function LegacyApiFields({
       const supported = supportedApiCapabilities({
         ...baseData,
         [name]: value,
+        ...(nextDevice && { device: nextDevice }),
       });
       const previous = enabledApiCapabilities(baseData);
       if (
@@ -345,6 +352,7 @@ function LegacyApiFields({
       const newData = {
         ...baseData,
         [name]: value,
+        ...(nextDevice && { device: nextDevice }),
       };
 
       if (process.env.REACT_APP_LITE !== "true" && name === "modelRef") {
@@ -917,10 +925,22 @@ function LegacyApiFields({
                   "WebGPU（推荐，硬件 GPU 加速）；WASM（CPU 模式，高兼容）"
                 )}
               >
-                <MenuItem value="webgpu">
+                <MenuItem
+                  value="webgpu"
+                  disabled={
+                    localModelTasks.backends[modelRef]?.includes("webgpu") ===
+                    false
+                  }
+                >
                   {i18n("compute_device_webgpu", "WebGPU（GPU 加速，推荐）")}
                 </MenuItem>
-                <MenuItem value="wasm">
+                <MenuItem
+                  value="wasm"
+                  disabled={
+                    localModelTasks.backends[modelRef]?.includes("wasm") ===
+                    false
+                  }
+                >
                   {i18n("compute_device_wasm", "WASM（CPU 模式，高兼容）")}
                 </MenuItem>
               </TextField>

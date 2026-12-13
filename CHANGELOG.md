@@ -1,3 +1,7 @@
+## 未发布
+
+- 本地 AI 增加 Hy-MT3 1.8B。官方 GGUF 支持 WebGPU 和 WASM，社区 ONNX q4 版需要 WebGPU。使用 Hy-MT3 时建议单句选 Concise，批量选 LINE。
+
 ## v2.2.8
 
 - 支持通过图片右键菜单翻译图片和截图，优化大文件翻译与流式导出。
