@@ -1,15 +1,14 @@
 {
   "files": {
-    "main.js": "/assets/homepage/main.bc8c28bd.js",
+    "main.js": "/assets/homepage/main.ea715436.js",
     "options.js": "/options.js",
     "kiss-translator.user.js": "/kiss-translator.user.js",
-    "static/js/89.da99b654.chunk.js": "/static/js/89.da99b654.chunk.js",
     "options.html": "/options.html",
     "index.html": "/index.html",
-    "fileTranslate.js": "/assets/homepage/fileTranslate.26653d3e.js",
+    "fileTranslate.js": "/assets/homepage/fileTranslate.56c72854.js",
     "assets/homepage/158.be17c1b2.chunk.js": "/assets/homepage/158.be17c1b2.chunk.js",
     "assets/homepage/194.e250397a.chunk.css": "/assets/homepage/194.e250397a.chunk.css",
-    "assets/homepage/194.b873cc8d.chunk.js": "/assets/homepage/194.b873cc8d.chunk.js",
+    "assets/homepage/194.6497388a.chunk.js": "/assets/homepage/194.6497388a.chunk.js",
     "assets/homepage/204.c4477c54.chunk.js": "/assets/homepage/204.c4477c54.chunk.js",
     "assets/homepage/673.d686b010.chunk.css": "/assets/homepage/673.d686b010.chunk.css",
     "assets/homepage/673.af1eaa30.chunk.js": "/assets/homepage/673.af1eaa30.chunk.js",
@@ -304,6 +303,6 @@
     "assets/pdf/cmaps/CNS2-V.bcmap": "/assets/pdf/cmaps/CNS2-V.bcmap"
   },
   "entrypoints": [
-    "assets/homepage/main.bc8c28bd.js"
+    "assets/homepage/main.ea715436.js"
   ]
 }
