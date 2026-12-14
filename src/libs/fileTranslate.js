@@ -374,31 +374,59 @@ export function renderInlineHtml(text) {
     sentinel += "\uE000";
   }
   const placeholders = [];
-  const stash = (fragment) => {
+  const restoreRe = new RegExp(`${sentinel}KTI(\\d+)${sentinel}`, "g");
+  const restoreRaw = (value) =>
+    value.replace(
+      restoreRe,
+      (_match, index) => placeholders[Number(index)].raw
+    );
+  const stash = (fragment, raw = fragment) => {
     const token = `${sentinel}KTI${placeholders.length}${sentinel}`;
-    placeholders.push(fragment);
+    placeholders.push({ fragment, raw });
     return token;
   };
   const escapeAttr = (value) => value.replace(/"/g, "&quot;");
-  const isSafeUrl = (url) => !/^\s*(?:javascript|vbscript|data):/i.test(url);
+  const normalizeUrl = (url) => {
+    let out = "";
+    for (let i = 0; i < url.length; i++) {
+      const code = url.charCodeAt(i);
+      if (code <= 0x1f || code === 0x7f || /\s/.test(url[i])) {
+        continue;
+      }
+      out += url[i];
+    }
+    return out;
+  };
+  const isSafeUrl = (url) =>
+    !/^(?:javascript|vbscript|data):/i.test(normalizeUrl(url));
+  const isSafeImageUrl = (url) => {
+    const normalized = normalizeUrl(url);
+    return (
+      !/^(?:javascript|vbscript|data):/i.test(normalized) ||
+      /^data:image\//i.test(normalized)
+    );
+  };
 
   // 行内代码
-  html = html.replace(/`([^`\n]+)`/g, (_match, code) =>
-    stash(`<code class="kt-md-inline-code">${code}</code>`)
+  html = html.replace(/`([^`\n]+)`/g, (match, code) =>
+    stash(`<code class="kt-md-inline-code">${code}</code>`, match)
   );
   // 数学公式
-  html = html.replace(/\$([^$\n]+)\$/g, (_match, expr) =>
-    stash(`<span class="kt-md-math">${expr}</span>`)
+  html = html.replace(/\$([^$\n]+)\$/g, (match, expr) =>
+    stash(`<span class="kt-md-math">${expr}</span>`, restoreRaw(match))
   );
   // 图片
   html = html.replace(
     /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
     (match, alt, url) => {
-      if (!isSafeUrl(url) && !/^\s*data:image\//i.test(url)) {
+      const rawAlt = restoreRaw(alt);
+      const rawUrl = restoreRaw(url);
+      if (!isSafeImageUrl(rawUrl)) {
         return match;
       }
       return stash(
-        `<img src="${escapeAttr(url)}" alt="${escapeAttr(alt)}" style="max-width:100%; border-radius:4px;" />`
+        `<img src="${escapeAttr(rawUrl)}" alt="${escapeAttr(rawAlt)}" style="max-width:100%; border-radius:4px;" />`,
+        restoreRaw(match)
       );
     }
   );
@@ -406,11 +434,12 @@ export function renderInlineHtml(text) {
   html = html.replace(
     /\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
     (_match, label, url) => {
-      if (!isSafeUrl(url)) {
+      const rawUrl = restoreRaw(url);
+      if (!isSafeUrl(rawUrl)) {
         return label;
       }
       const open = stash(
-        `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">`
+        `<a href="${escapeAttr(rawUrl)}" target="_blank" rel="noopener noreferrer">`
       );
       const close = stash("</a>");
       return `${open}${label}${close}`;
@@ -428,10 +457,9 @@ export function renderInlineHtml(text) {
   html = html.replace(/\n/g, "<br />");
 
   if (placeholders.length) {
-    const restoreRe = new RegExp(`${sentinel}KTI(\\d+)${sentinel}`, "g");
     html = html.replace(
       restoreRe,
-      (_match, index) => placeholders[Number(index)]
+      (_match, index) => placeholders[Number(index)].fragment
     );
   }
 

@@ -871,5 +871,33 @@ describe("renderInlineHtml", () => {
     const jsLink = renderInlineHtml("[click](javascript:alert(1))");
     expect(jsLink).not.toContain("<a ");
     expect(jsLink).toContain("click");
+    const ctrlJsLink = renderInlineHtml("[click](\x01javascript:alert(1))");
+    expect(ctrlJsLink).not.toContain("<a ");
+    expect(ctrlJsLink).toContain("click");
+    const dataImg = renderInlineHtml(
+      "![dot](data:image/png;base64,iVBORw0KGgo=)"
+    );
+    expect(dataImg).toBe(
+      '<img src="data:image/png;base64,iVBORw0KGgo=" alt="dot" style="max-width:100%; border-radius:4px;" />'
+    );
+  });
+
+  test("restores raw text for code or math inside image alt and link URLs", () => {
+    expect(renderInlineHtml("![use `foo`](https://example.com/a.png)")).toBe(
+      '<img src="https://example.com/a.png" alt="use `foo`" style="max-width:100%; border-radius:4px;" />'
+    );
+    expect(renderInlineHtml("[doc](https://example.com/$a/$b)")).toBe(
+      '<a href="https://example.com/$a/$b" target="_blank" rel="noopener noreferrer">doc</a>'
+    );
+  });
+
+  test("renders multiple links on one line without corrupting target=_blank", () => {
+    expect(
+      renderInlineHtml(
+        "[first](https://example.com/a) and [second](https://example.com/b)"
+      )
+    ).toBe(
+      '<a href="https://example.com/a" target="_blank" rel="noopener noreferrer">first</a> and <a href="https://example.com/b" target="_blank" rel="noopener noreferrer">second</a>'
+    );
   });
 });
