@@ -12,13 +12,19 @@ import { testManifest as manifest } from "./testSupport/packages";
 
 test("plugin labels and capability labels cover every supported language and preserve placeholders", () => {
   const placeholders = (text) => (text.match(/\{\d+\}/g) || []).sort();
-  for (const labels of Object.values(PROVIDER_PLUGINS_I18N)) {
+  // Check the merged labels the UI reads: a later entry in I18N can override a
+  // provider key, and missing languages are filled in with English there.
+  for (const key of Object.keys(PROVIDER_PLUGINS_I18N)) {
+    const labels = I18N[key];
     for (const [locale] of UI_LANGS) {
       expect(labels[locale]).toEqual(expect.any(String));
       expect(labels[locale]).not.toBe("");
       expect(placeholders(labels[locale])).toEqual(placeholders(labels.zh));
     }
   }
+  expect(newI18n("ar")("capability_dictionary")).toBe(
+    I18N.capability_dictionary.en
+  );
   for (const key of [
     ...Object.values(capabilityLabelKeys),
     ...Object.values(providerTextKeys),
