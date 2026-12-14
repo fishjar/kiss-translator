@@ -777,6 +777,25 @@ describe("youtubeSubtitleProcessing", () => {
     expect(subtitles.every((s) => s.end > s.start)).toBe(true);
   });
 
+  test("keeps a trailing zero-duration word when it exceeds the character limit", () => {
+    const flatEvents = [
+      { text: "We can", start: 0, end: 500 },
+      { text: "keep working", start: 500, end: 1000 },
+      { text: "but the office closes at six", start: 1000, end: 4800 },
+      { text: " today", start: 4800, end: 4800 },
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 30,
+    });
+
+    expect(subtitles.every((s) => s.end > s.start)).toBe(true);
+    expect(subtitles).toEqual([
+      { text: "We can keep working", start: 0, end: 1000 },
+      { text: "but the office closes at six  today", start: 1000, end: 4800 },
+    ]);
+  });
+
   test("keeps a zero-duration pause word inside the sentence with the previous line", () => {
     // 句中零时长的连词先触发连词断行，随后又被字符数检查单独切出，不能成为 start === end 的字幕。
     const flatEvents = [

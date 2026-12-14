@@ -390,10 +390,7 @@ export function processSubtitles({
   const flushBuffer = () => {
     if (currentBuffer.length > 0) {
       sentences.push({
-        text: currentBuffer
-          .map((s) => s.text)
-          .join(" ")
-          .trim(),
+        text: currentBuffer.map((s) => s.text).join(" "),
         start: currentBuffer[0].start,
         end: currentBuffer[currentBuffer.length - 1].end,
       });
@@ -463,6 +460,18 @@ export function processSubtitles({
 
   flushBuffer();
 
+  if (usePause && sentences.length >= 2) {
+    const tail = sentences[sentences.length - 1];
+    const previous = sentences[sentences.length - 2];
+    if (tail.end <= tail.start && previous.end > previous.start) {
+      // 末尾没有下一行可接收零时长的词。允许上一行超出字数上限，保留其原有时间范围。
+      previous.text += ` ${tail.text}`;
+      sentences.pop();
+    }
+  }
+  for (const sentence of sentences) {
+    sentence.text = sentence.text.trim();
+  }
   return sentences;
 }
 
