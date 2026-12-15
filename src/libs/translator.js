@@ -83,6 +83,7 @@ import {
   cloneWithoutInlineHidden,
   getPreservedInlineAncestor,
 } from "./translationTargets";
+import { readNextPlainTextChunk } from "./plainTextChunk";
 import { normalizeRuleApi } from "./apiSelection";
 import { isSameStorageValue } from "./storageEquality";
 import { KISS_UI_SELECTOR } from "./kissUi";
@@ -844,101 +845,6 @@ export class Translator {
     return Math.min(3000, hardLimit);
   }
 
-  #findPlainTextBreakIndex(text, limit) {
-    const slice = text.slice(0, limit + 1);
-    let breakIndex = -1;
-    // 优先在句尾或换行处切分，减少把一句话截断的概率。
-    const naturalBreakRegex = /(?:[。！？]+|[.?!]+(?=\s+|$)|\n+)/g;
-    let match;
-
-    while ((match = naturalBreakRegex.exec(slice)) !== null) {
-      const candidate = match.index + match[0].length;
-      if (candidate > 0 && candidate <= limit) {
-        breakIndex = candidate;
-      }
-    }
-
-    if (breakIndex > Math.floor(limit * 0.4)) {
-      return breakIndex;
-    }
-
-    for (let i = limit; i > Math.floor(limit * 0.4); i--) {
-      if (/\s/.test(text[i - 1])) {
-        return i;
-      }
-    }
-
-    return limit;
-  }
-
-  #readPlainTextNewline(source, offset) {
-    let count = 0;
-    let nextOffset = offset;
-
-    while (nextOffset < source.length) {
-      const char = source[nextOffset];
-      if (char === "\r") {
-        count++;
-        nextOffset += source[nextOffset + 1] === "\n" ? 2 : 1;
-      } else if (char === "\n") {
-        count++;
-        nextOffset++;
-      } else {
-        break;
-      }
-    }
-
-    return count ? { count, nextOffset } : null;
-  }
-
-  #findPlainTextLineEnd(source, offset) {
-    let cursor = offset;
-
-    while (cursor < source.length) {
-      const char = source[cursor];
-      if (char === "\r" || char === "\n") break;
-      cursor++;
-    }
-
-    return cursor;
-  }
-
-  #readNextPlainTextChunk(source, offset, limit) {
-    if (offset >= source.length) return null;
-
-    const newline = this.#readPlainTextNewline(source, offset);
-    if (newline) {
-      return {
-        type: "break",
-        count: Math.max(0, newline.count - 1),
-        nextOffset: newline.nextOffset,
-      };
-    }
-
-    const lineEnd = this.#findPlainTextLineEnd(source, offset);
-    const lineLength = lineEnd - offset;
-
-    if (lineLength <= limit) {
-      return {
-        type: "text",
-        value: source.slice(offset, lineEnd),
-        nextOffset: lineEnd,
-      };
-    }
-
-    // 超长单行继续按自然边界或硬上限拆分，保证每个 span 可单独翻译。
-    const splitIndex = this.#findPlainTextBreakIndex(
-      source.slice(offset, lineEnd),
-      limit
-    );
-
-    return {
-      type: "text",
-      value: source.slice(offset, offset + splitIndex),
-      nextOffset: offset + splitIndex,
-    };
-  }
-
   #createPlainTextChunkNode(chunk) {
     if (chunk.type !== "text" || !chunk.value) return null;
 
@@ -979,11 +885,7 @@ export class Translator {
         continue;
       }
 
-      const chunk = this.#readNextPlainTextChunk(
-        state.source,
-        state.offset,
-        limit
-      );
+      const chunk = readNextPlainTextChunk(state.source, state.offset, limit);
       if (!chunk) break;
 
       state.offset = chunk.nextOffset;
