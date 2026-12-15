@@ -37,6 +37,7 @@ jest.mock("./captionCache", () => ({
 }));
 
 const mockAcquire = jest.fn();
+const mockSnapshotRequest = jest.fn();
 const mockUiOptions = [];
 const mockUiInstances = [];
 const mockProviders = [];
@@ -101,13 +102,7 @@ jest.mock("./youtubeAcquisition", () => ({
     constructor(onCapture) {
       mockCapture = onCapture;
     }
-    request = jest.fn(async () => ({
-      videoId: new URL(global.location.href).searchParams.get("v"),
-      selectedTrack: mockTrack,
-      captionTracks: mockTrack ? [mockTrack] : [],
-      isAd: mockIsAd,
-      ready: mockSnapshotReady,
-    }));
+    request = mockSnapshotRequest;
     clear = jest.fn();
     dispose = jest.fn();
   },
@@ -238,6 +233,23 @@ jest.mock("./YouTubeSubtitleList.js", () => ({
 
 const flushPromises = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+const trackSnapshot = (videoId, track = mockTrack) => ({
+  videoId,
+  selectedTrack: track,
+  captionTracks: track ? [track] : [],
+  isAd: mockIsAd,
+  ready: mockSnapshotReady,
+});
+
+function deferTrackSnapshot() {
+  let finish;
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  mockSnapshotRequest.mockReturnValueOnce(pending);
+  return (videoId, track) => finish(trackSnapshot(videoId, track));
+}
+
 describe("YouTubeCaptionProvider acquisition lifecycle", () => {
   let provider;
   const apiA = { apiSlug: "api-a", apiName: "A", apiType: "builtin" };
@@ -348,6 +360,9 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     document.body.innerHTML =
       '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="true"></button></div></div>';
     mockAcquire.mockImplementation(async (videoId) => mockResult(videoId));
+    mockSnapshotRequest.mockImplementation(async (_, videoId) =>
+      trackSnapshot(videoId)
+    );
     prepareTimedTextEvents.mockReturnValue({
       events: [{ text: "hello" }],
       flatEvents: [{ start: 0, end: 1000, text: "hello" }],
@@ -500,6 +515,72 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     await flushPromises();
     expect(eventsToSubtitles).toHaveBeenCalledTimes(1);
     expect(eventsToSubtitles.mock.calls[0][0].videoId).toBe("video-2");
+  });
+
+  test("a late track snapshot cannot block or clear the next video's pending check", async () => {
+    const finishFirst = deferTrackSnapshot();
+    const finishSecond = deferTrackSnapshot();
+    create();
+    await flushPromises();
+    window.dispatchEvent(new Event("yt-navigate-start"));
+    window.history.replaceState({}, "", "/watch?v=video-2");
+    window.dispatchEvent(new Event("yt-navigate-finish"));
+    await flushPromises();
+    expect(mockSnapshotRequest).toHaveBeenLastCalledWith(
+      "snapshot",
+      "video-2",
+      { lightweight: true }
+    );
+    const manager = mockManagers.at(-1);
+    const otherTrack = { languageCode: "ja", vssId: ".ja" };
+    finishFirst("video-1", otherTrack);
+    await flushPromises();
+    window.dispatchEvent(new Event("popstate"));
+    await flushPromises();
+    expect(mockSnapshotRequest).toHaveBeenCalledTimes(2);
+    expect(mockAcquire).toHaveBeenCalledTimes(2);
+    expect(manager.destroy).not.toHaveBeenCalled();
+
+    mockTrack = otherTrack;
+    finishSecond("video-2", otherTrack);
+    await flushPromises();
+    expect(mockAcquire).toHaveBeenCalledTimes(3);
+    expect(mockAcquire).toHaveBeenLastCalledWith("video-2");
+    expect(props().acquisition.track).toEqual(otherTrack);
+  });
+
+  test("a URL change invalidates the old snapshot before the next player check", async () => {
+    const finishOld = deferTrackSnapshot();
+    create();
+    await flushPromises();
+    window.history.replaceState({}, "", "/watch?v=video-2");
+    finishOld("video-1", { languageCode: "ja", vssId: ".ja" });
+    await flushPromises();
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(mockManagers[0].destroy).not.toHaveBeenCalled();
+  });
+
+  test("a snapshot from a previous acquisition is stale even on the same video", async () => {
+    const finishOld = deferTrackSnapshot();
+    create();
+    await flushPromises();
+    await props().retryAcquisition();
+    finishOld("video-1", { languageCode: "ja", vssId: ".ja" });
+    await flushPromises();
+    expect(mockAcquire).toHaveBeenCalledTimes(2);
+    expect(mockManagers[0].destroy).not.toHaveBeenCalled();
+  });
+
+  test("a snapshot for another video cannot validate a cached track with the same ID", async () => {
+    captionCacheRequest.mockResolvedValueOnce({
+      entry: { ...mockResult("video-1"), trackKey: captionTrackId(mockTrack) },
+      generation: 0,
+    });
+    mockSnapshotRequest.mockResolvedValue(trackSnapshot("other-video"));
+    create();
+    await flushPromises();
+    expect(mockAcquire).toHaveBeenCalledWith("video-1");
+    expect(props().acquisition.source).toBe("capture");
   });
 
   test("changed segmentation settings reuse raw captions but run segmentation again", async () => {

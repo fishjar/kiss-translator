@@ -106,7 +106,7 @@ export class YouTubeCaptionProvider {
   #observedVideoId = null;
   #observedCacheMode = null;
   #watchTimer;
-  #snapshotPending = false;
+  #pendingSnapshotVersion = null;
   #disposed = false;
   #domObserver;
   #checkScheduled = false;
@@ -471,6 +471,23 @@ export class YouTubeCaptionProvider {
     if (clearBridge) this.#bridge?.clear();
   }
 
+  #isCurrentAcquisition(videoId, version) {
+    return (
+      !this.#disposed &&
+      version === this.#acquisitionVersion &&
+      videoId === this.#videoId &&
+      this.#setting.autoTranslate &&
+      !this.#ccBlocked
+    );
+  }
+
+  async #requestTrackSnapshot(videoId) {
+    const snapshot = await this.#bridge.request("snapshot", videoId, {
+      lightweight: true,
+    });
+    return snapshot?.videoId === videoId ? snapshot : null;
+  }
+
   #checkPlayer() {
     if (this.#disposed || this.#navigating) return;
     const videoId = this.#videoId;
@@ -538,23 +555,18 @@ export class YouTubeCaptionProvider {
       this.#acquisitionState.phase === "idle"
     )
       void this.#acquire();
+    const version = this.#acquisitionVersion;
     if (
       !this.#setting.autoTranslate ||
       this.#ccBlocked ||
-      this.#snapshotPending
+      this.#pendingSnapshotVersion === version
     )
       return;
-    this.#snapshotPending = true;
-    const epoch = this.#acquisitionVersion;
-    this.#bridge
-      .request("snapshot", videoId, { lightweight: true })
+    // A previous video may still have a pending request when the new player is ready.
+    this.#pendingSnapshotVersion = version;
+    this.#requestTrackSnapshot(videoId)
       .then((snapshot) => {
-        if (
-          this.#disposed ||
-          epoch !== this.#acquisitionVersion ||
-          snapshot.videoId !== this.#videoId
-        )
-          return;
+        if (!snapshot || !this.#isCurrentAcquisition(videoId, version)) return;
         if (snapshot.isAd) {
           this.#waitingForContent = true;
           return;
@@ -596,7 +608,8 @@ export class YouTubeCaptionProvider {
       })
       .catch(() => {})
       .finally(() => {
-        this.#snapshotPending = false;
+        if (this.#pendingSnapshotVersion === version)
+          this.#pendingSnapshotVersion = null;
       });
   }
 
@@ -794,7 +807,7 @@ export class YouTubeCaptionProvider {
     const videoId = this.#videoId;
     this.#acquisitionState = { phase: "loading" };
     try {
-      let snapshot, cacheEntry;
+      let cacheEntry;
       if (
         !window.location.pathname.startsWith("/shorts/") &&
         (this.#setting.captionCacheLimit ?? 100) > 0
@@ -802,28 +815,14 @@ export class YouTubeCaptionProvider {
         const cached = await captionCacheRequest("lookup", { videoId }).catch(
           () => null
         );
-        if (
-          this.#disposed ||
-          version !== this.#acquisitionVersion ||
-          videoId !== this.#videoId ||
-          !this.#setting.autoTranslate ||
-          this.#ccBlocked
-        )
-          return;
+        if (!this.#isCurrentAcquisition(videoId, version)) return;
         this.#captionCacheGeneration = cached?.generation ?? null;
         if (!refresh) cacheEntry = cached?.entry;
         if (!refresh && cached?.entry) {
-          snapshot = await this.#bridge
-            .request("snapshot", videoId, { lightweight: true })
-            .catch(() => null);
-          if (
-            this.#disposed ||
-            version !== this.#acquisitionVersion ||
-            videoId !== this.#videoId ||
-            !this.#setting.autoTranslate ||
-            this.#ccBlocked
-          )
-            return;
+          const snapshot = await this.#requestTrackSnapshot(videoId).catch(
+            () => null
+          );
+          if (!this.#isCurrentAcquisition(videoId, version)) return;
           const track = snapshot && selectCaptionTrack(snapshot);
           if (
             snapshot?.ready &&
