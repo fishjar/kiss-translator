@@ -41,6 +41,7 @@ export const SETTINGS_SEARCH_KEYS = {
   ],
   appearance: [
     "settings_appearance_mode",
+    "settings_icon_color",
     "settings_textarea_grip_style",
     "settings_style_cycle",
     "settings_style_library",
@@ -305,6 +306,12 @@ const OPTION_KEYS = {
     "settings_theme_dark",
     "settings_theme_system",
   ],
+  settings_icon_color: [
+    "settings_icon_saturation",
+    "settings_icon_saturation_soft",
+    "settings_icon_saturation_balanced",
+    "settings_icon_saturation_vivid",
+  ],
   context_menus: [
     "hide_context_menus",
     "simple_context_menus",
@@ -380,6 +387,7 @@ const DESCRIPTION_KEYS = {
   trigger_trans_shortcut: "trigger_trans_shortcut_help",
   input_trans_start_sign: "input_trans_start_sign_help",
   touch_mode: "touch_help",
+  settings_icon_color: "settings_icon_color_desc",
   settings_textarea_grip_style: "settings_textarea_grip_style_desc",
   settings_style_cycle: "settings_style_cycle_description",
   settings_style_library: "settings_style_library_description",

@@ -93,11 +93,8 @@ export const M3_BRAND_COLORS = {
   },
 };
 
-// 图标主体色：莫兰迪受限色相环。S=23.3%、L=64.7% 绝对锁死（规范环），
-// 唯一自由维度为色相 h ∈ [0°, 360°)；存储恒存规范环 Hex（主题无关、
-// hue 经 HEX 量化反解存在半步误差——跨存储比较色相须容差、不得要求
-// 精确相等；与存量值格式兼容），渲染侧按深浅模式经
-// calculateAdaptiveIconColor 自适应映射。预设名随深浅模式双名制。
+// Presets select a hue at the current saturation. The reference hex values
+// describe the original soft palette, independent of the active level.
 export const ICON_COLOR_PRESETS = [
   {
     id: "red",
@@ -124,12 +121,28 @@ export const ICON_COLOR_PRESETS = [
     lightHex: "#54723b",
   },
   {
+    id: "jade",
+    hue: 151.4,
+    darkName: "薄荷绿",
+    lightName: "翡翠绿",
+    darkHex: "#90baa6",
+    lightHex: "#3b7258",
+  },
+  {
     id: "lake",
     hue: 191.4,
     darkName: "灰湖蓝",
     lightName: "墨湖蓝",
     darkHex: "#90b2ba",
     lightHex: "#3b6872",
+  },
+  {
+    id: "blue",
+    hue: 220,
+    darkName: "晴空蓝",
+    lightName: "海蓝",
+    darkHex: "#909eba",
+    lightHex: "#3b4d72",
   },
   {
     id: "lavender",
@@ -149,14 +162,19 @@ export const ICON_COLOR_PRESETS = [
   },
 ];
 
-// 莫兰迪规范环 S/L 绝对锁死值（见 m3.js 注释 §规范环）。生产提交态与消费方
-// 测试（StylesSetting 链路与 StylesSetting.test.js）同源消费，生产/消费各处
-// 禁再字面量化 23.3/64.7，防与预设/显示态漂移（规范单源）。
-// 例外：m3.test.js「morandi icon hue ring color math」保留
-// 裸字面量 23.3/64.7 作独立钉——系对本常量唯一的外部交叉校验，改同源消费
-// 即退化为自比较、丧失钉死力，故该豁免为有意设计。
+// Keep the existing theme-independent hex format. Multiples of the original
+// chroma preserve every soft hue on the finer 8-bit grids (42, 84, 126 steps).
 export const ICON_RING_S = 23.3;
 export const ICON_RING_L = 64.7;
+export const ICON_SATURATION_LEVELS = [
+  { id: "soft", storage: ICON_RING_S, strength: 0 },
+  { id: "balanced", storage: ICON_RING_S * 2, strength: 0.5 },
+  { id: "vivid", storage: ICON_RING_S * 3, strength: 1 },
+];
+
+export function encodeIconColor(hue, saturation) {
+  return hslToHex(hue, saturation, ICON_RING_L);
+}
 
 export function hslToHex(h, s, l) {
   s /= 100;
@@ -203,12 +221,32 @@ function adaptiveDarkLightness(hue) {
   return 69.0 - 2.5 * Math.sin(rad) + 1.5 * Math.cos(2 * rad);
 }
 
-export function calculateAdaptiveIconColor(hue, theme = "dark") {
-  const normalized = ((hue % 360) + 360) % 360;
-  if (theme === "light") {
-    return hslToHex(normalized, 32.0, 34.0);
-  }
-  return hslToHex(normalized, 21.5, adaptiveDarkLightness(normalized));
+// At higher saturation, yellow needs less lightness on white and blue needs
+// more on dark panels. Interpolate between the six HSL primaries/secondaries
+// so the slider stays continuous and the original palette is unchanged.
+const VIVID_LIGHTNESS = {
+  light: [44, 26, 29, 28, 49, 42, 44],
+  dark: [74, 64, 65, 66, 79, 73, 74],
+};
+
+function primaryLightness(hue, theme, strength) {
+  const base = theme === "light" ? 34 : adaptiveDarkLightness(hue);
+  if (strength === 0) return base;
+  const stops = VIVID_LIGHTNESS[theme];
+  const index = Math.floor(hue / 60);
+  const fraction = hue / 60 - index;
+  const target = stops[index] * (1 - fraction) + stops[index + 1] * fraction;
+  return base + (target - base) * strength;
+}
+
+export function calculateAdaptiveIconColor(hue, theme = "dark", strength = 0) {
+  const h = ((hue % 360) + 360) % 360;
+  const light = theme === "light";
+  return hslToHex(
+    h,
+    light ? 32 + 34 * strength : 21.5 + 34.5 * strength,
+    primaryLightness(h, light ? "light" : "dark", strength)
+  );
 }
 export const DEFAULT_ICON_COLOR = "#90b2ba";
 
@@ -236,42 +274,54 @@ export function getIconColorSnapshot() {
 }
 
 export function resolveIconColorHex(value) {
-  // 通用放行：任意合法 6 位 Hex 一律接受（连续色相环存储格式），
-  // 非法输入回落默认，保证存储清洗与快照归一单点收敛。
-  // 无彩度值（r=g=b，黑白灰）一并回落：hexToHsl 对其恒返回 h=0，
-  // 只取色相的下游（自适应强调色、滑轨反解）会把它读成红色相。
+  // Accept imported hexes, except grays which would be interpreted as red
+  // because hexToHsl returns zero for an undefined hue.
   const key = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (!/^#[0-9a-f]{6}$/.test(key)) return DEFAULT_ICON_COLOR;
   const [r, g, b] = [key.slice(1, 3), key.slice(3, 5), key.slice(5, 7)];
   return r === g && g === b ? DEFAULT_ICON_COLOR : key;
 }
 
-// 图标色归一 + 色相反解的单点收敛：各自适应主色/强调色消费方只取色相，
-// 统一经此入口，避免 resolveIconColorHex + hexToHsl 的重复拼接。
+// Recognize only colors generated on the new rings. Other imported hexes
+// retain the previous hue-only rendering, even if highly saturated.
+export function resolveIconColorSettings(value) {
+  const hex = resolveIconColorHex(value);
+  const { h: hue } = hexToHsl(hex);
+  const level = ICON_SATURATION_LEVELS.find(
+    ({ storage }) => encodeIconColor(hue, storage) === hex
+  );
+  return { hue, level: level || ICON_SATURATION_LEVELS[0] };
+}
+
 export function resolveIconHue(value) {
   return hexToHsl(resolveIconColorHex(value)).h;
 }
 
 export function resolveIconColor(value, mode = "dark") {
-  return calculateAdaptiveIconColor(resolveIconHue(value), mode);
+  const { hue, level } = resolveIconColorSettings(value);
+  return calculateAdaptiveIconColor(hue, mode, level.strength);
 }
 
-export function calculateAdaptivePrimaryFamily(hue, theme = "dark") {
+export function calculateAdaptivePrimaryFamily(
+  hue,
+  theme = "dark",
+  strength = 0
+) {
   const normalized = ((hue % 360) + 360) % 360;
+  const primary = calculateAdaptiveIconColor(normalized, theme, strength);
   if (theme === "light") {
     return {
-      primary: calculateAdaptiveIconColor(normalized, "light"),
+      primary,
       onPrimary: "#FFFFFF",
-      primaryContainer: hslToHex(normalized, 30.0, 90.0),
-      onPrimaryContainer: hslToHex(normalized, 32.0, 20.0),
+      primaryContainer: hslToHex(normalized, 30 + 30 * strength, 90),
+      onPrimaryContainer: hslToHex(normalized, 32 + 28 * strength, 20),
     };
   }
-  const lDark = adaptiveDarkLightness(normalized);
   return {
-    primary: calculateAdaptiveIconColor(normalized, "dark"),
-    onPrimary: hslToHex(normalized, 30.0, 16.0),
-    primaryContainer: hslToHex(normalized, 14.0, 24.0),
-    onPrimaryContainer: hslToHex(normalized, 21.5, lDark),
+    primary,
+    onPrimary: hslToHex(normalized, 30 + 20 * strength, 16),
+    primaryContainer: hslToHex(normalized, 14 + 16 * strength, 24),
+    onPrimaryContainer: primary,
   };
 }
 
@@ -282,48 +332,53 @@ export function calculateAdaptivePrimaryFamily(hue, theme = "dark") {
 // 控件（aria-pressed 预设卡、aria-checked segmented 选项，经 --kt-secc/
 // --kt-onsecc）均取容器档，primary 不承担选中底色（焦点环等强调线仍用
 // primary）；--kt-sec/--kt-onsec 实色键保留暴露但当前零消费。
-// 淡背景强调面（容器档）走 secondaryContainer（浅档 S18/L86，须与 sf0/sf2
-// 中性轨道同时可辨）；需与主色区分的属性标签
-// （词条 chip 等）走 tertiaryContainer（实色 tertiary 全仓无消费，已移除，
-// 仅保留容器档 --kt-terc/--kt-onterc）。primary 4 组 + accent（secondary
-// 实色与容器 4 + tertiary 容器 2）共 10 组配对经连续 hue 域 0.5° 步长扫描
-// 全部 ≥4.5:1（WCAG AA，连续域真值下限 4.5279，属 dark tertiaryContainer）。
-export function calculateAdaptiveAccentFamilies(hue, theme = "dark") {
+// Keep tertiary tags subdued. Darken the light selection fill slightly as
+// saturation increases to keep yellow selections distinct from neutral tracks.
+export function calculateAdaptiveAccentFamilies(
+  hue,
+  theme = "dark",
+  strength = 0
+) {
   const normalized = ((hue % 360) + 360) % 360;
   const tertiaryHue = (normalized + 60) % 360;
   if (theme === "light") {
-    // 容器档 L 由 90 收到 86、S 由 16 提到 18：分段控件/过滤标签的选中底色
-    // 须与白轨道与 surfaceContainer 中性面同时可辨（见 m3.test.js 洗白闸）。
+    const saturation = 18 + 22 * strength;
     return {
-      secondary: hslToHex(normalized, 18.0, 34.0),
+      secondary: hslToHex(normalized, saturation, 34 - 3 * strength),
       onSecondary: "#FFFFFF",
-      secondaryContainer: hslToHex(normalized, 18.0, 86.0),
-      onSecondaryContainer: hslToHex(normalized, 18.0, 20.0),
+      secondaryContainer: hslToHex(normalized, saturation, 86 - 4 * strength),
+      onSecondaryContainer: hslToHex(normalized, saturation, 20),
       tertiaryContainer: hslToHex(tertiaryHue, 10.0, 90.0),
       onTertiaryContainer: hslToHex(tertiaryHue, 12.0, 20.0),
     };
   }
-  const lDark = adaptiveDarkLightness(normalized);
+  const secondary = hslToHex(
+    normalized,
+    13 + 18 * strength,
+    adaptiveDarkLightness(normalized)
+  );
   const lTertiary = adaptiveDarkLightness(tertiaryHue);
   return {
-    secondary: hslToHex(normalized, 13.0, lDark),
-    onSecondary: hslToHex(normalized, 20.0, 16.0),
-    secondaryContainer: hslToHex(normalized, 9.0, 24.0),
-    onSecondaryContainer: hslToHex(normalized, 13.0, lDark),
+    secondary,
+    onSecondary: hslToHex(normalized, 20 + 16 * strength, 16),
+    // The selected hover state mixes in 8% onSurface. Keep enough headroom
+    // for that lighter background to retain 6:1 contrast on yellow hues.
+    secondaryContainer: hslToHex(normalized, 9 + 9 * strength, 24),
+    onSecondaryContainer: secondary,
     tertiaryContainer: hslToHex(tertiaryHue, 6.0, 24.0),
     onTertiaryContainer: hslToHex(tertiaryHue, 9.0, lTertiary),
   };
 }
 
 export function resolveM3Colors(mode = "light", brand = "blue", iconColor) {
-  // 主色/强调色/图标色同源自一 hue，归一一次复用，避免各自反解漂移。
-  const hue = resolveIconHue(iconColor);
+  const { hue, level } = resolveIconColorSettings(iconColor);
+  const family = calculateAdaptivePrimaryFamily(hue, mode, level.strength);
   return {
     ...M3_COLORS[mode],
     ...(M3_BRAND_COLORS[brand]?.[mode] || {}),
-    ...calculateAdaptivePrimaryFamily(hue, mode),
-    ...calculateAdaptiveAccentFamilies(hue, mode),
-    icon: calculateAdaptiveIconColor(hue, mode),
+    ...family,
+    ...calculateAdaptiveAccentFamilies(hue, mode, level.strength),
+    icon: family.primary,
   };
 }
 

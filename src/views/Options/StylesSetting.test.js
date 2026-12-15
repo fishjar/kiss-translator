@@ -14,6 +14,8 @@ import {
   hslToHex,
   ICON_RING_S,
   ICON_RING_L,
+  resolveIconColor,
+  resolveIconColorSettings,
   resolveIconHue,
 } from "../../styles/m3";
 
@@ -60,23 +62,15 @@ const mockSetting = {
     },
   ],
 };
-const mockUpdateSetting = jest.fn((patch) => {
-  if (
-    patch &&
-    Object.prototype.hasOwnProperty.call(patch, "textareaGripStyle")
-  ) {
-    mockSetting.textareaGripStyle = patch.textareaGripStyle;
-  }
-  // 图标风格档位同样须真实回写：否则分段控件切换无反馈，
-  // items 值域锁无法观测"归一后必有可见选中项"。
-  if (patch && Object.prototype.hasOwnProperty.call(patch, "iconStyle")) {
-    mockSetting.iconStyle = patch.iconStyle;
-  }
-  // 图标强调色同样须真实回写：否则提交后受控值无法回灌，
-  // 滑轨读数与预设高亮的反馈行为不可观测。
-  if (patch && Object.prototype.hasOwnProperty.call(patch, "iconColor")) {
-    mockSetting.iconColor = patch.iconColor;
-  }
+const mockUpdateSetting = jest.fn();
+
+// CRA resets Jest mocks between tests. Restore write-back so a rerender
+// exercises the persisted color, not just the slider's local draft.
+beforeEach(() => {
+  mockUpdateSetting.mockImplementation((update) => {
+    const patch = typeof update === "function" ? update(mockSetting) : update;
+    Object.assign(mockSetting, patch);
+  });
 });
 
 jest.mock("../../hooks/Setting", () => ({
@@ -142,9 +136,6 @@ function renderStylesSetting() {
 }
 
 test("shows selected styles in selection order and allows clearing the cycle", () => {
-  mockUpdateSetting.mockImplementation((update) => {
-    mockSetting.styleCycle = update(mockSetting).styleCycle;
-  });
   const view = renderStylesSetting();
   try {
     const select = view.container.querySelector(
@@ -187,7 +178,6 @@ test("shows selected styles in selection order and allows clearing the cycle", (
     expect(select.textContent).toBe("—");
   } finally {
     mockSetting.styleCycle = ["style_none", "fuzzy"];
-    mockUpdateSetting.mockReset();
     view.cleanup();
   }
 });
@@ -594,6 +584,79 @@ describe("StylesSetting icon color hue entry", () => {
     view.cleanup();
   });
 
+  test("changes saturation independently of the preset, theme and hue slider", () => {
+    mockSetting.iconColor = "#baaf90";
+    const view = renderStylesSetting();
+    const row = view.container.querySelector(".kt-settings-icon-color");
+    const choices = row.querySelectorAll('[role="radio"]');
+    const selected = () =>
+      row.querySelector('.kt-settings-preset-chip[aria-pressed="true"]');
+    const badge = () =>
+      row.querySelector(".kt-settings-color-badge").textContent;
+    const click = (element) => {
+      act(() => element.click());
+      view.rerender();
+    };
+    try {
+      expect(choices).toHaveLength(3);
+      expect(choices[0].getAttribute("aria-checked")).toBe("true");
+      expect(badge()).toContain("#72643B");
+      click(choices[1]);
+      expect(mockSetting.iconColor).toBe("#cfb97b");
+      expect(selected().textContent).toContain("apricot");
+      expect(badge()).toContain("44.3°");
+      click(choices[2]);
+      expect(mockSetting.iconColor).toBe("#e4c366");
+      expect(choices[2].getAttribute("aria-checked")).toBe("true");
+      expect(badge()).toContain(
+        resolveIconColor("#e4c366", "light").toUpperCase()
+      );
+
+      const presets = [...row.querySelectorAll(".kt-settings-preset-chip")];
+      expect(presets).toHaveLength(8);
+      for (const id of ["jade", "blue"]) {
+        const chip = presets.find((item) => item.textContent.includes(id));
+        click(chip);
+        expect(selected()).toBe(chip);
+        expect(resolveIconColorSettings(mockSetting.iconColor).level.id).toBe(
+          "vivid"
+        );
+      }
+      const stored = mockSetting.iconColor;
+      mockSetting.darkMode = "dark";
+      view.rerender();
+      expect(badge()).toContain(resolveIconColor(stored, "dark").toUpperCase());
+      expect(selected().textContent).toContain("blue_dark");
+      expect(mockSetting.iconColor).toBe(stored);
+
+      const input = row.querySelector('input[type="range"]');
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value"
+        ).set;
+        setter.call(input, String(ICON_HUE_SLIDER_MAX));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      view.rerender();
+      const { hue, level } = resolveIconColorSettings(mockSetting.iconColor);
+      expect(level.id).toBe("vivid");
+      expect(hue).toBeGreaterThan(358);
+      expect(selected()).toBeNull();
+      mockSetting.darkMode = "light";
+      view.rerender();
+      expect(badge()).toContain(
+        resolveIconColor(mockSetting.iconColor, "light").toUpperCase()
+      );
+      click(choices[0]);
+      expect(choices[0].getAttribute("aria-checked")).toBe("true");
+      expect(resolveIconHue(mockSetting.iconColor)).toBeGreaterThan(358);
+    } finally {
+      mockSetting.darkMode = "auto";
+      view.cleanup();
+    }
+  });
+
   test("snap tolerance covers the quantization drift window", () => {
     // 容差契约锁：距预设 0.25°–0.5° 的落点仍须命中预设
     //（旧 0.25° 严格小于窗时两断言皆红）。
@@ -732,8 +795,7 @@ describe("StylesSetting icon hue slider upper endpoint", () => {
   });
 
   test("committed write-back feeds the controlled value so reading and highlight follow after rerender", () => {
-    // 回灌闭环：提交后 updateSetting 回写受控值，重渲染后滑轨读数跟随新值
-    // （量化落点 359.0°，不塌回 0°），且不吸附任何预设（matchPresetId 空）。
+    // On the soft ring 359° rounds to 358.57°, still at the right endpoint.
     const committedHex = hslToHex(
       ICON_HUE_SLIDER_MAX,
       ICON_RING_S,
@@ -759,7 +821,7 @@ describe("StylesSetting icon hue slider upper endpoint", () => {
     });
     expect(mockUpdateSetting).toHaveBeenCalledWith({ iconColor: committedHex });
     act(renderApp);
-    expect(row().textContent).toContain("359.0°");
+    expect(row().textContent).toContain("358.6°");
     expect(row().textContent).not.toContain("0.0°");
     const pressed = row().querySelectorAll(
       '.kt-settings-preset-chip[aria-pressed="true"]'
@@ -806,9 +868,7 @@ describe("StylesSetting icon hue slider upper endpoint", () => {
   });
 
   test("clamps the slider reading to ICON_HUE_SLIDER_MAX when stored hue exceeds the ring seam", () => {
-    // 非规范 hex 反解色相 > 359° 时，滑轨显示值须被上界钳制（读数和色块/
-    // 拇指共用钳制值），存储 Hex 自身保持无损归一（resolveIconColorHex 不变）。
-    // #ff0001 反解色相 ≈359.765°，钳制后 iconHue = 359 → 读数 "359.0°"。
+    // An imported hue of 359.765° should stay at the right end of the slider.
     mockSetting.iconColor = "#ff0001";
     const view = renderStylesSetting();
     const row = view.container.querySelector(".kt-settings-icon-color");
@@ -842,10 +902,11 @@ describe("StylesSetting hue slider forced-colors rail fallback", () => {
     expect(keys.indexOf("& .MuiSlider-rail")).toBeLessThan(
       keys.indexOf("@media (forced-colors: active)")
     );
-    // 基础形态零变化：渐变轨道、隐藏 track 与 thumb 形态逐字保持。
+    // Don't let the default MUI opacity mute the saturation preview.
     expect(sx["& .MuiSlider-rail"]).toEqual({
       height: 14,
       borderRadius: 7,
+      opacity: 1,
       background: "linear-gradient(90deg, #90b2ba 0%, #a590ba 100%)",
     });
     expect(sx["& .MuiSlider-track"]).toEqual({ visibility: "hidden" });

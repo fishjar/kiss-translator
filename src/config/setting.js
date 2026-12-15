@@ -366,7 +366,7 @@ export const DEFAULT_SETTING = {
   textareaGripStyle: "concentric-smooth",
   darkMode: "auto", // 主题外观模式 ("light" 浅色, "dark" 深色, "auto" 跟随浏览器系统)
   iconStyle: DEFAULT_ICON_STYLE, // 图标风格（"lucide" Lucide 描边，"mui" MUI 经典）
-  iconColor: DEFAULT_ICON_COLOR, // 主题色（莫兰迪环规范 Hex，见 src/styles/m3.js ICON_COLOR_PRESETS）
+  iconColor: DEFAULT_ICON_COLOR, // Theme-independent hex for hue and saturation
   uiLang: "en", // 插件设置面板界面的显示语言
   // fetchLimit: DEFAULT_FETCH_LIMIT, // 最大任务数量(移至rule，作废)
   // fetchInterval: DEFAULT_FETCH_INTERVAL, // 任务间隔时间(移至rule，作废)

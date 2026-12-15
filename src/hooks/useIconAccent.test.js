@@ -6,7 +6,7 @@ import { useIconAccent } from "./useIconAccent";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-// 期望值由 m3.js 契约推导（resolveIconHue + calculateAdaptivePrimaryFamily(_, "light")）：
+// Reference colors for the legacy soft palette:
 //   #ba9090 → hue 0；   light primary = hslToHex(0, 32, 34) = "#723b3b"，onPrimary = "#FFFFFF"。
 //   #a590ba → hue 270； light primary = hslToHex(270, 32, 34) = "#573b72"（= 薰衣草 lightHex）。
 function Probe() {
@@ -64,6 +64,15 @@ describe("useIconAccent", () => {
     const accent = container.querySelector("[data-testid='accent']");
     expect(accent.getAttribute("data-primary")).toBe("#573b72");
     expect(accent.getAttribute("data-hue")).toBe("270");
+  });
+
+  test("uses the selected saturation even when the hue stays the same", () => {
+    setIconColorSnapshot("#ba9090");
+    act(() => root.render(<Probe />));
+    act(() => setIconColorSnapshot("#e46666"));
+    const accent = container.querySelector("[data-testid='accent']");
+    expect(accent.getAttribute("data-hue")).toBe("0");
+    expect(accent.getAttribute("data-primary")).toBe("#ba2626");
   });
 
   test("tolerates a dirty snapshot write via a finite light family (no NaN/loop)", () => {
