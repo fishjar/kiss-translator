@@ -29,9 +29,10 @@
 - [OpenAI 兼容协议插件](https://github.com/fishjar/kiss-translator-plugins/blob/main/plugins/openai-compatible-bundle/README.md)：聊天、翻译、转写、语音与图片识别。
 - [DeepSeek 插件](https://github.com/fishjar/kiss-translator-plugins/blob/main/plugins/deepseek/README.md)：聊天、翻译与声明式协议规则。
 
-插件源码、开发指引、供应商协议测试和发布流程统一维护在[官方插件项目](https://github.com/fishjar/kiss-translator-plugins)。该项目独立打包并发布版本化 ZIP 和目录索引；主项目仅使用通用测试样例验证 SDK，不保存官方发布包、目录或哈希快照。插件可从“接口插件 → 官方插件”联网安装，或下载独立 ZIP 后导入。
+插件源码、开发指引、供应商协议测试和发布流程统一维护在[官方插件项目](https://github.com/fishjar/kiss-translator-plugins)。主项目仅使用通用测试样例验证 SDK，不保存官方发布包、目录或哈希快照。
 
-宿主支持插件 API 1 和 API 2，通过数字 `apiVersion` 判断兼容性。API 2 涵盖结构化图片解析和脚本 Worker 计时器。声明式规则使用 `format: "http"` 或 `format: "protocol"`。详见官方插件开发指南。
+- **API 兼容性**由整数 `apiVersion` 决定。当前插件 API 为 3，宿主支持 1、2、3，详见[版本表 `SUPPORTED_SDK_VERSIONS`](../src/providers/sdk/version.js)。
+- **安装格式**对所有兼容版本一致。在“接口插件”中联网安装或从本地导入时，宿主只接受单文件声明式 JSON，不支持 ZIP 或脚本插件。[`parseProviderJson`](../src/providers/package.js) 要求每个服务将 `implementation.kind` 设为 `"declarative"` 并内联 `implementation.rules`。[`validateDeclarativeRules`](../src/providers/declarativeRules.js) 只接受 `format` 为 `"http"` 或 `"protocol"` 的规则。
 
 ## 历史参考与阶段性验收记录（`docs/archive/`）
 
