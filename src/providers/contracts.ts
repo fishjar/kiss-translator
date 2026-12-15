@@ -1,3 +1,4 @@
+import type { PROVIDER_CAPABILITIES } from "./capabilities";
 import type { SUPPORTED_SDK_VERSIONS } from "./sdk/version";
 
 /** Plugin API task contracts. Provider definitions and user instances are separate. */
@@ -38,21 +39,7 @@ export interface ResponseAudio {
   sampleRate: number;
   channels: number;
 }
-export type Capability =
-  | "translate"
-  | "chat"
-  | "summarize"
-  | "detectLanguage"
-  | "dictionary"
-  | "suggest"
-  | "segmentSubtitle"
-  | "transcribe"
-  | "recognizeText"
-  | "parseImage"
-  | "analyzeLayout"
-  | "evaluate"
-  | "synthesizeSpeech"
-  | "speak";
+export type Capability = (typeof PROVIDER_CAPABILITIES)[number];
 
 export interface AssetRef {
   assetId: string;
