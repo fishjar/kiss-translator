@@ -636,6 +636,97 @@ describe("Translator rule styles", () => {
     expect(translator.previewRule().targets).toEqual([]);
   });
 
+  describe("expanded X posts", () => {
+    const wrapperSelector = ".kiss-translator-wrapper";
+
+    test.each([false, true])(
+      "translates the expanded body and preserves links (wrapper removed by page: %s)",
+      async (removeWrapper) => {
+        const { BUILTIN_RULES } = require("../config/rules");
+        document.body.innerHTML = `<main id="root"><article><div class="text-body" dir="auto" lang="en"><span id="_r_ci_-text"><span>Short version of the post.</span></span> <button type="button" lang="zh-cn">显示更多</button></div></article></main>`;
+        const selector = ".text-body[dir='auto']";
+        createTranslator(
+          BUILTIN_RULES.find(
+            (rule) => rule.pattern === "://twitter.com/, https://x.com/"
+          )
+        );
+        await flushMutations();
+
+        const host = document.querySelector(selector);
+        const oldWrapper = host.querySelector(wrapperSelector);
+        expect(oldWrapper).not.toBeNull();
+        apiTranslate.mockClear();
+
+        const fullText =
+          "Short version of the post. Here are the full details.";
+        const expandedContent = `<span>${fullText}</span> <span class="link-wrapper"><a href="/reference">Reference link</a></span>`;
+        apiTranslate.mockImplementation(async ({ text }) => ({
+          trText: text.replace(fullText, "Expanded translation."),
+          isSame: false,
+        }));
+        if (removeWrapper) {
+          host.innerHTML = `<span id="_r_ci_-text">${expandedContent}</span>`;
+        } else {
+          host.firstElementChild.innerHTML = expandedContent;
+          host.querySelector("button").remove();
+        }
+        expect(oldWrapper.isConnected).toBe(!removeWrapper);
+        await flushMutations();
+
+        expect(oldWrapper.isConnected).toBe(false);
+        expect(apiTranslate).toHaveBeenCalledTimes(1);
+        expect(apiTranslate.mock.calls[0][0].text).toContain(fullText);
+        expect(apiTranslate.mock.calls[0][0].text).not.toContain(
+          "Reference link"
+        );
+        expect(host.querySelectorAll(wrapperSelector)).toHaveLength(1);
+        const translatedLink = host.querySelector(
+          `${wrapperSelector} .link-wrapper > a`
+        );
+        expect(translatedLink?.textContent).toBe("Reference link");
+        expect(translatedLink?.getAttribute("href")).toBe("/reference");
+      }
+    );
+  });
+
+  test.each([false, true])(
+    "retranslates updated text in translate-all mode (wrapper removed by page: %s)",
+    async (removeWrapper) => {
+      document.body.innerHTML =
+        '<main id="root"><p>Initial paragraph.</p></main>';
+      createTranslator(
+        {},
+        {
+          transApis: [
+            {
+              ...createApiSetting(DEFAULT_API_SETTING.apiSlug),
+              transAllnow: true,
+            },
+          ],
+        }
+      );
+      await flushMutations();
+
+      const paragraph = document.querySelector("p");
+      const wrapperSelector = ".kiss-translator-wrapper";
+      const oldWrapper = paragraph.querySelector(wrapperSelector);
+      expect(oldWrapper).not.toBeNull();
+      apiTranslate.mockClear();
+
+      const updatedText = "Updated paragraph.";
+      if (removeWrapper) paragraph.textContent = updatedText;
+      else paragraph.firstChild.nodeValue = updatedText;
+      expect(oldWrapper.isConnected).toBe(!removeWrapper);
+      await flushMutations();
+
+      expect(oldWrapper.isConnected).toBe(false);
+      expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual([
+        updatedText,
+      ]);
+      expect(paragraph.querySelectorAll(wrapperSelector)).toHaveLength(1);
+    }
+  );
+
   describe("DOM reorder rescans", () => {
     const wrapperSelector = `.${Translator.KISS_CLASS.warpper}`;
     beforeEach(() => {

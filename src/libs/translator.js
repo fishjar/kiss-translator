@@ -3022,7 +3022,8 @@ export class Translator {
       return;
     }
 
-    if (!this.#observedNodes.has(node) && this.#enabled && this.#transAllnow) {
+    // 立即翻译的节点不依赖视口回调，原文更新后也需要在重扫时重新处理。
+    if (this.#enabled && this.#transAllnow) {
       this.#observedNodes.add(node);
       this.#processNode(node);
       return;
