@@ -113,6 +113,7 @@ import {
   epubDiskCachePaths,
   prepareEpubDiskCache,
 } from "../../libs/epub/epubDiskCache";
+import { getEpubExportChapterSnapshot } from "../../libs/epub/epubExportSnapshot";
 import {
   LARGE_EPUB_CHAPTER,
   epubPartMarkup,
@@ -173,52 +174,6 @@ function getRawStyleCode(styleSlug, allTextStyles) {
   if (!styleSlug || styleSlug === "style_none") return "";
   const found = allTextStyles?.find((s) => s.styleSlug === styleSlug);
   return found?.styleCode || builtinStylesMap[styleSlug] || "";
-}
-
-/**
- * 提取当前 EPUB 各章节实际导出正文与状态的快照，用于导出结果精确缓存与失效比对
- */
-function getEpubExportChapterSnapshot(
-  epubBookOrSpine,
-  chapterStates,
-  mode,
-  currentToLang,
-  navItemHref,
-  ncxItemHref
-) {
-  const isBook =
-    epubBookOrSpine &&
-    !Array.isArray(epubBookOrSpine) &&
-    epubBookOrSpine.spineItems;
-  const spineItems = isBook
-    ? epubBookOrSpine.spineItems
-    : epubBookOrSpine || [];
-  const navHref = navItemHref || (isBook ? epubBookOrSpine.navItemHref : null);
-  const ncxHref = ncxItemHref || (isBook ? epubBookOrSpine.ncxItemHref : null);
-
-  const snapshot = {};
-  const allPaths = new Set(spineItems.map((s) => s.fullPath));
-  if (navHref) allPaths.add(navHref);
-  if (ncxHref) allPaths.add(ncxHref);
-
-  for (const path of allPaths) {
-    const state = chapterStates?.[path];
-    const isLangMatch =
-      !state?.targetLang ||
-      !currentToLang ||
-      state.targetLang === currentToLang;
-    const isDone = state?.status === "done" && isLangMatch;
-    const content = isDone
-      ? mode === "target"
-        ? state?.targetXhtml || state?.targetHtml || ""
-        : state?.bilingualXhtml || state?.bilingualHtml || ""
-      : "";
-    snapshot[path] = {
-      status: isLangMatch ? state?.status || "idle" : "idle",
-      content,
-    };
-  }
-  return snapshot;
 }
 
 /**
