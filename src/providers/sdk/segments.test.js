@@ -10,19 +10,49 @@ const items = [
 ];
 
 test.each(["json", "xml", "line"])(
-  "%s segments preserve stable IDs and reject missing responses",
+  "%s segments restore input order and reject missing responses",
   (format) => {
-    expect(
-      parseSegments(encodeSegments(items, format), { items, format })
-    ).toEqual({ items });
+    const input = [
+      { id: "b", text: "source B" },
+      { id: "a", text: "source A" },
+    ];
+    const response = encodeSegments(items, format);
+    expect(parseSegments(response, { items: input, format })).toEqual({
+      items: [items[1], items[0]],
+    });
     expect(() =>
       parseSegments(encodeSegments(items.slice(0, 1), format), {
         items,
         format,
       })
-    ).toThrow();
+    ).toThrow(expect.objectContaining({ code: "INCOMPLETE_RESPONSE" }));
   }
 );
+
+test.each(["json", "xml", "line"])(
+  "%s encoding distinguishes duplicate input IDs from blank segment text",
+  (format) => {
+    expect(() => encodeSegments([items[0], items[0]], format)).toThrow(
+      expect.objectContaining({ code: "INVALID_INPUT" })
+    );
+    expect(() => encodeSegments([{ id: "a", text: " " }], format)).toThrow(
+      expect.objectContaining({ code: "INVALID_RESPONSE" })
+    );
+  }
+);
+
+test.each(["items", "translations"])(
+  "JSON segments accept a fenced %s envelope",
+  (key) => {
+    const json = JSON.stringify({ [key]: [{ id: "a", text: "translated" }] });
+    expect(
+      parseSegments("```json\n" + json + "\n```", {
+        items: items.slice(0, 1),
+      })
+    ).toEqual({ items: [{ id: "a", text: "translated" }] });
+  }
+);
+
 test("XML incrementally emits only complete elements and refuses malformed final content", () => {
   const parser = createXmlSegmentParser({ items });
   expect(parser.push('<root><t id="b">sec')).toEqual([]);
