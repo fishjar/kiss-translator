@@ -131,6 +131,7 @@ import {
   MAX_ENTIRE_TEXT,
 } from "../../fileTranslation/textSections";
 import LargeTextWorkspace from "./LargeTextWorkspace";
+import { startTextTranslationTask } from "./textTranslationTask";
 import FileTranslateToolbar from "./FileTranslateToolbar";
 import FileTranslateSettings from "./FileTranslateSettings";
 import LocalServiceNotice from "../../components/LocalServiceNotice";
@@ -2505,23 +2506,21 @@ export default function FileTranslateView() {
   const run = async (scope = "paragraph") => {
     if (!connected || !file || busy) return;
     setInputNotices([]);
-    controller.current?.abort();
-    const abort = new AbortController();
-    controller.current = abort;
-    const currentTaskId = ++taskIdRef.current;
+    const task = startTextTranslationTask(taskIdRef, controller);
+    const nextRows = [];
     let progressTimer;
     let pendingProgress;
-    const report = (done, total, item, items) => {
-      if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-      if (item) items[item.index] = item;
+    const report = (done, total, item) => {
+      if (!task.canUpdate()) return;
+      if (item) nextRows[item.index] = item;
       pendingProgress = () => {
         setProgress([done, total]);
-        setRows(items.filter(Boolean));
+        setRows(nextRows.filter(Boolean));
       };
       if (!progressTimer) {
         progressTimer = setTimeout(() => {
           progressTimer = undefined;
-          if (taskIdRef.current === currentTaskId) pendingProgress?.();
+          if (task.isCurrent()) pendingProgress?.();
           pendingProgress = undefined;
         }, 60);
       }
@@ -2539,7 +2538,7 @@ export default function FileTranslateView() {
     }
     setProgress([0, 0]);
     try {
-      if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
+      if (!task.canUpdate()) return;
       const localContext = {
         kind: mode,
         cacheMode: ignoreCache ? "refresh" : undefined,
@@ -2547,10 +2546,9 @@ export default function FileTranslateView() {
       if (largeText) {
         setResultViewMode(scope === "paragraph" ? "bilingual" : "target");
         await largeTextWorkspace.current?.translate(
-          abort.signal,
+          task.signal,
           (done, total) => {
-            if (abort.signal.aborted || taskIdRef.current !== currentTaskId)
-              return;
+            if (!task.canUpdate()) return;
             setProgress([done, total]);
             setLargeTextReady(true);
           },
@@ -2558,102 +2556,62 @@ export default function FileTranslateView() {
         );
         return;
       }
-      if (scope === "segmented") setResultViewMode("target");
+      if (mode !== "txt" && mode !== "markdown") return;
+      const markdown = mode === "markdown";
+      const entire = scope === "entire";
+      setIsEntireTranslated(entire);
+      if (entire || scope === "segmented") setResultViewMode("target");
 
-      if (scope === "entire" && (mode === "txt" || mode === "markdown")) {
-        setIsEntireTranslated(true);
-        setResultViewMode("target"); // 整篇翻译自动切换为译文视图
-        const content = sourceText || (await readTxtFile(file));
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
+      const content = sourceText || (await readTxtFile(file));
+      if (!task.canUpdate()) return;
 
-        if (mode === "txt") {
-          const result = await translateEntireTxt(
+      const translateEntire = markdown
+        ? translateEntireMarkdown
+        : translateEntireTxt;
+      const translateParagraphs = markdown ? translateMarkdown : translateTxt;
+      const result = entire
+        ? await translateEntire(
             content,
             scene,
             setting,
-            abort.signal,
+            task.signal,
             localContext
-          );
-          if (abort.signal.aborted || taskIdRef.current !== currentTaskId)
-            return;
-          setRows([]);
-          setResultText(result.text);
-          setProgress([1, 1]);
-        } else {
-          const result = await translateEntireMarkdown(
+          )
+        : await translateParagraphs(
             content,
             scene,
             setting,
-            abort.signal,
+            task.signal,
+            report,
             localContext
           );
-          if (abort.signal.aborted || taskIdRef.current !== currentTaskId)
-            return;
-          setRows([]);
-          setResultText(result.translatedMd);
-          setBilingualMd("");
-          setTranslatedHtml(result.translatedHtml);
-          setBilingualHtml("");
-          setSourceHtml(result.sourceHtml);
-          setMdBlocks(result.blocks || []);
-          setProgress([1, 1]);
-        }
-      } else if (mode === "txt") {
-        setIsEntireTranslated(false);
-        const content = sourceText || (await readTxtFile(file));
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-        const nextRows = [];
-        const result = await translateTxt(
-          content,
-          scene,
-          setting,
-          abort.signal,
-          (done, total, item) => report(done, total, item, nextRows),
-          localContext
-        );
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-        setRows(result.comparisons);
-        setResultText(result.text);
-      } else if (mode === "markdown") {
-        setIsEntireTranslated(false);
-        const content = sourceText || (await readTxtFile(file));
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-        const nextRows = [];
-        const result = await translateMarkdown(
-          content,
-          scene,
-          setting,
-          abort.signal,
-          (done, total, item) => report(done, total, item, nextRows),
-          localContext
-        );
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-        setRows(result.comparisons);
+      if (!task.canUpdate()) return;
+
+      setRows(entire ? [] : result.comparisons);
+      if (entire) setProgress([1, 1]);
+      if (markdown) {
         setResultText(result.translatedMd);
-        setBilingualMd(result.bilingualMd);
+        setBilingualMd(entire ? "" : result.bilingualMd);
         setTranslatedHtml(result.translatedHtml);
-        setBilingualHtml(result.bilingualHtml);
+        setBilingualHtml(entire ? "" : result.bilingualHtml);
         setSourceHtml(result.sourceHtml);
         setMdBlocks(result.blocks || []);
+      } else {
+        setResultText(result.text);
       }
     } catch (err) {
-      if (taskIdRef.current !== currentTaskId) return;
-      if (err?.name === "AbortError" || abort.signal.aborted) {
-        // 用户主动取消
-      } else {
+      if (task.canUpdate() && err?.name !== "AbortError") {
         setError(
           i18n("translate_failed", "翻译失败：") + (err?.message || String(err))
         );
       }
     } finally {
       clearTimeout(progressTimer);
-      if (taskIdRef.current === currentTaskId) {
-        if (abort.signal.aborted) pendingProgress?.();
+      if (task.isCurrent()) {
+        if (task.signal.aborted) pendingProgress?.();
         setBusy(false);
       }
-      if (controller.current === abort) {
-        controller.current = null;
-      }
+      task.release();
     }
   };
 
