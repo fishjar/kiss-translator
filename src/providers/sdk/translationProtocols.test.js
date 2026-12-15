@@ -5,7 +5,7 @@ import {
   createTranslationHelpers,
   TRANSLATION_PROTOCOL_PROMPTS,
 } from "./translation";
-import { encodeSegments } from "./segments";
+import { encodeSegments, parseSegments } from "./segments";
 import textDefaults from "./defaultTextTaskPrompts.json";
 import { buildTextTaskMessages } from "./textTasks";
 import {
@@ -141,11 +141,19 @@ test.each(["json", "line", "xml"])(
   "%s rejects missing, duplicate, unknown and empty results",
   async (protocol) => {
     const input = inputFor(protocol);
-    for (const bad of [
-      items.slice(0, 1),
-      [items[0], items[0]],
-      [items[0], { id: "unknown", text: "x" }],
-      [items[0], { id: "b", text: "" }],
+    const missing = expect.objectContaining({
+      code: "INCOMPLETE_RESPONSE",
+      message: "Missing translation items.",
+    });
+    const invalid = expect.objectContaining({
+      code: "INVALID_RESPONSE",
+      message: "Invalid, duplicate or unknown translation ID/text.",
+    });
+    for (const [bad, error] of [
+      [items.slice(0, 1), missing],
+      [[items[0], items[0]], invalid],
+      [[items[0], { id: "unknown", text: "x" }], invalid],
+      [[items[0], { id: "b", text: "" }], invalid],
     ]) {
       const raw =
         protocol === "json"
@@ -157,7 +165,10 @@ test.each(["json", "line", "xml"])(
                 )
                 .join("\n")
             : `<root>${bad.map((item) => `<t id="${item.id}">${item.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</t>`).join("")}</root>`;
-      expect(() => parseResult(raw, input)).toThrow();
+      expect(() => parseResult(raw, input)).toThrow(error);
+      expect(() => parseSegments(raw, { items, format: protocol })).toThrow(
+        error
+      );
       const parser = await createTranslationStreamParser(input);
       expect(() => {
         parser.push(raw);

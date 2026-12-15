@@ -1,5 +1,6 @@
 import { compactMessages } from "./messages";
 import { providerError } from "../capabilities";
+import { itemIds, parseJsonResult } from "./translationResult";
 import {
   renderTemplate,
   assertPromptMessages,
@@ -55,27 +56,6 @@ export function createTranslationHelpers(input = {}, ParserClass) {
     createStreamParser: (value) =>
       createTranslationStreamParser(options(value), ParserClass),
   };
-}
-
-function itemIds(items) {
-  if (!Array.isArray(items) || !items.length)
-    throw providerError("INVALID_INPUT", "Translation items cannot be empty.");
-  const ids = new Set();
-  for (const item of items) {
-    if (
-      typeof item.id !== "string" ||
-      !item.id ||
-      typeof item.text !== "string" ||
-      ids.has(item.id)
-    ) {
-      throw providerError(
-        "INVALID_INPUT",
-        "Each translation item requires a unique string ID and text."
-      );
-    }
-    ids.add(item.id);
-  }
-  return ids;
 }
 
 export function buildMessages(input) {
@@ -135,34 +115,7 @@ export function parseResult(text, options) {
   }
   if (protocol !== "json")
     return parseSegments(text, { items, format: protocol });
-  const raw = text
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "");
-  const parsed = JSON.parse(raw);
-  const list = Array.isArray(parsed)
-    ? parsed
-    : parsed.items || parsed.translations;
-  if (!Array.isArray(list))
-    throw providerError("INVALID_RESPONSE", "Expected a translation array.");
-  const found = new Map();
-  for (const item of list) {
-    if (
-      !expected.has(item.id) ||
-      found.has(item.id) ||
-      typeof item.text !== "string" ||
-      !item.text.trim()
-    ) {
-      throw providerError(
-        "INVALID_RESPONSE",
-        "Invalid, duplicate or unknown translation ID/text."
-      );
-    }
-    found.set(item.id, item.text);
-  }
-  if (found.size !== expected.size)
-    throw providerError("INCOMPLETE_RESPONSE", "Missing translation items.");
-  return { items: items.map(({ id }) => ({ id, text: found.get(id) })) };
+  return parseJsonResult(text, expected);
 }
 
 export async function createTranslationStreamParser(options, ParserClass) {
