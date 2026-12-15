@@ -689,6 +689,44 @@ describe("Translator rule styles", () => {
     );
   });
 
+  test.each([false, true])(
+    "retranslates updated text in translate-all mode (wrapper removed by page: %s)",
+    async (removeWrapper) => {
+      document.body.innerHTML =
+        '<main id="root"><p>Initial paragraph.</p></main>';
+      createTranslator(
+        {},
+        {
+          transApis: [
+            {
+              ...createApiSetting(DEFAULT_API_SETTING.apiSlug),
+              transAllnow: true,
+            },
+          ],
+        }
+      );
+      await flushMutations();
+
+      const paragraph = document.querySelector("p");
+      const wrapperSelector = ".kiss-translator-wrapper";
+      const oldWrapper = paragraph.querySelector(wrapperSelector);
+      expect(oldWrapper).not.toBeNull();
+      apiTranslate.mockClear();
+
+      const updatedText = "Updated paragraph.";
+      if (removeWrapper) paragraph.textContent = updatedText;
+      else paragraph.firstChild.nodeValue = updatedText;
+      expect(oldWrapper.isConnected).toBe(!removeWrapper);
+      await flushMutations();
+
+      expect(oldWrapper.isConnected).toBe(false);
+      expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual([
+        updatedText,
+      ]);
+      expect(paragraph.querySelectorAll(wrapperSelector)).toHaveLength(1);
+    }
+  );
+
   describe("DOM reorder rescans", () => {
     const wrapperSelector = `.${Translator.KISS_CLASS.warpper}`;
     beforeEach(() => {
