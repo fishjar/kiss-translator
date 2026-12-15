@@ -40,7 +40,6 @@ import {
   MSG_OPEN_SEPARATE_WINDOW,
   MSG_FIT_SEPARATE_WINDOW,
   MSG_UPDATE_SEPARATE_WINDOW_BOUNDS,
-  SEPARATE_WINDOW_CONTENT_WIDTH,
   STOKEY_SEPARATE_WINDOW,
   PORT_STREAM_FETCH,
   MSG_UPDATE_ICON,
@@ -85,6 +84,11 @@ import {
 import { sha256 } from "./libs/utils";
 import { installStorageCoordinator } from "./libs/storageCoordination";
 import { isCurrentPopupDocument } from "./libs/popupDocument";
+import {
+  fittedSeparateWindowBounds,
+  initialSeparateWindowBounds,
+  roundWindowBounds,
+} from "./libs/separateWindowBounds";
 import { ORIGIN_RULE_START_ID } from "./providers/originRules";
 import {
   installPluginOriginRules,
@@ -211,43 +215,9 @@ let separateWindowFitSize = null;
 let separateWindowBoundsRevision = 0;
 let separateWindowBoundsRead = 0;
 
-// Start near the expected content size to reduce visible resizing during rendering.
-// MSG_FIT_SEPARATE_WINDOW adjusts the initial height after layout.
-// Subsequent resizing uses the full window without a fixed content width cap.
-const SEPARATE_WINDOW_CHROME_ALLOWANCE = 24;
-const DEFAULT_SEPARATE_WINDOW_BOUNDS = {
-  left: 100,
-  top: 100,
-  width: SEPARATE_WINDOW_CONTENT_WIDTH + SEPARATE_WINDOW_CHROME_ALLOWANCE,
-  height: 720,
-};
-
-/**
- * Center a new window over the last focused browser window.
- *
- * Fixed coordinates can place it on the wrong monitor. The background service
- * worker has no screen object, so use the focused window's bounds instead.
- *
- * @param {{width: number, height: number}} bounds Desired window size.
- * @returns {Promise<{left: number, top: number}|null>} Centered coordinates, if available.
- */
-async function centerOnFocusedWindow({ width, height }) {
+async function getLastFocusedWindow() {
   try {
-    const focused = await browser.windows.getLastFocused();
-    if (
-      !focused ||
-      typeof focused.left !== "number" ||
-      typeof focused.top !== "number" ||
-      typeof focused.width !== "number" ||
-      typeof focused.height !== "number"
-    ) {
-      return null;
-    }
-
-    return {
-      left: Math.round(focused.left + (focused.width - width) / 2),
-      top: Math.round(focused.top + (focused.height - height) / 2),
-    };
+    return await browser.windows.getLastFocused();
   } catch (err) {
     logger.child("background").debug("center separate window", err);
     return null;
@@ -268,18 +238,16 @@ async function centerOnFocusedWindow({ width, height }) {
 async function fitSeparateWindow(args) {
   if (!separateWindowFitPending || separateWindowId === null) return;
 
-  const { width, height, availWidth, availHeight, availLeft, availTop } =
-    args || {};
-  if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+  // Keep the validated measurements together across the asynchronous window read.
+  const measurement = { ...args };
+  if (
+    !Number.isFinite(measurement.width) ||
+    !Number.isFinite(measurement.height)
+  )
+    return;
   const windowId = separateWindowId;
   const initialSize = separateWindowFitSize;
   separateWindowFitPending = false;
-
-  // Leave room around the screen edges and taskbar.
-  const maxWidth = Number.isFinite(availWidth) ? availWidth - 40 : Infinity;
-  const maxHeight = Number.isFinite(availHeight) ? availHeight - 80 : Infinity;
-  const nextWidth = Math.round(Math.max(360, Math.min(width, maxWidth)));
-  const nextHeight = Math.round(Math.max(320, Math.min(height, maxHeight)));
 
   try {
     const win = await browser.windows.get(windowId);
@@ -295,28 +263,7 @@ async function fitSeparateWindow(args) {
       return;
     }
 
-    const nextBounds = {
-      width: nextWidth,
-      height: nextHeight,
-    };
-    // Widening a new window can move its right or bottom edge off-screen.
-    // Use the measured screen origin to support monitors with negative offsets.
-    if (Number.isFinite(availLeft) && Number.isFinite(availWidth)) {
-      nextBounds.left = Math.round(
-        Math.max(
-          availLeft + 20,
-          Math.min(win.left, availLeft + availWidth - nextWidth - 20)
-        )
-      );
-    }
-    if (Number.isFinite(availTop) && Number.isFinite(availHeight)) {
-      nextBounds.top = Math.round(
-        Math.max(
-          availTop + 40,
-          Math.min(win.top, availTop + availHeight - nextHeight - 40)
-        )
-      );
-    }
+    const nextBounds = fittedSeparateWindowBounds(win, measurement);
     // Bounds events from our own update must not count as a user resize.
     separateWindowFitSize = null;
     const boundsRevision = separateWindowBoundsRevision;
@@ -326,9 +273,10 @@ async function fitSeparateWindow(args) {
     } else if (windowId === separateWindowId) {
       await updateCacheFromActual(windowId);
     }
-    logger
-      .child("background")
-      .debug("Separate window fitted to content", { nextWidth, nextHeight });
+    logger.child("background").debug("Separate window fitted to content", {
+      nextWidth: nextBounds.width,
+      nextHeight: nextBounds.height,
+    });
   } catch (err) {
     logger.child("background").info("fit separate window", err);
   }
@@ -356,12 +304,7 @@ function cacheSeparateWindowBounds(win) {
     separateWindowFitPending = false;
     separateWindowFitSize = null;
   }
-  lastKnownBounds = {
-    left: Math.round(win.left),
-    top: Math.round(win.top),
-    width: Math.round(win.width),
-    height: Math.round(win.height),
-  };
+  lastKnownBounds = roundWindowBounds(win);
   separateWindowBoundsRevision += 1;
 }
 
@@ -399,25 +342,12 @@ async function openSeparateWindowWithSavedBounds() {
 
     const stored = await browser.storage.local.get(STOKEY_SEPARATE_WINDOW);
     const saved = stored && stored[STOKEY_SEPARATE_WINDOW];
-    const bounds = Object.assign(
-      {},
-      DEFAULT_SEPARATE_WINDOW_BOUNDS,
-      saved || {}
-    );
-
-    // Center and fit only on the first opening, preserving saved user bounds.
-    if (!saved) {
-      const centered = await centerOnFocusedWindow(bounds);
-      if (centered) Object.assign(bounds, centered);
-    }
+    const focused = saved ? null : await getLastFocusedWindow();
 
     const win = await browser.windows.create({
       url: "popup.html#tranbox",
       type: "popup", // 以弹出窗口（无地址栏、无工具栏）形式创建
-      left: Math.round(bounds.left),
-      top: Math.round(bounds.top),
-      width: Math.round(bounds.width),
-      height: Math.round(bounds.height),
+      ...initialSeparateWindowBounds(saved, focused),
       focused: true,
     });
 
