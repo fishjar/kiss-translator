@@ -6,7 +6,7 @@ import {
   getSubRules,
 } from "./storage";
 import { apiFetch } from "../apis";
-import { checkRules } from "./rules";
+import { checkRules } from "./ruleValidation";
 import { isAllchar } from "./utils";
 import { logger } from "./log";
 
