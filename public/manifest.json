@@ -22,6 +22,9 @@
         "<all_urls>",
         "file://*/*"
       ],
+      "exclude_matches": [
+        "https://steamloopback.host/*"
+      ],
       "all_frames": true,
       "match_origin_as_fallback": true,
       "match_about_blank": true
