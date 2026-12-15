@@ -1,5 +1,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { Simulate } from "react-dom/test-utils";
 import {
   OPT_SYNCTYPE_ALL,
   OPT_SYNCTYPE_GIST,
@@ -8,6 +9,7 @@ import {
 } from "../../config";
 import SyncSetting from "./SyncSetting";
 import { syncSettingAndRules } from "../../libs/sync";
+import { changeSyncEncryptKey } from "../../libs/syncKeyRotation";
 import SettingsSearchTarget from "./SettingsSearchTarget";
 import { getSettingsSearchPrerequisite } from "./search";
 
@@ -62,8 +64,11 @@ jest.mock("../../hooks/Setting", () => ({
 }));
 
 jest.mock("../../libs/sync", () => ({
-  changeSyncEncryptKey: jest.fn(),
   syncSettingAndRules: jest.fn(),
+}));
+
+jest.mock("../../libs/syncKeyRotation", () => ({
+  changeSyncEncryptKey: jest.fn(),
 }));
 
 jest.mock("../../libs/log", () =>
@@ -274,6 +279,45 @@ describe("SyncSetting method selection", () => {
       )
     ).toBe(true);
     view.unmount();
+  });
+
+  test("only saves the new passphrase after a successful remote change", async () => {
+    const oldEncryptKey = "previous";
+    const newEncryptKey = "replacement";
+    const view = renderSyncSetting(OPT_SYNCTYPE_GIST, "", {
+      syncEncryptKey: oldEncryptKey,
+    });
+    try {
+      const edit = view.container.querySelector(
+        'button[aria-label="data_sync_encrypt_key"]'
+      );
+      await act(async () => edit.click());
+      const dialog = document.body.querySelector('[role="dialog"]');
+      const inputs = dialog.querySelectorAll('input[type="password"]');
+      act(() => {
+        [oldEncryptKey, newEncryptKey, newEncryptKey].forEach((value, i) =>
+          Simulate.change(inputs[i], { target: { value } })
+        );
+      });
+      const save = [...dialog.querySelectorAll("button")].find(
+        (button) => button.textContent.trim() === "save"
+      );
+      changeSyncEncryptKey.mockRejectedValueOnce(new Error("upload failed"));
+      await act(async () => save.click());
+      expect(changeSyncEncryptKey).toHaveBeenCalledWith({
+        oldEncryptKey,
+        newEncryptKey,
+      });
+      expect(mockUpdateSync).not.toHaveBeenCalled();
+
+      changeSyncEncryptKey.mockResolvedValueOnce();
+      await act(async () => save.click());
+      expect(mockUpdateSync).toHaveBeenCalledWith({
+        syncEncryptKey: newEncryptKey,
+      });
+    } finally {
+      view.unmount();
+    }
   });
 
   test("renders warnings merged into a single warning alert", () => {

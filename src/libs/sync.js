@@ -1,9 +1,3 @@
-import { syncTerminology } from "./terminologySync";
-import {
-  TERMINOLOGY_SYNC_KEY,
-  exportTerminologyDataset,
-  applyTerminologyDataset,
-} from "./terminologyStorage";
 import {
   APP_LCNAME,
   KV_SETTING_KEY,
@@ -22,12 +16,6 @@ import {
 import {
   getSyncWithDefault,
   putSync,
-  getSettingWithDefault,
-  getRulesWithDefault,
-  getWordsWithDefault,
-  setSetting,
-  setRules,
-  setWords,
   updateSyncState,
   storage,
 } from "./storage";
@@ -302,7 +290,11 @@ const migratePlainSyncData = async (syncType, data, args, syncEncryptKey) => {
  * @param {string} syncEncryptKey 新同步加密口令
  * @returns {Promise<void>}
  */
-const forceSyncDataWithEncryptKey = async (key, value, syncEncryptKey) => {
+export const forceSyncDataWithEncryptKey = async (
+  key,
+  value,
+  syncEncryptKey
+) => {
   const {
     syncType,
     syncUrl,
@@ -765,71 +757,6 @@ export const syncSettingAndRules = async (options) => {
   const rules = await syncRules(options);
   const words = await syncWords(options);
   return { setting, rules, words };
-};
-
-/**
- * 修改同步加密口令，并用新口令重新加密个人同步数据。
- *
- * 先用旧口令完成一次普通同步，确保本地拿到远端最新数据；三类数据全部
- * 用新口令回写成功后，才保存新的 syncEncryptKey，避免半失败导致旧密文不可读。
- * @param {Object} params 口令轮换参数
- * @param {string} params.oldEncryptKey 用于解密当前云端数据的旧口令
- * @param {string} params.newEncryptKey 用于重新加密数据的新口令
- * @returns {Promise<void>}
- */
-export const changeSyncEncryptKey = async ({
-  oldEncryptKey,
-  newEncryptKey,
-}) => {
-  const synced = await syncSettingAndRules({
-    syncEncryptKey: oldEncryptKey,
-    forceRemoteRead: true,
-    persistMeta: false,
-    applyRemote: false,
-  });
-
-  const terminology = await syncTerminology({
-    syncEncryptKey: oldEncryptKey,
-    forceRemoteRead: true,
-    persistMeta: false,
-    applyRemote: false,
-  });
-  // Validate every dataset before adopting remote data or changing the key.
-  if (terminology?.isNew)
-    await storage.withTransaction((transaction) =>
-      applyTerminologyDataset(terminology.value, transaction)
-    );
-  // 三类远端数据都通过旧口令校验后，才把较新的版本写入本地并开始重加密。
-  if (synced.setting?.isNew) await setSetting(synced.setting.value);
-  if (synced.rules?.isNew) await setRules(synced.rules.value);
-  if (synced.words?.isNew) await setWords(synced.words.value);
-
-  await forceSyncDataWithEncryptKey(
-    KV_SETTING_KEY,
-    await getSettingWithDefault(),
-    newEncryptKey
-  );
-  await forceSyncDataWithEncryptKey(
-    KV_RULES_KEY,
-    await getRulesWithDefault(),
-    newEncryptKey
-  );
-  await forceSyncDataWithEncryptKey(
-    KV_WORDS_KEY,
-    await getWordsWithDefault(),
-    newEncryptKey
-  );
-
-  await forceSyncDataWithEncryptKey(
-    TERMINOLOGY_SYNC_KEY,
-    await exportTerminologyDataset(),
-    newEncryptKey
-  );
-
-  await putSync(
-    { syncEncryptKey: newEncryptKey },
-    { preserveDestination: true }
-  );
 };
 
 /**
