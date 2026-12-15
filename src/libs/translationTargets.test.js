@@ -1,4 +1,6 @@
+import { KISS_UI_SELECTOR } from "./kissUi";
 import {
+  getInlineContentRole,
   isInInlineHidden,
   isInlineHidden,
   getInlineVisibleText,
@@ -8,6 +10,41 @@ import {
   getNodeLayout,
   hasBlockLayout,
 } from "./translationTargets";
+
+describe("getInlineContentRole", () => {
+  const options = {
+    ignoreSelector: `${KISS_UI_SELECTOR}, .ignored`,
+    kissIgnoreSelector: KISS_UI_SELECTOR,
+    isKeptInline: (element) => element.matches(".kept"),
+  };
+
+  test.each([
+    ["<span></span>", "translate"],
+    ['<span class="ignored"></span>', "skip"],
+    ['<code class="kept"></code>', "keep"],
+    ['<code class="ignored kept"></code>', "keep"],
+    ['<code class="kept" style="display:none"></code>', "skip"],
+    ['<textarea class="kept" style="display:inline"></textarea>', "skip"],
+    ['<code class="kept" data-kiss-ui></code>', "skip"],
+  ])("classifies %s as %s", (html, role) => {
+    document.body.innerHTML = html;
+    expect(getInlineContentRole(document.body.firstElementChild, options)).toBe(
+      role
+    );
+  });
+
+  test("uses the scan layout and skips keep checks for hidden elements", () => {
+    const element = document.createElement("code");
+    const isKeptInline = jest.fn(() => true);
+    const role = getInlineContentRole(element, {
+      ...options,
+      readLayout: () => "hidden",
+      isKeptInline,
+    });
+    expect(role).toBe("skip");
+    expect(isKeptInline).not.toHaveBeenCalled();
+  });
+});
 
 test.each([
   ['<span display="block" style="display:inline"></span>', "inline"],
