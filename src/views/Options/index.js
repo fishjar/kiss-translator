@@ -22,6 +22,7 @@ import {
   useState,
 } from "react";
 import { isGm, isExt } from "../../libs/client";
+import { isLocalAiClient } from "../../config/client";
 import Diagnostics from "./Diagnostics";
 import { STOKEY_SETTING } from "../../config";
 import { AlertProvider } from "../../hooks/Alert";
@@ -183,7 +184,7 @@ function OptionsRouter({ pendingKeys }) {
               </Suspense>
             }
           />
-          {isAutoTranslateClipboardSupported && (
+          {isLocalAiClient() && (
             <Route
               path="local-ai"
               element={

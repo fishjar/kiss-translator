@@ -13,6 +13,7 @@ test.each([
   ["chrome", true],
   ["edge", true],
   ["firefox", true],
+  ["thunderbird", false],
   ["web", false],
   ["userscript", false],
   ["", false],

@@ -86,6 +86,34 @@ function renderSearchNavigator(props = {}) {
   };
 }
 
+test.each([
+  ["chrome", true],
+  ["edge", true],
+  ["firefox", true],
+  ["thunderbird", false],
+  ["userscript", false],
+  ["web", false],
+])(
+  "Local AI navigation follows the %s client independently of clipboard support",
+  (client, visible) => {
+    const original = process.env.REACT_APP_CLIENT;
+    process.env.REACT_APP_CLIENT = client;
+    const view = renderSearchNavigator();
+    try {
+      expect(Boolean(view.nav.querySelector('a[href="/local-ai"]'))).toBe(
+        visible
+      );
+      expect(
+        view.nav.querySelector('button[aria-haspopup="dialog"]')
+      ).toBeNull();
+    } finally {
+      view.unmount();
+      if (original === undefined) delete process.env.REACT_APP_CLIENT;
+      else process.env.REACT_APP_CLIENT = original;
+    }
+  }
+);
+
 test("Lite settings search opens the Local AI notice without a subpage link", () => {
   const original = process.env.REACT_APP_LITE;
   const onLocalAiUnavailable = jest.fn();
