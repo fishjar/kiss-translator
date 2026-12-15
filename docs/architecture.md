@@ -8,7 +8,7 @@
 
 ## 1. 多端运行拓扑
 
-本项目共用核心 React UI 与翻译调度逻辑，通过 `REACT_APP_CLIENT` 与 `config-overrides.js` 编译为三类运行形态：
+本项目共用核心 React UI 与翻译调度逻辑，通过 `REACT_APP_CLIENT` 与 [config-overrides.js](../config-overrides.js) 编译为扩展、油猴脚本和 Web 三类运行形态。下图以扩展为主，各平台的后台入口见下表。
 
 ```mermaid
 flowchart LR
@@ -26,27 +26,27 @@ flowchart LR
     subgraph ExtPages["扩展页面"]
         Popup["popup.js"]
         Options["options.js"]
-        FileUI["fileTranslate.js"]
+    end
+    FileUI["Web 文件翻译页<br/>fileTranslate.js"]
+
+    subgraph BG["扩展后台"]
+        Router["background.js<br/>Chrome / Edge · MV3 Service Worker<br/>Firefox 标准版 · MV2 后台页<br/>Firefox Lite / Thunderbird · MV2 后台脚本"]
     end
 
-    subgraph BG["后台服务（MV3 Service Worker）"]
-        SW["background.js<br/>消息路由 / 网络代理 / 插件宿主 / 缓存"]
-    end
-
-    subgraph Offscreen["端侧 AI 运行时（Offscreen Document）"]
-        OS["src/localAi/offscreen.ts"]
+    subgraph LocalAI["端侧 AI（仅 Chrome / Edge / Firefox 标准版）"]
+        OS["src/localAi/offscreen.ts<br/>Chromium · Offscreen Document<br/>Firefox · 与 background.js 共用后台页"]
         Workers["Dedicated Web Workers<br/>LLM / VLM / OCR / ASR / TTS / Doc / JEV"]
     end
 
     DOM <--> CS
     InjSub <--> CS
     InjShadow <--> CS
-    CS <--> SW
+    CS <--> Router
     FileUI <--> FB
-    FB <--> SW
-    Popup <--> SW
-    Options <--> SW
-    SW <--> OS
+    FB <--> Router
+    Popup <--> Router
+    Options <--> Router
+    Router <--> OS
     OS <--> Workers
 ```
 
@@ -54,9 +54,20 @@ flowchart LR
 
 | 形态 | 主入口 | 网络与权限机制 | 能力范围 |
 | :--- | :--- | :--- | :--- |
-| **浏览器扩展（Chrome/Edge/Firefox/Thunderbird）** | `src/background.js`、`src/content.js`、`src/popup.js`、`src/options.js`、`src/fileTranslate.js` | MV3 Service Worker + `webextension-polyfill` | 全量能力：网页/输入/划词/独立窗、接口插件、Local AI、文件翻译、YouTube 字幕与 ASR |
+| **浏览器扩展（Chrome/Edge/Firefox/Thunderbird）** | `src/background.js`、`src/content.js`、`src/popup.js`、`src/options.js` | 通过 `webextension-polyfill` 调用扩展 API，后台形态见下表 | 后台负责消息路由、网络代理与缓存。接口插件、文件翻译与 Local AI 等能力因平台和版本而异 |
 | **油猴脚本（桌面 / iOS Safari）** | `src/userscript.js` + `src/libs/gm.js` | `GM_xmlhttpRequest`（受脚本管理器跨域弹窗约束） | 核心网页翻译、划词与规则同步；不含 Local AI、接口插件与文件翻译 |
-| **Web / 首页与在线设置页** | `src/index.js`、`src/homepage/` | 浏览器标准 `fetch` | 项目首页、油猴在线设置页与文件翻译前端（需配合扩展桥接或云端服务） |
+| **Web / 首页与在线设置页** | `src/index.js`、`src/homepage/`、`src/fileTranslate.js` | 浏览器标准 `fetch` | 项目首页、油猴在线设置页与文件翻译前端（需配合扩展桥接或云端服务） |
+
+### 扩展后台对照
+
+排查后台重启或资源驻留时，先核对[构建脚本](../src/scripts/build-task.mjs)输出的 `build/<目标>/manifest.json`。例如，Firefox Lite 的后台入口以 `build/firefox-lite/manifest.json` 为准。
+
+| 平台 | Manifest 来源 | 最终后台入口 | 构建差异 |
+| :--- | :--- | :--- | :--- |
+| Chromium（Chrome / Edge，含 Lite） | [manifest.json](../public/manifest.json) | MV3 模块型 Service Worker，`background.service_worker` 为 `background.js` | Edge 复制对应的 Chrome 构建。Lite 保留 Service Worker，不打包 Local AI |
+| Firefox 标准版 | [manifest.firefox.json](../public/manifest.firefox.json) | MV2 后台页，`background.page` 为 `local-ai-background.html` | 构建生成该页面，同时加载 `offscreen.js` 和 `background.js` |
+| Firefox Lite | [manifest.firefox.json](../public/manifest.firefox.json) | MV2 后台脚本，`background.scripts` 为 `["background.js"]` | `--lite` 用脚本列表替换后台页，不打包 Local AI |
+| Thunderbird | [manifest.thunderbird.json](../public/manifest.thunderbird.json) | MV2 后台脚本，`background.scripts` 为 `["background.js"]` | 直接使用平台清单中的脚本列表，不打包 Local AI |
 
 ---
 
