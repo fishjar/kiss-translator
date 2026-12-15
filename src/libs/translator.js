@@ -76,6 +76,7 @@ import {
   hasBlockLayout,
   isInlineHidden,
   isInInlineHidden,
+  getInlineContentRole,
   getInlineVisibleText,
   getRenderedVisibleText,
   getOpenOrClosedShadowRoot,
@@ -731,30 +732,20 @@ export class Translator {
     return selectors.join(", ");
   }
 
-  // 行内可见文本的统一跳过口径（#getSourceText 与句拆 textLength/句末
-  // 判断共用）：非内容节点、KISS UI 节点、ignoreSelector 命中（keepSelector
-  // 行内保留除外）中的文本一律不计。
   #getContentRole(
     element,
     rule = this.#rule,
     readLayout = getNodeLayout,
     ignoreSelector = this.#getIgnoreSelector(rule),
-    isKeptInlineFn = null
+    isKeptInline = (node) => this.#isKeptInline(node, rule, readLayout)
   ) {
     if (!Translator.isElement(element)) return "translate";
-    if (
-      readLayout(element) === "hidden" ||
-      element.matches(NON_CONTENT_SELECTOR)
-    )
-      return "skip";
-    const ignored = element.matches(ignoreSelector);
-    if (ignored && element.matches(Translator.KISS_IGNORE_SELECTOR))
-      return "skip";
-    const kept = isKeptInlineFn
-      ? isKeptInlineFn(element)
-      : this.#isKeptInline(element, rule, readLayout);
-    if (kept) return "keep";
-    return ignored ? "skip" : "translate";
+    return getInlineContentRole(element, {
+      readLayout,
+      ignoreSelector,
+      kissIgnoreSelector: Translator.KISS_IGNORE_SELECTOR,
+      isKeptInline,
+    });
   }
 
   #isInlineContentSkipped(element) {

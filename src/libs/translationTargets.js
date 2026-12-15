@@ -118,6 +118,27 @@ export function hasBlockLayout(
   return false;
 }
 
+// Visible text and sentence splitting must agree on which inline content to skip.
+export function getInlineContentRole(
+  element,
+  {
+    readLayout = getNodeLayout,
+    ignoreSelector,
+    kissIgnoreSelector,
+    isKeptInline,
+  }
+) {
+  if (readLayout(element) === "hidden" || element.matches(NON_CONTENT_SELECTOR))
+    return "skip";
+
+  // The combined ignore selector includes KISS UI. Only configurable ignores
+  // can be overridden by a keep rule, so defer the keep check until here.
+  const ignored = element.matches(ignoreSelector);
+  if (ignored && element.matches(kissIgnoreSelector)) return "skip";
+  if (isKeptInline(element)) return "keep";
+  return ignored ? "skip" : "translate";
+}
+
 export function isInNonContent(node) {
   const element = node?.nodeType === 3 ? node.parentElement : node;
   return Boolean(element?.closest?.(NON_CONTENT_SELECTOR));
