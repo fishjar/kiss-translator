@@ -7,16 +7,19 @@ test("plugin adapter maps stable IDs back to BatchQueue indexes regardless of or
   const cancel = jest.fn();
   invokePlugin.mockReturnValue({
     cancel,
-    events: {
-      async *[Symbol.asyncIterator]() {
-        yield { type: "item.complete", id: "1", text: "乙" };
-      },
-    },
+    events: [
+      { type: "item.delta", id: "1", text: "乙" },
+      { type: "item.delta", id: "0", text: "甲" },
+      { type: "item.delta", id: "1", text: "方" },
+      { type: "item.complete", id: "1", text: "乙方" },
+      { type: "item.delta", id: "1", text: "late" },
+    ],
     result: Promise.resolve({
       items: [
-        { id: "1", text: "乙" },
-        { id: "0", text: "甲" },
+        { id: "1", text: "乙方" },
+        { id: "0", text: "甲方" },
       ],
+      sourceLanguage: "en",
     }),
   });
   const results = [];
@@ -26,9 +29,12 @@ test("plugin adapter maps stable IDs back to BatchQueue indexes regardless of or
   }))
     results.push(result);
   expect(results).toEqual([
-    { id: 1, partialText: "乙", isSegmentComplete: true, isComplete: false },
-    { id: 1, result: ["乙", ""] },
-    { id: 0, result: ["甲", ""] },
+    { id: 1, partialText: "乙", isComplete: false },
+    { id: 0, partialText: "甲", isComplete: false },
+    { id: 1, partialText: "乙方", isComplete: false },
+    { id: 1, partialText: "乙方", isSegmentComplete: true, isComplete: false },
+    { id: 1, result: ["乙方", "en"] },
+    { id: 0, result: ["甲方", "en"] },
   ]);
   expect(invokePlugin.mock.calls[0][0]).toBe("original");
   expect(cancel).toHaveBeenCalledTimes(1);
@@ -108,4 +114,64 @@ test("plugin deltas accumulate for renderers and scene glossary overrides interf
   expect(input.glossary).toEqual({ term: "scene" });
   expect(input.document.title).toBe("page");
   expect(input.context).toBe("paragraph");
+});
+
+describe("plugin translation batch validation", () => {
+  const first = { id: "0", text: "甲" };
+  const second = { id: "1", text: "乙" };
+  const complete = { type: "item.complete", ...first };
+  const valid = [first, second];
+  const invalid = "Invalid translation result.";
+
+  test.each([
+    [
+      "unknown event ID",
+      [{ type: "item.delta", id: "2", text: "丙" }],
+      valid,
+      "Unknown translation item ID.",
+    ],
+    [
+      "duplicate completion",
+      [complete],
+      valid,
+      "Duplicate translation completion.",
+    ],
+    ["unknown ID", [], [first, { ...second, id: "2" }], invalid],
+    ["numeric ID", [], [first, { ...second, id: 1 }], invalid],
+    ["zero-padded ID", [], [first, { ...second, id: "01" }], invalid],
+    ["duplicate ID", [], [first, first], invalid],
+    ["missing ID", [], [first], "Missing translation result."],
+    ["non-string text", [], [first, { ...second, text: null }], invalid],
+    [
+      "rewritten completion",
+      [],
+      [second, { ...first, text: "改" }],
+      "Final translation rewrote a completed item.",
+    ],
+  ])(
+    "rejects %s before yielding any final result",
+    async (_, events, items, error) => {
+      const cancel = jest.fn();
+      invokePlugin.mockReturnValueOnce({
+        cancel,
+        events: [complete, ...events],
+        result: Promise.resolve({ items }),
+      });
+      const stream = translatePlugin(["A", "B"], {
+        apiSetting: { apiSlug: "batch", provider },
+        toLang: "zh",
+      });
+      await expect(stream.next()).resolves.toEqual({
+        done: false,
+        value: {
+          id: 0,
+          partialText: "甲",
+          isSegmentComplete: true,
+          isComplete: false,
+        },
+      });
+      await expect(stream.next()).rejects.toThrow(error);
+      expect(cancel).toHaveBeenCalledTimes(1);
+    }
+  );
 });
