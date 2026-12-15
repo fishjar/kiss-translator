@@ -70,8 +70,8 @@ describe("translation box defaults", () => {
     });
   });
 
-  test("ships lucide icon style and default morandi icon color", () => {
+  test("ships lucide icons and soft KISS Blue by default", () => {
     expect(DEFAULT_SETTING.iconStyle).toBe("lucide");
-    expect(DEFAULT_SETTING.iconColor).toBe("#90b2ba");
+    expect(DEFAULT_SETTING.iconColor).toBe("#90a9ba");
   });
 });
