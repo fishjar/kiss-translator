@@ -139,7 +139,13 @@ import { isPluginPromptSlug } from "../../providers/defaultPrompts";
 import ImageViewerDialog from "./ImageViewerDialog";
 import ImageSourcePreview, { hasImagePolygon } from "./ImageSourcePreview";
 import { recognizeImageWithLayout } from "../../fileTranslation/imageLayout";
-import { availableApiForScene } from "../../config/serviceSelection";
+import {
+  canReuseImageRecognition,
+  clearImageFallbackTranslations,
+  fileTranslationKeyFor,
+  imageLayoutApi,
+  imageRecognitionSettings,
+} from "../../fileTranslation/resultSettings";
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 function getFileMode(file) {
@@ -255,77 +261,6 @@ function formatFileSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function imageLayoutApi(scene, context) {
-  const api = availableApiForScene(
-    scene,
-    context.services,
-    "analyzeLayout",
-    {
-      installedModels: new Set(
-        context.models
-          .filter((model) => model.state === "installed")
-          .map((model) => model.id)
-      ),
-    },
-    "layoutApiSlug"
-  );
-  return api?.layoutAvailable !== false ? api : undefined;
-}
-
-function fileTranslationKeyFor(scene, context, kind = "image") {
-  return JSON.stringify({
-    fromLang: scene.fromLang,
-    toLang: scene.toLang,
-    apiSlug: scene.apiSlug,
-    promptSlug: scene.promptSlug,
-    terms: scene.terms,
-    aiTerms: scene.aiTerms,
-    termsList: scene.termsList,
-    terminologySignature: context.terminologySignatures?.[kind],
-    hasRichText: kind === "epub" ? scene.hasRichText : undefined,
-    serviceSignature: context.services.find(
-      (api) => api.apiSlug === scene.apiSlug
-    )?.translationSignature,
-    prompt: context.prompts?.find((prompt) => prompt.slug === scene.promptSlug),
-  });
-}
-
-function imageRecognitionSettings(scene, context) {
-  const selection = scene.recognitionService;
-  const service = context.services.find(
-    (api) => api.apiSlug === selection?.apiSlug
-  );
-  const includesLayout =
-    recognitionFeature(service, selection?.capability)?.includesLayout === true;
-  const layoutApi =
-    !includesLayout && scene.layoutApiSlug
-      ? imageLayoutApi(scene, context)
-      : undefined;
-  const promptSlug = scene.vlmPromptSlug || service?.vlmPromptSlug || "";
-  return {
-    selection,
-    service,
-    layoutApi,
-    includesLayout,
-    promptSlug,
-    signature: JSON.stringify({
-      layoutService: layoutApi?.recognitionSignature || layoutApi,
-      layoutApiSlug: includesLayout ? "" : scene.layoutApiSlug,
-      selection,
-      service: service?.recognitionSignature || service,
-      fromLang: scene.fromLang,
-      toLang: scene.toLang,
-      terminology:
-        context.visualSignatures?.image || context.terminologySignatures?.image,
-      terms: scene.terms,
-      aiTerms: scene.aiTerms,
-      termsList: scene.termsList,
-      promptSlug,
-      prompt: context.prompts?.find((prompt) => prompt.slug === promptSlug),
-    }),
-  };
 }
 
 export default function FileTranslateView() {
@@ -669,27 +604,16 @@ export default function FileTranslateView() {
     setBusy(false);
     setImageStage("");
     setImageFailure(null);
-    setRows((previous) =>
-      previous.map((row) =>
-        row.translationFromImage
-          ? row
-          : {
-              ...row,
-              target: "",
-              translated: false,
-              translationKey: undefined,
-              error: undefined,
-            }
-      )
-    );
+    setRows(clearImageFallbackTranslations);
     setTranslatedImageBlob(null);
     setTranslatedImageUrl("");
   }, [mode, imageTranslationKey]);
   const { signature: imageRecognitionSignature } = renderedImageRecognition;
-  const hasCurrentImageRecognition =
-    imageRecognition.current?.ready &&
-    imageRecognition.current.file === file &&
-    imageRecognition.current.signature === imageRecognitionSignature;
+  const hasCurrentImageRecognition = canReuseImageRecognition(
+    imageRecognition.current,
+    file,
+    imageRecognitionSignature
+  );
   useEffect(() => {
     const previous = imageRecognition.current;
     if (
@@ -2272,10 +2196,11 @@ export default function FileTranslateView() {
         promptSlug,
         signature,
       } = imageRecognitionSettings(taskScene, snapshot);
-      const reusableRecognition =
-        imageRecognition.current?.ready &&
-        imageRecognition.current.file === file &&
-        imageRecognition.current.signature === signature;
+      const reusableRecognition = canReuseImageRecognition(
+        imageRecognition.current,
+        file,
+        signature
+      );
       if (action === "translate" && !reusableRecognition) {
         imageRecognition.current = null;
         setRows([]);

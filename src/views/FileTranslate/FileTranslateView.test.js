@@ -1402,6 +1402,8 @@ describe("FileTranslatePage (M2 UI)", () => {
           image: { ...previous.image, apiSlug: "changed-fallback" },
         };
         await act(async () => root.render(<FileTranslatePage />));
+        expect(container.textContent).toContain("模型译文");
+        expect(container.textContent).not.toContain("translated block");
         await step("翻译文本");
         expect(ops.recognizeFileImage).toHaveBeenCalledTimes(1);
         expect(lib.translateFileText).toHaveBeenCalledTimes(2);
@@ -1409,6 +1411,38 @@ describe("FileTranslatePage (M2 UI)", () => {
           ["Missing", "Missing"]
         );
         expect(container.textContent).toContain("模型译文");
+      } finally {
+        mockSetting.fileTranslateSetting = previous;
+      }
+    });
+    test("changing target language discards image translations before the next recognition", async () => {
+      const previous = mockSetting.fileTranslateSetting;
+      try {
+        const image = { ...previous.image, layoutApiSlug: "" };
+        mockSetting.fileTranslateSetting = { ...previous, image };
+        await setup();
+        ops.recognizeFileImage.mockResolvedValueOnce({
+          items: [
+            {
+              text: "Original",
+              translation: "旧译文",
+              translationLanguage: "zh-CN",
+              translationFromImage: true,
+            },
+          ],
+        });
+        await act(async () => button("一键翻译").click());
+        expect(container.textContent).toContain("旧译文");
+        mockSetting.fileTranslateSetting = {
+          ...previous,
+          image: { ...image, toLang: "ja" },
+        };
+        await act(async () => root.render(<FileTranslatePage />));
+        expect(container.textContent).not.toContain("旧译文");
+        await act(async () => button("一键翻译").click());
+        expect(ops.recognizeFileImage).toHaveBeenCalledTimes(2);
+        expect(lib.translateFileText).toHaveBeenCalledTimes(1);
+        expect(lib.translateFileText.mock.calls[0][1].toLang).toBe("ja");
       } finally {
         mockSetting.fileTranslateSetting = previous;
       }
