@@ -3,6 +3,7 @@ import {
   OPT_TRANS_SYSTEM_TTS,
   OPT_TRANS_LOCALAI,
 } from "./apiConstants";
+import { isLocalAiClient } from "./client";
 import {
   PROVIDER_CAPABILITIES,
   supportsProviderCapability,
@@ -102,8 +103,7 @@ export const isApiAvailableFor = (
     process.env.REACT_APP_LITE !== "true" &&
     api.apiType === OPT_TRANS_LOCALAI
   ) {
-    if (!["chrome", "edge", "firefox"].includes(process.env.REACT_APP_CLIENT))
-      return false;
+    if (!isLocalAiClient()) return false;
     if (context.installedModels) {
       const localModelTasks = require("./localModelTasks.json");
       const group = localModelTasks.ocrGroups.find(

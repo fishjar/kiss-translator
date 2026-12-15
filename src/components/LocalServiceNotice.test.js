@@ -66,6 +66,39 @@ test("uses backend state in file translation and warns until both OCR components
   );
   expect(container.textContent).toBe("");
 });
+
+test.each([
+  ["chrome", "true"],
+  ["thunderbird", "false"],
+  ["userscript", "false"],
+  ["web", "false"],
+])(
+  "model downloads stay hidden on %s (Lite=%s) without a Local AI page",
+  async (client, lite) => {
+    const original = process.env;
+    process.env = {
+      ...original,
+      REACT_APP_CLIENT: client,
+      REACT_APP_LITE: lite,
+    };
+    try {
+      manager.list.mockReturnValue([]);
+      await act(async () =>
+        root.render(<ExtensionLocalServiceNotice apis={apis} i18n={i18n} />)
+      );
+      expect(manager.init).not.toHaveBeenCalled();
+      await act(async () =>
+        root.render(
+          <ExtensionLocalServiceNotice apis={apis} models={[]} i18n={i18n} />
+        )
+      );
+      expect(container.textContent).toBe("");
+    } finally {
+      process.env = original;
+    }
+  }
+);
+
 test("scene selectors subscribe to installation changes and ignore network services", async () => {
   manager.list.mockReturnValue([]);
   await act(async () =>

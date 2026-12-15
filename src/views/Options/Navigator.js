@@ -35,6 +35,7 @@ import {
   searchSettingsGroups,
 } from "./search";
 import { isExt, isAutoTranslateClipboardSupported } from "../../libs/client";
+import { isLocalAiClient } from "../../config/client";
 
 function SearchHighlight({ text, terms, uiLang }) {
   return getSettingsSearchHighlightParts(text, terms, uiLang).map(
@@ -164,7 +165,7 @@ export default function Navigator({
                   ],
                 ]
               : []),
-            ...(isAutoTranslateClipboardSupported
+            ...(isLocalAiClient()
               ? [
                   [
                     "local-ai",

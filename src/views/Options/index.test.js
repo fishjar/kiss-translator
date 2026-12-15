@@ -122,6 +122,7 @@ jest.mock("./TerminologyTables", () => mockComponent("terms-page"));
 jest.mock("./Rules", () => mockComponent("rules-page"));
 jest.mock("./FavWords", () => mockComponent("words-page"));
 jest.mock("./Apis", () => mockComponent("apis-page"));
+jest.mock("./LocalAi", () => mockComponent("local-ai-page"));
 jest.mock("./Setting", () => mockComponent("setting-page"));
 jest.mock("./StylesSetting", () => mockComponent("styles-page"));
 jest.mock("./SyncSetting", () => mockComponent("sync-page"));
@@ -243,6 +244,7 @@ describe("Options startup sync", () => {
     ["#/rules", "rules-page"],
     ["#/words", "words-page"],
     ["#/apis", "apis-page"],
+    ["#/local-ai", "local-ai-page"],
     ["#/styles", "styles-page"],
   ])(
     "renders local %s while shared settings sync is pending",
