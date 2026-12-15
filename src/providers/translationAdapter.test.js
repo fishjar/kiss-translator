@@ -35,32 +35,34 @@ test("plugin adapter maps stable IDs back to BatchQueue indexes regardless of or
 });
 
 test("a row completion before a failed/truncated final response never reaches the cache as result", async () => {
+  let failBatch;
   invokePlugin.mockReturnValue({
     cancel: jest.fn(),
-    events: {
-      async *[Symbol.asyncIterator]() {
-        yield { type: "item.complete", id: "0", text: "preview" };
-      },
-    },
-    result: Promise.reject(new Error("truncated")),
+    events: [{ type: "item.complete", id: "0", text: "你好" }],
+    result: new Promise((_, reject) => {
+      failBatch = reject;
+    }),
   });
-  const rows = [];
-  const consume = async () => {
-    for await (const row of translatePlugin(["hello"], {
-      apiSetting: { apiSlug: "id", provider },
-      toLang: "zh-CN",
-    }))
-      rows.push(row);
-  };
-  await expect(consume()).rejects.toThrow("truncated");
-  expect(rows).toEqual([
-    {
+  const stream = translatePlugin(["hello", "world"], {
+    apiSetting: {
+      apiSlug: "id",
+      provider,
+      useBatchFetch: true,
+      useStream: true,
+    },
+    toLang: "zh-CN",
+  });
+  await expect(stream.next()).resolves.toEqual({
+    done: false,
+    value: {
       id: 0,
-      partialText: "preview",
+      partialText: "你好",
       isSegmentComplete: true,
       isComplete: false,
     },
-  ]);
+  });
+  failBatch(new Error("truncated"));
+  await expect(stream.next()).rejects.toThrow("truncated");
 });
 
 test("partial results do not hide a failed final invocation", async () => {
