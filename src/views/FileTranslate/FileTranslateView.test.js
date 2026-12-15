@@ -760,6 +760,94 @@ describe("FileTranslatePage (M2 UI)", () => {
       expect(lib.splitMarkdownBlocks).toHaveBeenCalledWith("# New source");
     });
 
+    test("replacing Markdown drops queued progress and late errors while the next file translates", async () => {
+      const {
+        translateMarkdown,
+        translateTxt,
+      } = require("../../libs/fileTranslate");
+      let rejectOld;
+      let finishNew;
+      translateMarkdown.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          rejectOld = reject;
+        })
+      );
+      translateTxt.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishNew = resolve;
+        })
+      );
+      await act(async () => root.render(<FileTranslatePage />));
+      await upload("old.md");
+      await act(async () => button("一键翻译").click());
+      const [, , , oldSignal, report] = translateMarkdown.mock.calls.at(-1);
+
+      jest.useFakeTimers();
+      try {
+        report(1, 2, { index: 0, target: "old progress" });
+        await upload("new.txt");
+        await act(async () => button("一键翻译").click());
+        expect(oldSignal.aborted).toBe(true);
+        act(() => jest.advanceTimersByTime(60));
+        expect(container.textContent).not.toContain("old progress");
+        await act(async () => rejectOld(new Error("old failure")));
+        expect(container.textContent).not.toContain("old failure");
+        expect(button("取消")).toBeDefined();
+        await act(async () =>
+          finishNew({ text: "new result", comparisons: [] })
+        );
+        expect(container.textContent).toContain("new result");
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test("cancelling TXT keeps only progress received before cancellation", async () => {
+      const { translateTxt } = require("../../libs/fileTranslate");
+      let finish;
+      translateTxt.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      await act(async () => root.render(<FileTranslatePage />));
+      await upload("partial.txt");
+      await act(async () => button("一键翻译").click());
+      const [, , , signal, report] = translateTxt.mock.calls.at(-1);
+      await act(async () => {
+        report(1, 2, { index: 0, target: "kept row" });
+        button("取消").click();
+        report(2, 2, { index: 1, target: "late row" });
+        finish({ text: "late result", comparisons: [] });
+      });
+      expect(signal.aborted).toBe(true);
+      expect(container.textContent).toContain("kept row");
+      expect(container.textContent).not.toContain("late row");
+      expect(container.textContent).not.toContain("late result");
+      expect(button("取消")).toBeUndefined();
+    });
+
+    test("a completed TXT task ignores progress arriving after the final result", async () => {
+      const { translateTxt } = require("../../libs/fileTranslate");
+      translateTxt.mockResolvedValueOnce({
+        text: "final result",
+        comparisons: [],
+      });
+      await act(async () => root.render(<FileTranslatePage />));
+      await upload("done.txt");
+      await act(async () => button("一键翻译").click());
+      const report = translateTxt.mock.calls.at(-1)[4];
+      jest.useFakeTimers();
+      try {
+        report(1, 1, { index: 0, target: "late progress" });
+        act(() => jest.advanceTimersByTime(60));
+        expect(container.textContent).toContain("final result");
+        expect(container.textContent).not.toContain("late progress");
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     test("Markdown source preview alone does not require clearing confirmation", async () => {
       const lib = require("../../libs/fileTranslate");
       lib.splitMarkdownBlocks.mockReturnValue([{ source: "# Original" }]);
