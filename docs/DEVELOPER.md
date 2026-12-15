@@ -113,7 +113,9 @@ kiss-translator/
 | :--------------- | :-------------------------------------------------------------------- |
 | `pnpm format`    | 使用 Prettier 格式化 `**/*.{js,json,html}`（遵循 `.prettierignore`）  |
 | `pnpm gen:icons` | 根据配置重新生成 `src/components/icons/` 下的 Lucide 图标模块         |
-| `pnpm check:pr`  | **提交 PR 前必跑**：执行格式化、图标生成检查与 `CI=true` 核心平台构建 |
+| `pnpm check:pr`  | **提交 PR 前必跑**：检查文件翻译网页依赖，执行格式化、图标生成检查与 `CI=true` 核心平台构建 |
+
+修改文件翻译网页时，可先运行 `pnpm test:file-translation-imports`，无需构建。它检查网页入口、页面组件、`fileTranslation/client.js` 和 `libs/fileTranslate.js` 对 `src/libs/storage.js` 或 `src/apis/` 的直接运行时引用，允许桥接协议和共享类型。构建后仍需用 `pnpm test:file-translation-build` 验证间接依赖和实际打包资源。
 
 > 注意：`src/components/icons/index.js` 与 `src/components/icons/lucide/index.js` 由 `pnpm gen:icons` 生成，已被 `.prettierignore` 排除，请勿手工编辑这两个生成文件。
 
