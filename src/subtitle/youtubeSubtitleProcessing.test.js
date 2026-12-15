@@ -570,7 +570,6 @@ describe("youtubeSubtitleProcessing", () => {
   test.each([
     ["(where x ≠ 0),", "(where x ≠ 0),".split(" ")],
     ["(x ≠ 0 ⇒ ∃y∈ℝ, xy = 1)", ["(x ≠ 0 ⇒ ∃y∈ℝ, xy = 1)"]],
-    ["[in this case],", ["[in", "this", "case],"]],
     ...["(-1)", "(-x)", "(x^2)"].map((term) => [term, [term]]),
     ...["/", "*", "-"].map((operator) => [
       `(x ${operator} 2)`,
@@ -620,6 +619,16 @@ describe("youtubeSubtitleProcessing", () => {
       "♪ singing",
     ].map((label) => [["Hello", label], false, ["Hello", label]]),
     [["Hello", "(door slams)"], true, ["Hello", "(door slams)"]],
+    ...["(laughs),", "[Applause],", "(sighs)，"].map((label) => [
+      ["Hello", label, "thank you."],
+      false,
+      ["Hello", `${label} thank you.`],
+    ]),
+    [
+      ["Hello", "(door slams)", ", who is there?"],
+      true,
+      ["Hello", "(door slams) , who is there?"],
+    ],
     ...[false, true].map((isAsr) => [
       ["Take", "(f(x) = 0), then continue."],
       isAsr,

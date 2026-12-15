@@ -332,7 +332,6 @@ function findInlineBracketEnd(events, start, timeout) {
           ? next.text?.trimStart()
           : "");
       if (/^[:：]/.test(suffix)) return -1; // [A]: 是说话人标记。
-      if (/^[,，]/.test(suffix)) return i;
       parts.push(text.slice(0, pos));
       const content = parts.join(" ").slice(1).trim();
       // 加号也常出现在声音说明中。用 0 代表每个变量或数值，只接受由这些操作数组成的简单算式。
