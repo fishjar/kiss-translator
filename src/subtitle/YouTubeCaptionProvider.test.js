@@ -1459,9 +1459,8 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     await act(async () => flushPromises());
     expect(mockAcquire).toHaveBeenCalledTimes(1);
 
-    document.querySelector(
-      ".ytp-right-controls"
-    ).innerHTML = '<button class="ytp-subtitles-button" aria-pressed="false"></button>';
+    document.querySelector(".ytp-right-controls").innerHTML =
+      '<button class="ytp-subtitles-button" aria-pressed="false"></button>';
     await act(async () => flushPromises());
     expect(mockCancel).toHaveBeenCalled();
     expect(props().acquisition.phase).toBe("cc_off");
@@ -1508,6 +1507,40 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     await act(async () => flushPromises());
     expect(props().acquisition.phase).toBe("ready");
     expect(mockAcquire).toHaveBeenCalledTimes(1);
+  });
+
+  test("stops the renderer when a CC button bound without aria-pressed later reports false", async () => {
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button"></button></div></div>';
+    create();
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    const cc = document.querySelector(".ytp-subtitles-button");
+    cc.setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(mockManagers[0].destroy).toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
+
+    cc.setAttribute("aria-pressed", "true");
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(2);
+    expect(props().acquisition.phase).toBe("ready");
+  });
+
+  test("keeps running when an initially unattributed CC button later reports false with active ASR service", async () => {
+    mockAsrService = { apiSlug: "asr", apiType: "openai" };
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button"></button></div></div>';
+    create({ asrApiSlug: "asr" });
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    document
+      .querySelector(".ytp-subtitles-button")
+      .setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
   });
 
   test("fetch retry failure preserves same-track subtitles and translation retry does not fetch", async () => {

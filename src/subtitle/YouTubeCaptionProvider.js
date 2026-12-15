@@ -522,19 +522,13 @@ export class YouTubeCaptionProvider {
     const cc = player.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
     if (cc !== this.#boundCc) {
       this.#boundCc = cc;
-      this.#lastCc = cc?.getAttribute("aria-pressed") === "true";
+      this.#lastCc = this.#readCcPressed(cc);
       // 原生字幕开关首次出现或控件被重建时，如果 CC 处于关闭状态且没有可用的
       // ASR 服务，就停止正在进行的抓取/渲染，等用户打开 CC 后再开始，否则
       // CC 关闭的视频也会显示译文（#1450）。配置了 ASR 服务时保持原行为，
       // 字幕源仍需抓取供 ASR 等待期间展示。
-      if (cc?.getAttribute("aria-pressed") === "false" && !this.#asr?.service()) {
-        const active =
-          this.#acquirer?.inFlight ||
-          this.#managerInstance ||
-          this.#subtitleListManager ||
-          this.#subtitles.length;
-        if (active) this.#stopForDisabledCc();
-        else this.#ccBlocked = true;
+      if (this.#lastCc === false && !this.#asr?.service()) {
+        this.#applyInitialDisabledCc();
       }
       if (cc) this.#observeYtSubtitleState(cc);
     }
@@ -949,6 +943,24 @@ export class YouTubeCaptionProvider {
     this.#syncYtSubtitleState(ytSubtitleBtn);
   }
 
+  #readCcPressed(btn) {
+    const pressed = btn?.getAttribute("aria-pressed");
+    if (pressed === "true") return true;
+    if (pressed === "false") return false;
+    return null;
+  }
+
+  #applyInitialDisabledCc() {
+    const active =
+      this.#acquirer?.inFlight ||
+      this.#managerInstance ||
+      this.#subtitleListManager ||
+      this.#subtitles.length ||
+      this.#acquisitionState.phase === "ready";
+    if (active) this.#stopForDisabledCc();
+    else this.#ccBlocked = true;
+  }
+
   /**
    * 同步本插件的双语字幕状态至原生的字幕开关属性。
    *
@@ -957,25 +969,30 @@ export class YouTubeCaptionProvider {
    * @returns {void}
    */
   #syncYtSubtitleState(ytSubtitleBtn) {
+    const on = this.#readCcPressed(ytSubtitleBtn);
     if (this.#asr?.active) {
-      this.#lastCc = ytSubtitleBtn.getAttribute("aria-pressed") === "true";
+      this.#lastCc = on;
       return;
     }
-    const on = ytSubtitleBtn.getAttribute("aria-pressed") === "true";
     const wasOn = this.#lastCc;
     this.#lastCc = on;
-    if (on) {
+    if (on === true) {
       if (this.#ccBlocked || wasOn === false) {
         this.#ccBlocked = false;
         this.#acquisitionState = { phase: "idle" };
         void this.#acquire();
       } else this.#startManager();
-    } else if (
-      wasOn === true &&
-      this.#ccIntentAt &&
-      Date.now() - this.#ccIntentAt < 1500
-    ) {
-      this.#stopForDisabledCc();
+    } else if (on === false) {
+      if (wasOn === null && !this.#asr?.service()) {
+        // 同一 CC 按钮绑定时未带 aria-pressed，首次写入明确的关闭状态时同样走初始关闭路径。
+        this.#applyInitialDisabledCc();
+      } else if (
+        wasOn === true &&
+        this.#ccIntentAt &&
+        Date.now() - this.#ccIntentAt < 1500
+      ) {
+        this.#stopForDisabledCc();
+      }
     }
     this.#ccIntentAt = 0;
     this.#playerUi.updateMenuProps();
