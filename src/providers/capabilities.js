@@ -1,21 +1,23 @@
 import { supportsSdkVersion } from "./sdk/version";
 
-export const PROVIDER_CAPABILITIES = Object.freeze([
-  "translate",
-  "chat",
-  "summarize",
-  "detectLanguage",
-  "dictionary",
-  "suggest",
-  "segmentSubtitle",
-  "transcribe",
-  "recognizeText",
-  "parseImage",
-  "analyzeLayout",
-  "evaluate",
-  "synthesizeSpeech",
-  "speak",
-]);
+export const PROVIDER_CAPABILITIES = Object.freeze(
+  /** @type {const} */ ([
+    "translate",
+    "chat",
+    "summarize",
+    "detectLanguage",
+    "dictionary",
+    "suggest",
+    "segmentSubtitle",
+    "transcribe",
+    "recognizeText",
+    "parseImage",
+    "analyzeLayout",
+    "evaluate",
+    "synthesizeSpeech",
+    "speak",
+  ])
+);
 
 export const providerError = (code, message) =>
   Object.assign(new Error(message), { code });
