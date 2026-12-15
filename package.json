@@ -77,7 +77,7 @@
     "build:lite": "pnpm build:chrome --lite && pnpm build:edge --lite && pnpm build:firefox --lite && pnpm zip --lite",
     "build+zip": "cross-env CI=true pnpm build && pnpm zip",
     "test": "react-app-rewired test",
-    "test:local-ai": "vitest run src/localAi",
+    "test:local-ai": "vitest run --dir src/localAi",
     "test:subtitle-segmentation": "babel-node src/scripts/test-subtitle-segmentation.js",
     "test:terms": "babel-node src/scripts/test-term-replace.js",
     "analyze:chrome": "node src/scripts/bundle-audit.mjs",
