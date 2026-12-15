@@ -80,7 +80,7 @@ import {
   useApiItem,
 } from "../../hooks/Api";
 import { useConfirm } from "../../hooks/Confirm";
-import { fetchModelCatalog } from "../../libs/modelList";
+import useModelCatalog from "./useModelCatalog";
 import Box from "@mui/material/Box";
 import ReusableAutocomplete from "./ReusableAutocomplete";
 import TtsVoiceSelect from "./TtsVoiceSelect";
@@ -211,14 +211,6 @@ function LegacyApiFields({
   const alert = useAlert();
   useRevealSearchTarget(setShowMore);
   const searchTarget = useSettingsSearchTarget();
-  const [modelOptions, setModelOptions] = useState([]);
-  const [modelThinkingCapabilities, setModelThinkingCapabilities] = useState(
-    {}
-  );
-  const modelThinkingCapabilitiesRef = useRef({});
-  const [modelListStatus, setModelListStatus] = useState("idle");
-  const [modelListError, setModelListError] = useState("");
-  const requestedModelListKeyRef = useRef("");
   const lastSyncedApiRef = useRef(api);
   const pendingOpenRouterResolutionRef = useRef(false);
   const confirm = useConfirm();
@@ -260,14 +252,7 @@ function LegacyApiFields({
 
   useLayoutEffect(() => {
     setShowMore(false);
-    setModelOptions([]);
-    setModelThinkingCapabilities({});
-    modelThinkingCapabilitiesRef.current = {};
-    setModelListStatus("idle");
-    setModelListError("");
     setActionsAnchorEl(null);
-    requestedModelListKeyRef.current = "";
-    pendingOpenRouterResolutionRef.current = false;
   }, [apiSlug]);
 
   const activeFormData = useMemo(
@@ -310,21 +295,16 @@ function LegacyApiFields({
     if (api?.apiType === OPT_TRANS_OPENROUTER && shouldNormalizeThinking) {
       const nextModel = name === "model" ? value : model;
       nextOpenRouterMode = name === "thinkingMode" ? value : thinkingMode;
-      cachedOpenRouterMetadata =
-        modelThinkingCapabilitiesRef.current[nextModel];
+      cachedOpenRouterMetadata = getThinkingMetadata(nextModel);
       const cachedOpenRouterCapability = getOpenRouterThinkingCapability(
         nextModel,
         cachedOpenRouterMetadata
       );
       pendingOpenRouterResolutionRef.current =
         nextOpenRouterMode !== "auto" && !cachedOpenRouterCapability;
-      if (
-        pendingOpenRouterResolutionRef.current &&
-        modelListStatus === "error"
-      ) {
+      if (pendingOpenRouterResolutionRef.current) {
         // Reopen the request path on the next user action without retrying in a loop.
-        setModelListStatus("idle");
-        setModelListError("");
+        clearModelListError();
       }
     }
 
@@ -518,7 +498,7 @@ function LegacyApiFields({
           ...nextFormData,
           openRouterMetadata:
             nextFormData.apiType === OPT_TRANS_OPENROUTER
-              ? modelThinkingCapabilitiesRef.current[nextFormData.model]
+              ? getThinkingMetadata(nextFormData.model)
               : undefined,
         })
       );
@@ -660,14 +640,19 @@ function LegacyApiFields({
   const contextForcesSerialBatch =
     useContext && API_SPE_TYPES.context.has(apiType);
 
-  useEffect(() => {
-    setModelListStatus("idle");
-    setModelListError("");
-    setModelThinkingCapabilities({});
-    modelThinkingCapabilitiesRef.current = {};
-    requestedModelListKeyRef.current = "";
+  const {
+    models: modelOptions,
+    thinkingCapabilities: modelThinkingCapabilities,
+    status: modelListStatus,
+    error: modelListError,
+    load: loadModelList,
+    clearError: clearModelListError,
+    getThinkingMetadata,
+  } = useModelCatalog({ apiSlug, apiType, modelListUrl, key, httpTimeout });
+
+  useLayoutEffect(() => {
     pendingOpenRouterResolutionRef.current = false;
-  }, [modelListUrl, key]);
+  }, [apiSlug, apiType, modelListUrl, key]);
 
   const thinkingCapability =
     apiType === OPT_TRANS_OPENROUTER
@@ -776,56 +761,13 @@ function LegacyApiFields({
     return "";
   }, [i18n, modelListError, modelListStatus]);
 
-  const handleLoadModelList = useCallback(async () => {
+  const handleLoadModelList = useCallback(() => {
     if (apiType === OPT_TRANS_OPENROUTER && thinkingMode !== "auto") {
       // The model catalog includes OpenRouter capabilities used for normalization.
       pendingOpenRouterResolutionRef.current = true;
     }
-    const requestKey = `${apiSlug}|${modelListUrl}|${key}`;
-    if (
-      !modelListUrl?.trim() ||
-      !key?.trim() ||
-      requestedModelListKeyRef.current === requestKey ||
-      modelListStatus === "loading"
-    ) {
-      return;
-    }
-
-    requestedModelListKeyRef.current = requestKey;
-    setModelListStatus("loading");
-    setModelListError("");
-
-    try {
-      const catalog = await fetchModelCatalog({
-        apiType,
-        modelListUrl,
-        key,
-        httpTimeout,
-      });
-      // Ignore stale successes after the URL or key changes.
-      if (requestedModelListKeyRef.current !== requestKey) return;
-      const nextModelOptions = catalog.models;
-      setModelOptions(nextModelOptions);
-      modelThinkingCapabilitiesRef.current = catalog.thinkingCapabilities;
-      setModelThinkingCapabilities(catalog.thinkingCapabilities);
-      setModelListStatus(nextModelOptions.length > 0 ? "success" : "empty");
-    } catch (err) {
-      // Ignore stale failures after the URL or key changes.
-      if (requestedModelListKeyRef.current !== requestKey) return;
-      requestedModelListKeyRef.current = "";
-      pendingOpenRouterResolutionRef.current = false;
-      setModelListStatus("error");
-      setModelListError(err?.message || String(err));
-    }
-  }, [
-    apiSlug,
-    apiType,
-    httpTimeout,
-    key,
-    modelListStatus,
-    modelListUrl,
-    thinkingMode,
-  ]);
+    return loadModelList();
+  }, [apiType, thinkingMode, loadModelList]);
 
   useEffect(() => {
     if (

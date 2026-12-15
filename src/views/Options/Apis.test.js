@@ -5,6 +5,7 @@ import Apis from "./Apis";
 import { SettingsSearchContext } from "./SettingsSearchTarget";
 import {
   DEFAULT_API_LIST,
+  OPT_TRANS_APIMART,
   OPT_TRANS_BUILTINAI,
   GEMINI_INTERACTIONS_URL,
   OPT_TRANS_OPENAI,
@@ -1475,6 +1476,34 @@ describe("Apis model list", () => {
     view.unmount();
   });
 
+  test("drops remote options on key change without changing the model or presets", async () => {
+    fetchModelCatalog.mockResolvedValueOnce({
+      models: ["private-model"],
+      thinkingCapabilities: {},
+    });
+    const api = createApi({
+      apiType: OPT_TRANS_APIMART,
+      enabledCapabilities: ["translate"],
+      model: "manual-model",
+    });
+    const view = await renderApis(api);
+    try {
+      const modelInput = getInput(view.container, "model");
+      const presets = modelInput.dataset.options;
+      expect(presets).toBeTruthy();
+      await act(async () => Simulate.focus(modelInput));
+      expect(modelInput.dataset.options).toContain("private-model");
+
+      await view.rerender([{ ...api, key: "other-key" }]);
+      const current = getInput(view.container, "model");
+      expect(current.dataset.options).toBe(presets);
+      expect(current.value).toBe("manual-model");
+      expect(fetchModelCatalog).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+    }
+  });
+
   test("resets model list error when url or key changes", async () => {
     fetchModelCatalog.mockRejectedValue(new Error("network failed"));
     const view = await renderApis();
@@ -2575,11 +2604,9 @@ describe("Apis static thinking normalization", () => {
       expect(
         getInput(view.container, "thinkingMode").getAttribute("aria-invalid")
       ).not.toBe("true");
-      if (thinkingMode === "disabled") {
-        expect(view.container.textContent).toContain(
-          "gemini_thinking_minimum_helper"
-        );
-      }
+      expect(
+        view.container.textContent.includes("gemini_thinking_minimum_helper")
+      ).toBe(thinkingMode === "disabled");
       await act(async () => {
         Simulate.click(
           Array.from(view.container.querySelectorAll("button")).find(
