@@ -1,3 +1,5 @@
+import { ICON_COLOR_PRESETS } from "../../styles/m3";
+
 // Index labels instead of mounted pages: advanced controls and other routes may
 // not exist in the DOM yet. Never include user-entered values or credentials.
 export const SETTINGS_SEARCH_KEYS = {
@@ -311,6 +313,10 @@ const OPTION_KEYS = {
     "settings_icon_saturation_soft",
     "settings_icon_saturation_balanced",
     "settings_icon_saturation_vivid",
+    ...ICON_COLOR_PRESETS.flatMap(({ id }) => [
+      `settings_icon_preset_${id}_light`,
+      `settings_icon_preset_${id}_dark`,
+    ]),
   ],
   context_menus: [
     "hide_context_menus",

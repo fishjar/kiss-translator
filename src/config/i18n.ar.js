@@ -108,6 +108,8 @@ export const AR_I18N = {
   settings_icon_preset_jade_light: `أخضر يشمي`,
   settings_icon_preset_lake_dark: `أزرق بحيري خافت`,
   settings_icon_preset_lake_light: `أزرق بحيري داكن`,
+  settings_icon_preset_kiss_dark: `أزرق KISS`,
+  settings_icon_preset_kiss_light: `أزرق KISS`,
   settings_icon_preset_blue_dark: `أزرق سماوي`,
   settings_icon_preset_blue_light: `أزرق بحري`,
   settings_icon_preset_lavender_dark: `لافندر`,

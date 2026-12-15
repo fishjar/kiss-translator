@@ -22,7 +22,8 @@ const NARROW_OPTIONS_MAIN_STYLES = String.raw`
   .kt-settings-color-options .kt-settings-segmented > button { padding-inline: 4px; }
   .kt-settings-color-options .kt-settings-segmented__label { gap: 4px; }
   .kt-settings-icon-presets { gap: 6px; }
-  .kt-settings-preset-chip { padding-inline: 6px; }
+  /* Fit three presets per row with room for gaps and wider translations. */
+  .kt-settings-preset-chip { flex: 1 0 25%; justify-content: center; padding-inline: 6px; }
   .kt-settings-row--inline .kt-settings-row__control { width: 100%; flex-wrap: wrap; row-gap: 10px; }
   .kt-settings-row--inline .icon-style-control { flex-wrap: wrap; row-gap: 10px; width: 100%; }
   .kt-settings-segmented--trigger { grid-template-columns: repeat(2, minmax(0, 1fr)); display: grid; border-radius: 12px; }
@@ -273,7 +274,7 @@ button.kt-options-nav__link { width: 100%; border: none; background: transparent
 .kt-settings-color-options .kt-settings-segmented { width: fit-content; max-width: 100%; }
 .kt-settings-color-options .kt-settings-segmented__label { display: inline-flex; align-items: center; gap: 6px; white-space: normal; }
 .kt-settings-icon-presets { display: flex; flex-wrap: wrap; gap: 8px; }
-.kt-settings-preset-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--kt-linev) 72%, transparent); border-radius: 10px; background: var(--kt-sf2); color: var(--kt-on); font: inherit; white-space: nowrap; cursor: pointer; transition: background-color .15s ease, border-color .15s ease, transform .15s ease; }
+.kt-settings-preset-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 8px; border: 1px solid color-mix(in srgb, var(--kt-linev) 72%, transparent); border-radius: 10px; background: var(--kt-sf2); color: var(--kt-on); font: inherit; white-space: nowrap; cursor: pointer; transition: background-color .15s ease, border-color .15s ease, transform .15s ease; }
 .kt-settings-preset-chip:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--kt-pri); }
 .kt-settings-preset-chip[aria-pressed="true"] { border-color: var(--kt-onsecc); background: var(--kt-secc); color: var(--kt-onsecc); }
 /* forced-colors 域 UA 丢弃上方 box-shadow 环并接管自定义底色/描边：焦点与选中

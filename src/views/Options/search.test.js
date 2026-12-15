@@ -85,6 +85,8 @@ test.each([
   ["API KEY", "apis", "api_key"],
   ["深色", "appearance", "settings_appearance_mode"],
   ["饱和度", "appearance", "settings_icon_color"],
+  ["简约蓝", "appearance", "settings_icon_color"],
+  ["KISS Blue", "appearance", "settings_icon_color", "en"],
   ["Vivid", "appearance", "settings_icon_color", "en"],
   ["快捷切换样式", "appearance", "settings_style_cycle"],
   ["DARK", "appearance", "settings_appearance_mode", "en"],

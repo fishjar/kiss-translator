@@ -21,9 +21,6 @@ describe("State.js switch accent pinning (literal ≡ domain theme primary)", ()
   });
 
   test("light ring tracks the domain theme primary and dark ring keeps the literal fallback", () => {
-    // 浅档焦点环走主题主色引用（iconColor 桥接后随 accent 联动）；暗档保留
-    // 定型字面量回退——默认 accent 色相（DEFAULT_ICON_COLOR #90b2ba，teal 系）
-    // 不等于暗色焦点环定型色 #A8C7FA，且对比度闸按 #A8C7FA 钉死。
     expect(source).toMatch(/3px solid \$\{theme\.palette\.primary\.main\}/);
     expect(source).toMatch(
       /3px solid \$\{\s*context\.iconColor\s*\?\s*accentColors\.primary\s*:\s*"#A8C7FA"/

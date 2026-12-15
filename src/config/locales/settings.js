@@ -1,3 +1,14 @@
+const KISS_BLUE_LABEL = {
+  zh: "简约蓝",
+  en: "KISS Blue",
+  zh_TW: "簡約藍",
+  ja: "シンプルブルー",
+  ko: "심플 블루",
+  tr: "KISS mavisi",
+  vi: "Xanh KISS",
+  ru: "Синий KISS",
+};
+
 export const SETTINGS_I18N = {
   tranbox_font_size: {
     zh: "阅读字号",
@@ -297,6 +308,8 @@ export const SETTINGS_I18N = {
     vi: "Xanh mực",
     ru: "Чернильно-синий",
   },
+  settings_icon_preset_kiss_dark: { ...KISS_BLUE_LABEL },
+  settings_icon_preset_kiss_light: { ...KISS_BLUE_LABEL },
   settings_icon_preset_blue_dark: {
     zh: "晴空蓝",
     en: "Sky blue",

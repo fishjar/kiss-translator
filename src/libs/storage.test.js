@@ -31,6 +31,7 @@ const {
   OPT_TRANS_OPENAI,
   OPT_TRANS_TENCENT,
 } = require("../config");
+const { DEFAULT_ICON_COLOR } = require("../styles/m3");
 const {
   getSettingWithDefault,
   normalizeStoredSetting,
@@ -1045,7 +1046,7 @@ describe("stored icon appearance normalization", () => {
       version: CURRENT_SETTINGS_VERSION,
     });
     expect(normalized.iconStyle).toBe("lucide");
-    expect(normalized.iconColor).toBe("#90b2ba");
+    expect(normalized.iconColor).toBe(DEFAULT_ICON_COLOR);
   });
 
   test("invalid iconStyle and iconColor values fall back to the lucide defaults", () => {
@@ -1055,7 +1056,7 @@ describe("stored icon appearance normalization", () => {
       iconColor: "nope",
     });
     expect(normalized.iconStyle).toBe("lucide");
-    expect(normalized.iconColor).toBe("#90b2ba");
+    expect(normalized.iconColor).toBe(DEFAULT_ICON_COLOR);
   });
 
   test("legacy stored md3 migrates to the lucide default", () => {
@@ -1066,7 +1067,7 @@ describe("stored icon appearance normalization", () => {
     expect(normalized.iconStyle).toBe("lucide");
   });
 
-  test("a valid mui style is kept and hex colors are canonicalized", () => {
+  test("keeps the previous lake blue default and canonicalizes its hex", () => {
     const normalized = normalizeStoredSetting({
       version: CURRENT_SETTINGS_VERSION,
       iconStyle: "mui",
@@ -1087,7 +1088,7 @@ describe("stored icon appearance normalization", () => {
     );
     const setting = await getSettingWithDefault();
     expect(setting.iconStyle).toBe("lucide");
-    expect(setting.iconColor).toBe("#90b2ba");
+    expect(setting.iconColor).toBe(DEFAULT_ICON_COLOR);
   });
 
   test("a null stored setting resolves to the lucide defaults", () => {

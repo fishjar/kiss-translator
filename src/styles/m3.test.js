@@ -3,6 +3,7 @@ import {
   calculateAdaptiveIconColor,
   calculateAdaptivePrimaryFamily,
   createM3CssVariables,
+  DEFAULT_ICON_COLOR,
   FOCUS_SILENT_CSS,
   hexToHsl,
   hslToHex,
@@ -40,10 +41,8 @@ describe("M3 brand colors", () => {
   });
 
   test("generates CSS variables from the same resolved token object", () => {
-    // primary 与 accent 两族 12 键由用户色相家族覆盖（缺省 iconColor 回落
-    // 默认 hue 191.4）；brand 通道的 primary/secondaryContainer 均被派生
-    // 家族遮蔽，仅剩语义色等键直通 CSS 变量。
-    const colors = resolveM3Colors("dark", "cyan");
+    // Pin the original lake palette to verify that stored hues override the brand.
+    const colors = resolveM3Colors("dark", "cyan", "#90b2ba");
     expect(createM3CssVariables(colors)).toEqual(
       expect.objectContaining({
         "--kt-secc": "#384143",
@@ -458,33 +457,42 @@ describe("icon style keys and icon color palette", () => {
     expect(resolveIconColorHex("#90b2ba")).toBe("#90b2ba");
     expect(resolveIconColorHex(" #90B2BA ")).toBe("#90b2ba");
     expect(resolveIconColorHex("#123abc")).toBe("#123abc");
-    expect(resolveIconColorHex("nope")).toBe("#90b2ba");
-    expect(resolveIconColorHex("#fff")).toBe("#90b2ba");
-    expect(resolveIconColorHex(undefined)).toBe("#90b2ba");
+    expect(resolveIconColorHex("nope")).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex("#fff")).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex(undefined)).toBe(DEFAULT_ICON_COLOR);
     // 非字符串类型一律回落默认色（类型守卫回归锁）：数字、对象、null
     // 不进正则校验即回落，不抛错也不产生伪 hex。
-    expect(resolveIconColorHex(null)).toBe("#90b2ba");
-    expect(resolveIconColorHex(123456)).toBe("#90b2ba");
-    expect(resolveIconColorHex({ hex: "#00ff00" })).toBe("#90b2ba");
-    expect(resolveIconColorHex(["#00ff00"])).toBe("#90b2ba");
-    expect(resolveIconColorHex(true)).toBe("#90b2ba");
+    expect(resolveIconColorHex(null)).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex(123456)).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex({ hex: "#00ff00" })).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex(["#00ff00"])).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex(true)).toBe(DEFAULT_ICON_COLOR);
   });
 
   test("achromatic hex falls back to the default color instead of reading as red hue", () => {
     // hexToHsl 对 r=g=b 恒返回 h=0；若原样接受，下游只取色相的消费方
     //（自适应强调色、滑轨反解）会把黑白灰读成红色相。
-    expect(resolveIconColorHex("#808080")).toBe("#90b2ba");
-    expect(resolveIconColorHex("#FFFFFF")).toBe("#90b2ba");
-    expect(resolveIconColorHex("#000000")).toBe("#90b2ba");
+    expect(resolveIconColorHex("#808080")).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex("#FFFFFF")).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex("#000000")).toBe(DEFAULT_ICON_COLOR);
     expect(hexToHsl(resolveIconColorHex("#808080")).h).not.toBe(0);
     // 格式校验与彩度非零的合法值处理不变。
     expect(resolveIconColorHex("#00ff00")).toBe("#00ff00");
     expect(resolveIconColorHex("#90b2ba")).toBe("#90b2ba");
-    expect(resolveIconColorHex("#12345")).toBe("#90b2ba");
+    expect(resolveIconColorHex("#12345")).toBe(DEFAULT_ICON_COLOR);
   });
 });
 
 describe("morandi icon hue ring color math", () => {
+  test("KISS Blue defaults to the logo hue on the soft ring", () => {
+    const preset = ICON_COLOR_PRESETS.find(({ id }) => id === "kiss");
+    const { hue, level } = resolveIconColorSettings(DEFAULT_ICON_COLOR);
+    expect(preset.darkHex).toBe(DEFAULT_ICON_COLOR);
+    expect(level.id).toBe("soft");
+    expect(Math.abs(hue - hexToHsl("#209cee").h)).toBeLessThan(0.5);
+    expect(resolveIconColor(DEFAULT_ICON_COLOR, "light")).toBe(preset.lightHex);
+  });
+
   test("ICON_COLOR_PRESETS canonical ring hexes reproduce the morandi ring", () => {
     for (const preset of ICON_COLOR_PRESETS) {
       expect(hslToHex(preset.hue, 23.3, 64.7)).toBe(preset.darkHex);
@@ -531,9 +539,8 @@ describe("morandi icon hue ring color math", () => {
     expect(resolveIconColor("#ba9090", "light")).toBe("#723b3b");
     expect(resolveIconColor("#90b2ba", "dark")).toBe("#a5bfc5");
     expect(resolveIconColor("  #90B2BA  ", "light")).toBe("#3b6872");
-    // 非法/缺省回落默认（默认 hue 191.4 的模式自适应色）。
-    expect(resolveIconColor(undefined, "dark")).toBe("#a5bfc5");
-    expect(resolveIconColor("nope", "light")).toBe("#3b6872");
+    expect(resolveIconColor(undefined, "dark")).toBe("#a5b8c5");
+    expect(resolveIconColor("nope", "light")).toBe("#3b5c72");
   });
 });
 
@@ -763,7 +770,6 @@ describe("adaptive accent families theming", () => {
   });
 
   test("unwritten snapshot falls back to the default icon color hue", () => {
-    // 缺省/非法输入单点收敛默认 hue 191.4（快照未写入窗口的守门断言）。
     expect(resolveM3Colors("dark").secondaryContainer).toBe(
       calculateAdaptiveAccentFamilies(
         hexToHsl(resolveIconColorHex(undefined)).h,

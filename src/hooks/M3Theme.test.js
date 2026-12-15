@@ -26,6 +26,7 @@ import {
 import {
   calculateAdaptiveAccentFamilies,
   calculateAdaptivePrimaryFamily,
+  DEFAULT_ICON_COLOR,
   M3_FONT_FAMILY,
   resolveIconColor,
   resolveM3Colors,
@@ -47,6 +48,8 @@ jest.mock("./SystemColorScheme", () => ({
   useSystemDarkPreference: () => true,
 }));
 
+const defaultDark = resolveM3Colors("dark", "blue", DEFAULT_ICON_COLOR);
+
 test("scopes the resolved Material 3 palette to its root", () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -67,7 +70,9 @@ test("scopes the resolved Material 3 palette to its root", () => {
 
   const themeRoot = container.querySelector(".kt-m3-root");
   expect(themeRoot.dataset.theme).toBe("dark");
-  expect(themeRoot.style.getPropertyValue("--kt-pri")).toBe("#a5bfc5");
+  expect(themeRoot.style.getPropertyValue("--kt-pri")).toBe(
+    defaultDark.primary
+  );
   expect(themeRoot.querySelector("style").textContent).toContain(
     "@keyframes kt-m3-pop"
   );
@@ -147,9 +152,8 @@ test("scopes the resolved Material 3 palette to its root", () => {
   expect(
     capturedTheme.components.MuiTab.styleOverrides.root["&.Mui-selected"]
   ).toEqual({
-    backgroundColor: calculateAdaptiveAccentFamilies(191.4, "dark")
-      .secondaryContainer,
-    color: calculateAdaptiveAccentFamilies(191.4, "dark").onSecondaryContainer,
+    backgroundColor: defaultDark.secondaryContainer,
+    color: defaultDark.onSecondaryContainer,
     fontWeight: 650,
   });
   // 选中且聚焦的内嵌焦点环落在 secondaryContainer 选中背景上，必须改用
@@ -159,9 +163,7 @@ test("scopes the resolved Material 3 palette to its root", () => {
       "&&.Mui-selected:focus-visible"
     ]
   ).toMatchObject({
-    boxShadow: `inset 0 0 0 3px ${
-      calculateAdaptiveAccentFamilies(191.4, "dark").onSecondaryContainer
-    }`,
+    boxShadow: `inset 0 0 0 3px ${defaultDark.onSecondaryContainer}`,
   });
   // 弹窗选中 Tab 背景为表面色（styles.js 的 --kt-sf0），选中+聚焦环必须改用 primary 才可见。
   expect(
@@ -169,9 +171,7 @@ test("scopes the resolved Material 3 palette to its root", () => {
       ".kt-popup-tabs &&.Mui-selected:focus-visible"
     ]
   ).toMatchObject({
-    boxShadow: `inset 0 0 0 3px ${
-      calculateAdaptivePrimaryFamily(191.4, "dark").primary
-    }`,
+    boxShadow: `inset 0 0 0 3px ${defaultDark.primary}`,
   });
   const menuItemRoot = capturedTheme.components.MuiMenuItem.styleOverrides.root;
   expect(menuItemRoot).toMatchObject({
@@ -182,10 +182,9 @@ test("scopes the resolved Material 3 palette to its root", () => {
   // 几何锁（规范菜单度量）：行圆角 4dp，选中底色/染层/焦点环跟随行盒圆角。
   expect(menuItemRoot.borderRadius).toBe(4);
   // 选中态走 secondary-container 族底色，文字色 onSecondaryContainer。
-  const accent = calculateAdaptiveAccentFamilies(191.4, "dark");
   expect(menuItemRoot["&.Mui-selected"]).toEqual({
-    backgroundColor: accent.secondaryContainer,
-    color: accent.onSecondaryContainer,
+    backgroundColor: defaultDark.secondaryContainer,
+    color: defaultDark.onSecondaryContainer,
   });
   // 勾槽 ::before 整体退役，基槽不再绘制勾号。
   expect(menuItemRoot["&.Mui-selected::before"]).toBeUndefined();
@@ -193,7 +192,7 @@ test("scopes the resolved Material 3 palette to its root", () => {
   // 在 secondaryContainer 底色上合成 8% State Layer（底色不丢，不整段替换）；
   // 悬停前景换 onSurface 承担对比度修复（State Layer 口径不变）。
   expect(menuItemRoot["&.Mui-selected:hover"]).toEqual({
-    backgroundColor: `color-mix(in srgb, ${accent.secondaryContainer} 92%, currentColor 8%)`,
+    backgroundColor: `color-mix(in srgb, ${defaultDark.secondaryContainer} 92%, currentColor 8%)`,
     color: resolveM3Colors("dark").onSurface,
   });
   expect(menuItemRoot["&:hover"]).toEqual({
@@ -273,7 +272,7 @@ test("scopes the resolved Material 3 palette to its root", () => {
   expect(menuItemRoot["&&.Mui-selected:focus-visible"]).toEqual({
     outline: "none",
     boxShadow: `inset 0 0 0 3px ${capturedTheme.palette.primary.main}`,
-    backgroundColor: accent.secondaryContainer,
+    backgroundColor: defaultDark.secondaryContainer,
   });
   // 对比度契约锁：onSecondaryContainer 文字对 secondaryContainer 底色的
   // 对比度在深浅两域的连续 hue 扫描下必须 ≥4.5:1（AA，普通字号）。
@@ -341,8 +340,7 @@ test("scopes the resolved Material 3 palette to its root", () => {
   const primaryIconButton = iconButtonRoot({
     ownerState: { color: "primary" },
   });
-  // 默认 hue 191.4 深色对冲公式自适应色（calculateAdaptiveIconColor(191.4, "dark") 契约推导，基准 69）。
-  expect(defaultIconButton.color).toBe("#a5bfc5");
+  expect(defaultIconButton.color).toBe(defaultDark.icon);
   expect(defaultIconButton["&:hover"].backgroundColor).toBe("#282A2C");
   expect(
     defaultIconButton["&:hover"]["@media (hover: none)"].backgroundColor
@@ -381,8 +379,8 @@ test("scopes the resolved Material 3 palette to its root", () => {
     ]
   ).toMatchObject({
     // 选中态统一 secondary-container 弱形态（与 MenuItem/Tab 同口径）。
-    backgroundColor: accent.secondaryContainer,
-    color: accent.onSecondaryContainer,
+    backgroundColor: defaultDark.secondaryContainer,
+    color: defaultDark.onSecondaryContainer,
   });
   expect(
     capturedTheme.components.MuiToggleButton.styleOverrides.root[
@@ -391,7 +389,7 @@ test("scopes the resolved Material 3 palette to its root", () => {
   ).toEqual({
     // 悬停前景换 onSurface（与 MenuItem 同改）：合成底对
     // onSecondaryContainer 在暗色域部分色相跌破 4.5。
-    backgroundColor: `color-mix(in srgb, ${accent.secondaryContainer} 92%, currentColor 8%)`,
+    backgroundColor: `color-mix(in srgb, ${defaultDark.secondaryContainer} 92%, currentColor 8%)`,
     color: resolveM3Colors("dark").onSurface,
   });
   expect(
@@ -399,7 +397,7 @@ test("scopes the resolved Material 3 palette to its root", () => {
       "&&.Mui-selected:focus-visible"
     ]
   ).toMatchObject({
-    boxShadow: `inset 0 0 0 3px ${accent.onSecondaryContainer}`,
+    boxShadow: `inset 0 0 0 3px ${defaultDark.onSecondaryContainer}`,
   });
   // forced-colors（HC）域兜底：同 Tab 口径，统一一套描边，不按变体分色。
   expect(
@@ -448,12 +446,12 @@ test("scopes the resolved Material 3 palette to its root", () => {
     capturedTheme.components.MuiListItemButton.styleOverrides.root[
       "&&.Mui-selected:focus-visible"
     ].boxShadow
-  ).toBe(`inset 0 0 0 3px ${accent.onSecondaryContainer}`);
+  ).toBe(`inset 0 0 0 3px ${defaultDark.onSecondaryContainer}`);
   expect(
     capturedTheme.components.MuiListItemButton.styleOverrides.root[
       "&&.Mui-selected:focus-visible"
     ].backgroundColor
-  ).toBe(accent.secondaryContainer);
+  ).toBe(defaultDark.secondaryContainer);
   expect(
     capturedTheme.components.MuiAccordionSummary.styleOverrides.root[
       "&&:focus-visible"
@@ -474,12 +472,12 @@ test("scopes the resolved Material 3 palette to its root", () => {
   expect(
     capturedTheme.components.MuiLoadingButton.styleOverrides.loadingIndicator
       .color
-  ).toBe("#a5bfc5");
+  ).toBe(defaultDark.icon);
   // Portal 场景（MuiMenu/MuiDialog 挂 body，脱离 .kt-m3-root 的 CSS 变量
   // 作用域）下列表项图标色必须是主题实值：var(--kt-icon) 在 Portal 内
   // 不可达会回落继承色，故 styleOverrides 必须内联解析后的 icon 色。
   expect(capturedTheme.components.MuiListItemIcon.styleOverrides.root).toEqual({
-    color: "#a5bfc5",
+    color: defaultDark.icon,
   });
   expect(
     capturedTheme.components.MuiDialog.styleOverrides.paper.borderRadius
@@ -495,15 +493,14 @@ test("scopes the resolved Material 3 palette to its root", () => {
       "@media (prefers-reduced-motion: reduce)"
     ].transitionDuration
   ).toBe("0.01ms !important");
-  // rgb(165, 191, 197) 即 #a5bfc5 的 getComputedStyle 序列化形态（默认 hue 191.4 深色对冲公式自适应，基准 69，契约推导）。
   expect(
     getComputedStyle(container.querySelector('[aria-label="default icon"]'))
       .color
-  ).toBe("rgb(165, 191, 197)");
+  ).toBe("rgb(165, 184, 197)");
   expect(
     getComputedStyle(container.querySelector('[aria-label="primary icon"]'))
       .color
-  ).toBe("rgb(165, 191, 197)");
+  ).toBe("rgb(165, 184, 197)");
 
   act(() => root.unmount());
   container.remove();
@@ -642,7 +639,7 @@ test("theme primary family follows the icon color snapshot", () => {
       resolveM3Colors("dark", "blue").primary
     );
   } finally {
-    act(() => setIconColorSnapshot("#90b2ba"));
+    act(() => setIconColorSnapshot(DEFAULT_ICON_COLOR));
     act(() => root.unmount());
     container.remove();
   }
@@ -740,7 +737,7 @@ describe("lucide builtin icon contracts", () => {
 
   afterEach(() => {
     setIconStyleSnapshot("lucide");
-    setIconColorSnapshot("#90b2ba");
+    setIconColorSnapshot(DEFAULT_ICON_COLOR);
   });
 
   test("injects lucide Select arrow, Chip deleteIcon, Autocomplete popupIcon and rounds CircularProgress", () => {
@@ -781,7 +778,7 @@ describe("lucide builtin icon contracts", () => {
     ).toBe("round");
     expect(
       container.querySelector(".kt-m3-root").style.getPropertyValue("--kt-icon")
-    ).toBe("#a5bfc5");
+    ).toBe(defaultDark.icon);
     unmount();
   });
 
@@ -843,10 +840,9 @@ describe("lucide builtin icon contracts", () => {
     expect(resolveIconColor("#a590ba", "light")).toBe("#573b72");
     // 任意合法 6 位 Hex 透传（normalize 后按色相映射）。
     expect(resolveIconColor("  #90B2BA  ", "light")).toBe("#3b6872");
-    // 非法/缺省回落默认（默认 hue 191.4 的模式自适应色）。
-    expect(resolveIconColor("#ABC", "dark")).toBe("#a5bfc5");
-    expect(resolveIconColor(undefined, "light")).toBe("#3b6872");
-    expect(resolveIconColor("nope", "dark")).toBe("#a5bfc5");
+    expect(resolveIconColor("#ABC", "dark")).toBe(defaultDark.icon);
+    expect(resolveIconColor(undefined, "light")).toBe("#3b5c72");
+    expect(resolveIconColor("nope", "dark")).toBe(defaultDark.icon);
   });
 
   test("palette primary and contrastText follow the adaptive primary family", () => {
@@ -864,7 +860,6 @@ describe("lucide builtin icon contracts", () => {
     // 既有用例全部挂载前设置快照；本用例补挂载后
     // setIconStyleSnapshot/setIconColorSnapshot 的订阅响应缺口——M3Theme 内部
     // useSyncExternalStore 须实时响应快照变化。
-    // 初始快照（afterEach 已重置）为 lucide + #90b2ba，渲染后断言基准值。
     const { container, unmount } = renderThemed(
       <MuiAlert severity="info">probe</MuiAlert>
     );
@@ -873,7 +868,7 @@ describe("lucide builtin icon contracts", () => {
     ).toBeTruthy();
     expect(
       container.querySelector(".kt-m3-root").style.getPropertyValue("--kt-icon")
-    ).toBe("#a5bfc5");
+    ).toBe(defaultDark.icon);
     // 切到 mui：图标注入被清空；iconMapping 应被删除。
     act(() => setIconStyleSnapshot("mui"));
     expect(
@@ -889,7 +884,7 @@ describe("lucide builtin icon contracts", () => {
     ).toBeTruthy();
     expect(
       container.querySelector(".kt-m3-root").style.getPropertyValue("--kt-icon")
-    ).not.toBe("#a5bfc5");
+    ).not.toBe(defaultDark.icon);
     unmount();
   });
 

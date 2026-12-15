@@ -1,7 +1,7 @@
 /* eslint-disable testing-library/no-container, testing-library/no-unnecessary-act */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { setIconColorSnapshot } from "../styles/m3";
+import { DEFAULT_ICON_COLOR, setIconColorSnapshot } from "../styles/m3";
 import { useIconAccent } from "./useIconAccent";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -34,7 +34,7 @@ describe("useIconAccent", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
-    setIconColorSnapshot("#90b2ba");
+    setIconColorSnapshot(DEFAULT_ICON_COLOR);
   });
 
   test("returns the light primary family for the snapshot hue", () => {

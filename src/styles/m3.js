@@ -93,6 +93,14 @@ export const M3_BRAND_COLORS = {
   },
 };
 
+export const ICON_RING_S = 23.3;
+export const ICON_RING_L = 64.7;
+
+// Sampled from the toolbar icons (logo16/32.png) and the in-app Logo.
+// Snap once to the soft ring so all three levels share the same stored hue.
+const KISS_BLUE = encodeIconColor(hexToHsl("#209cee").h, ICON_RING_S);
+export const DEFAULT_ICON_COLOR = KISS_BLUE;
+
 // Presets select a hue at the current saturation. The reference hex values
 // describe the original soft palette, independent of the active level.
 export const ICON_COLOR_PRESETS = [
@@ -137,6 +145,14 @@ export const ICON_COLOR_PRESETS = [
     lightHex: "#3b6872",
   },
   {
+    id: "kiss",
+    hue: hexToHsl(KISS_BLUE).h,
+    darkName: "简约蓝",
+    lightName: "简约蓝",
+    darkHex: KISS_BLUE,
+    lightHex: "#3b5c72",
+  },
+  {
     id: "blue",
     hue: 220,
     darkName: "晴空蓝",
@@ -164,8 +180,6 @@ export const ICON_COLOR_PRESETS = [
 
 // Keep the existing theme-independent hex format. Multiples of the original
 // chroma preserve every soft hue on the finer 8-bit grids (42, 84, 126 steps).
-export const ICON_RING_S = 23.3;
-export const ICON_RING_L = 64.7;
 export const ICON_SATURATION_LEVELS = [
   { id: "soft", storage: ICON_RING_S, strength: 0 },
   { id: "balanced", storage: ICON_RING_S * 2, strength: 0.5 },
@@ -248,7 +262,6 @@ export function calculateAdaptiveIconColor(hue, theme = "dark", strength = 0) {
     primaryLightness(h, light ? "light" : "dark", strength)
   );
 }
-export const DEFAULT_ICON_COLOR = "#90b2ba";
 
 let iconColorSnapshot = DEFAULT_ICON_COLOR;
 const iconColorListeners = new Set();

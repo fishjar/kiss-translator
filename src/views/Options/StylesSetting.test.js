@@ -10,6 +10,7 @@ import StylesSetting, {
 } from "./StylesSetting";
 import { TEXTAREA_GRIP_STYLE_KEYS } from "../../config/textareaGripStyles";
 import {
+  DEFAULT_ICON_COLOR,
   ICON_COLOR_PRESETS,
   hslToHex,
   ICON_RING_S,
@@ -571,16 +572,38 @@ describe("StylesSetting icon color hue entry", () => {
     delete mockSetting.iconColor;
   });
 
-  // 护栏：滑轨读数确由 setting.iconColor 经 resolveIconHue 反解，而非回落
-  // store/默认。既有 mockSetting 无 iconColor 键（undefined → 归一 #90b2ba
-  // → 191.4°）；置非默认 #ba9090（hue 0），数据源若被误改即可判别。
+  test("selects KISS Blue by default and restores it after switching levels", () => {
+    const view = renderStylesSetting();
+    const row = view.container.querySelector(".kt-settings-icon-color");
+    const selected = () =>
+      row.querySelectorAll('.kt-settings-preset-chip[aria-pressed="true"]');
+    try {
+      expect(selected()).toHaveLength(1);
+      expect(selected()[0].textContent).toBe("settings_icon_preset_kiss_light");
+      expect(row.textContent).toContain("204.3°");
+      const levels = row.querySelectorAll('[role="radio"]');
+      for (const index of [1, 2, 0]) {
+        act(() => levels[index].click());
+        view.rerender();
+        expect(selected()).toHaveLength(1);
+        expect(selected()[0].textContent).toBe(
+          "settings_icon_preset_kiss_light"
+        );
+        expect(row.textContent).toContain("204.3°");
+      }
+      expect(mockSetting.iconColor).toBe(DEFAULT_ICON_COLOR);
+    } finally {
+      view.cleanup();
+    }
+  });
+
   test("derives the slider hue from setting.iconColor via the shared resolver", () => {
     mockSetting.iconColor = "#ba9090";
     const view = renderStylesSetting();
     const row = view.container.querySelector(".kt-settings-icon-color");
     expect(row).not.toBeNull();
     expect(row.textContent).toContain("0.0°");
-    expect(row.textContent).not.toContain("191.4°");
+    expect(row.textContent).not.toContain("204.3°");
     view.cleanup();
   });
 
@@ -613,8 +636,8 @@ describe("StylesSetting icon color hue entry", () => {
       );
 
       const presets = [...row.querySelectorAll(".kt-settings-preset-chip")];
-      expect(presets).toHaveLength(8);
-      for (const id of ["jade", "blue"]) {
+      expect(presets).toHaveLength(9);
+      for (const id of ["jade", "kiss", "blue"]) {
         const chip = presets.find((item) => item.textContent.includes(id));
         click(chip);
         expect(selected()).toBe(chip);
