@@ -1,4 +1,6 @@
 import { apiTranslate } from "./index";
+import { handleTranslate } from "./trans";
+import { putHttpCachePolyfill } from "../libs/cache";
 import { withBuiltinProvider } from "../builtin-plugins";
 import { DEFAULT_API_LIST, OPT_TRANS_OPENAI } from "../config";
 
@@ -8,10 +10,11 @@ jest.mock("query-string", () => ({
 jest.mock("../libs/fetch", () => ({}));
 jest.mock("../libs/storage", () => ({}));
 jest.mock("../libs/browser", () => ({}));
-jest.mock("./trans", () => ({}));
+jest.mock("./trans", () => ({ handleTranslate: jest.fn() }));
 jest.mock("../libs/cache", () => ({
   // Echo the lookup key as a cache hit so both signature layers run without a request.
   getHttpCachePolyfill: async (key) => ({ trText: key }),
+  putHttpCachePolyfill: jest.fn(),
 }));
 
 const baseApi = {
@@ -78,18 +81,52 @@ test("native providers ignore tone and terminology when the single template omit
   expect(keys.glossary).toBe(keys.original);
 });
 
+const externalApi = {
+  ...baseApi,
+  apiType: "Plugin",
+  provider: {
+    apiVersion: 1,
+    implementation: { kind: "declarative" },
+    capabilities: { translate: { outputModes: ["text"] } },
+  },
+};
+
 test("external providers keep tone and terminology in the key without matching placeholders", async () => {
-  const keys = await translationKeys({
-    ...baseApi,
-    apiType: "Plugin",
-    provider: {
-      apiVersion: 1,
-      implementation: { kind: "declarative" },
-      capabilities: { translate: { outputModes: ["text"] } },
-    },
-  });
+  const keys = await translationKeys(externalApi);
   expect(keys.tone).not.toBe(keys.original);
   expect(keys.aiTerms).not.toBe(keys.original);
   expect(keys.terminologySignature).not.toBe(keys.original);
   expect(keys.glossary).not.toBe(keys.original);
+});
+
+test("refresh preserves the plugin result for callbacks and caches normalized fields", async () => {
+  const onStreamChunk = jest.fn();
+  handleTranslate.mockImplementationOnce(async function* () {
+    yield { id: 0, result: ["translated", "zh_Hant"] };
+  });
+
+  const translation = await apiTranslate({
+    text: "source",
+    toLang: "zh-TW",
+    apiSetting: externalApi,
+    cacheMode: "refresh",
+    onStreamChunk,
+  });
+
+  expect(onStreamChunk).toHaveBeenCalledWith({
+    id: 0,
+    text: ["translated", "zh_Hant"],
+    isComplete: true,
+  });
+  expect(translation).toEqual({
+    trText: "translated",
+    srLang: "zh_Hant",
+    srCode: "zh-TW",
+    isSame: true,
+  });
+  expect(putHttpCachePolyfill).toHaveBeenCalledWith(
+    expect.any(String),
+    null,
+    translation
+  );
 });
