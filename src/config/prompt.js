@@ -22,12 +22,11 @@ import {
   defaultDictUserPrompt,
   defaultSubtitlePrompt,
   API_SPE_TYPES,
-  GEMINI_GENERATE_CONTENT_URL,
-  OPT_TRANS_GEMINI,
   DEFAULT_API_LIST,
   OPT_TRANS_SYSTEM_TTS,
   OPT_TRANS_LOCALAI,
 } from "./api";
+import { migrateGeminiUrlToV3 } from "./migrations/v3";
 import { normalizeApiCapabilities } from "./serviceSelection";
 import { supportsServiceFeature } from "../providers/features";
 import { withBuiltinProvider } from "../builtin-plugins";
@@ -1006,9 +1005,6 @@ export function migrateSettingPromptsToV2(setting = {}) {
   return nextSetting;
 }
 
-/**
- * 从Interactions API改回generateContent API的补救
- */
 export function migrateSettingToV3(setting = {}) {
   if (!setting || typeof setting !== "object") {
     return setting;
@@ -1023,24 +1019,7 @@ export function migrateSettingToV3(setting = {}) {
   }
 
   const transApis = Array.isArray(v2Setting.transApis)
-    ? v2Setting.transApis.map((apiSetting) => {
-        if (apiSetting?.apiType !== OPT_TRANS_GEMINI) {
-          return apiSetting;
-        }
-
-        const url = apiSetting.url || "";
-        if (
-          url.includes("generativelanguage.googleapis.com") &&
-          url.includes("interactions")
-        ) {
-          return {
-            ...apiSetting,
-            url: GEMINI_GENERATE_CONTENT_URL,
-          };
-        }
-
-        return apiSetting;
-      })
+    ? v2Setting.transApis.map(migrateGeminiUrlToV3)
     : v2Setting.transApis;
 
   return {
