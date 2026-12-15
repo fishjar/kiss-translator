@@ -108,6 +108,7 @@ import {
   createDocumentSession,
 } from "../../fileTranslation/documentSession";
 import { readEpubEntry } from "../../libs/epub/epubArchive";
+import { finishEpubChapterTranslation } from "../../libs/epub/epubChapterTranslationState";
 import {
   EPUB_DISK_CACHE_ENABLED,
   epubDiskCachePaths,
@@ -1865,24 +1866,25 @@ export default function FileTranslateView() {
     if (!connected || !epubBook || busy) return;
     const currentChapter = epubBook.spineItems[currentChapterIndex];
     if (!currentChapter) return;
+    const path = currentChapter.fullPath;
 
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
     const currentTaskId = ++taskIdRef.current;
+    const isCurrent = () => taskIdRef.current === currentTaskId;
+    const canUpdate = () =>
+      isCurrent() && controller.current === abort && !abort.signal.aborted;
     setBusy(true);
     setError("");
 
     setChapterStates((prev) => ({
       ...prev,
-      [currentChapter.fullPath]: {
-        ...(prev[currentChapter.fullPath] || {}),
-        status: "busy",
-      },
+      [path]: { ...prev[path], status: "busy" },
     }));
 
+    let completedResult;
     try {
-      if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
       const localContext = {
         kind: mode,
         cacheMode: ignoreCache ? "refresh" : undefined,
@@ -1890,35 +1892,29 @@ export default function FileTranslateView() {
       if (epubBook.archive) epubStore.current ||= createDocumentSession();
 
       const result = await translateEpubChapter(
-        currentChapter.fullPath,
+        path,
         epubBook.archive ? epubBook : epubBook.filesMap,
         scene,
         setting,
         abort.signal,
         (done, total, detail) => {
-          if (abort.signal.aborted || taskIdRef.current !== currentTaskId)
-            return;
+          if (!canUpdate()) return;
           setProgress([done, total]);
           if (detail?.partialBilingualHtml || detail?.partialTargetHtml) {
             setChapterStates((prev) => {
-              if (taskIdRef.current !== currentTaskId) return prev;
+              if (!isCurrent()) return prev;
+              const chapter = prev[path];
               return {
                 ...prev,
-                [currentChapter.fullPath]: {
-                  ...(prev[currentChapter.fullPath] || {}),
+                [path]: {
+                  ...chapter,
                   status: "busy",
                   bilingualHtml:
-                    detail.partialBilingualHtml ||
-                    prev[currentChapter.fullPath]?.bilingualHtml,
-                  targetHtml:
-                    detail.partialTargetHtml ||
-                    prev[currentChapter.fullPath]?.targetHtml,
+                    detail.partialBilingualHtml || chapter?.bilingualHtml,
+                  targetHtml: detail.partialTargetHtml || chapter?.targetHtml,
                   bilingualXhtml:
-                    detail.partialBilingualHtml ||
-                    prev[currentChapter.fullPath]?.bilingualXhtml,
-                  targetXhtml:
-                    detail.partialTargetHtml ||
-                    prev[currentChapter.fullPath]?.targetXhtml,
+                    detail.partialBilingualHtml || chapter?.bilingualXhtml,
+                  targetXhtml: detail.partialTargetHtml || chapter?.targetXhtml,
                 },
               };
             });
@@ -1928,53 +1924,27 @@ export default function FileTranslateView() {
         { compare: !epubBook.archive, store: epubStore.current }
       );
 
-      if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-      if (epubBook.archive) {
-        if (!result.parts)
-          await epubStore.current.put(currentChapter.fullPath, result);
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
+      if (!canUpdate()) return;
+      if (epubBook.archive && !result.parts) {
+        await epubStore.current.put(path, result);
+        if (!canUpdate()) return;
       }
-
-      setChapterStates((prev) => {
-        if (taskIdRef.current !== currentTaskId) return prev;
-        return {
-          ...prev,
-          [currentChapter.fullPath]: {
-            status: "done",
-            targetLang: scene.toLang,
-            ...(epubBook.archive
-              ? { stored: true }
-              : {
-                  sourceHtml: result.sourceHtml,
-                  targetHtml: result.targetHtml,
-                  bilingualHtml: result.bilingualHtml,
-                  targetXhtml: result.targetXhtml || result.targetHtml,
-                  bilingualXhtml: result.bilingualXhtml || result.bilingualHtml,
-                }),
-          },
-        };
-      });
+      completedResult = result;
     } catch (err) {
-      if (taskIdRef.current !== currentTaskId) return;
-      if (!abort.signal.aborted) {
-        setError(err?.message || String(err));
-      }
-      setChapterStates((prev) => {
-        if (taskIdRef.current !== currentTaskId) return prev;
-        const previousState = prev[currentChapter.fullPath];
-        if (previousState?.status === "done") {
-          return prev;
-        }
-        return {
-          ...prev,
-          [currentChapter.fullPath]: {
-            status: "idle",
-            sourceHtml: previousState?.sourceHtml || "",
-          },
-        };
-      });
+      if (canUpdate()) setError(err?.message || String(err));
     } finally {
-      if (taskIdRef.current === currentTaskId) {
+      // Cancellation can also resolve normally. Only the original task may
+      // settle its chapter, even if the next book uses the same path.
+      if (isCurrent()) {
+        setChapterStates((prev) =>
+          isCurrent()
+            ? finishEpubChapterTranslation(prev, path, {
+                result: completedResult,
+                targetLang: scene.toLang,
+                stored: Boolean(epubBook.archive),
+              })
+            : prev
+        );
         setBusy(false);
       }
       if (controller.current === abort) {
