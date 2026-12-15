@@ -34,7 +34,9 @@ import {
   API_SPE_TYPES,
   DEFAULT_API_LIST,
   GEMINI_GENERATE_CONTENT_URL,
+  GEMINI_INTERACTIONS_URL,
   OPT_TRANS_GEMINI,
+  OPT_TRANS_GEMINI_2,
   defaultNobatchPrompt,
   defaultNobatchUserPrompt,
   defaultNobatchPromptConcise,
@@ -69,7 +71,7 @@ describe("prompt settings", () => {
         {
           apiSlug: "Gemini_copy",
           apiType: OPT_TRANS_GEMINI,
-          url: interactionsUrl,
+          url: GEMINI_INTERACTIONS_URL,
         },
         {
           apiSlug: "Gemini_proxy",
@@ -87,7 +89,31 @@ describe("prompt settings", () => {
     });
     expect(migrated.transApis[1].url).toBe(GEMINI_GENERATE_CONTENT_URL);
     expect(migrated.transApis[2].url).toBe(customUrl);
+    expect(setting.transApis[0].url).toBe(interactionsUrl);
     expect(migrateSettingToV3(migrated)).toBe(migrated);
+  });
+
+  test.each([
+    [OPT_TRANS_GEMINI_2, GEMINI_INTERACTIONS_URL],
+    [OPT_TRANS_GEMINI, "https://proxy.example.com/v1/interactions"],
+    [
+      OPT_TRANS_GEMINI,
+      "https://generativelanguage.googleapis.com/v1beta/models",
+    ],
+  ])("V3 preserves %s with URL %s", (apiType, url) => {
+    const migrated = migrateSettingToV3({
+      version: SETTINGS_VERSION_V2,
+      transApis: [{ apiType, url }],
+    });
+    expect(migrated.transApis).toEqual([{ apiType, url }]);
+  });
+
+  test("keeps Interactions URLs configured after the V3 migration", () => {
+    const setting = {
+      version: SETTINGS_VERSION_V3,
+      transApis: [{ apiType: OPT_TRANS_GEMINI, url: GEMINI_INTERACTIONS_URL }],
+    };
+    expect(migrateSettingToV3(setting)).toBe(setting);
   });
 
   test("migrates v1 inline api prompts into v2 custom prompt references", () => {
