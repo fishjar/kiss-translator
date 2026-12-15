@@ -53,6 +53,11 @@ import {
   applyTermReplace,
 } from "./terms";
 import { escapeHTML, decodeHTMLLineBreaks } from "./html";
+import {
+  compilePlaceholderConfig,
+  escapeRegex,
+  resolvePlaceholderSettings,
+} from "./placeholderConfig";
 import { parseMathInText } from "./mathParse";
 import { apiMicrosoftDict, apiTranslate, apiYoudaoDict } from "../apis";
 import { logger } from "./log";
@@ -316,7 +321,7 @@ export class Translator {
 
   // 特殊字符转义
   static escapeRegex(str) {
-    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return escapeRegex(str);
   }
 
   // 内置忽略元素
@@ -1001,59 +1006,17 @@ export class Translator {
     return Number.isFinite(rootMargin) ? rootMargin : 500;
   }
 
-  // 占位符配置（包含正则）
   #getPlaceholderConfig(apiSetting = this.#apiSetting) {
-    const target = apiSetting || this.#apiSetting || {};
-    const placeholder = target.placeholder || "{{ }}";
-    const format = target.placetagFormat || "compact";
-    const key = JSON.stringify([placeholder, target.placetag, format]);
+    const settings = resolvePlaceholderSettings(apiSetting || this.#apiSetting);
+    const { placeholder, placetag, format } = settings;
+    const key = JSON.stringify([placeholder, placetag, format]);
     if (this.#placeholderCache?.key === key) {
       return this.#placeholderCache.config;
     }
 
-    const [startDelimiter, endDelimiter] = placeholder.split(" ");
-
-    // 确保 placetag 始终是字符串（兼容旧配置可能是数组）
-    let tagName = target.placetag;
-    if (Array.isArray(tagName)) {
-      tagName = tagName[0] || "i";
-    }
-    if (typeof tagName !== "string" || !tagName) {
-      tagName = "i"; // 默认值
-    }
-
-    const safeTag = "span";
-
-    // 1. 缓存常用还原正则
-    let openRegex, closeRegex;
-    if (format === "attribute") {
-      openRegex = new RegExp(`<${tagName}\\s+i=(\\d+)>`, "gi");
-      closeRegex = new RegExp(`<\\/${tagName}>`, "gi");
-    } else {
-      openRegex = new RegExp(`<${tagName}(\\d+)>`, "gi");
-      closeRegex = new RegExp(`<\\/${tagName}(\\d+)>`, "gi");
-    }
-
-    // 2. 创建普通占位符正则（标签占位符在restoreFromTranslation中单独处理）
-    // 只匹配普通占位符 {{1}}, {{2}} 等
-    const escapedStart = Translator.escapeRegex(startDelimiter);
-    const escapedEnd = Translator.escapeRegex(endDelimiter);
-    const placeholderPattern = `${escapedStart}\\d+${escapedEnd}`;
-    const placeholderRegex = new RegExp(placeholderPattern, "g");
-
-    const result = {
-      startDelimiter,
-      endDelimiter,
-      tagName,
-      format,
-      safeTag,
-      openRegex,
-      closeRegex,
-      placeholderRegex,
-    };
-
-    this.#placeholderCache = { key, config: result };
-    return result;
+    const config = compilePlaceholderConfig(settings);
+    this.#placeholderCache = { key, config };
+    return config;
   }
 
   constructor({ rule = {}, setting = {}, favWords = [] }) {
@@ -3730,17 +3693,11 @@ export class Translator {
         }
       }
     }
-    const { startDelimiter, endDelimiter, openRegex, closeRegex } =
-      placeholderConfig;
-    const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const replaceRegex = new RegExp(
-      `${escapeRegex(startDelimiter)}\\d+${escapeRegex(endDelimiter)}`,
-      "g"
-    );
+    const { openRegex, closeRegex, placeholderRegex } = placeholderConfig;
     const stripped = text
       .replace(openRegex, "")
       .replace(closeRegex, "")
-      .replace(replaceRegex, "")
+      .replace(placeholderRegex, "")
       .trim();
     return stripped.length === 0;
   }
