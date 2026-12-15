@@ -158,15 +158,20 @@ const extWebpack = (config, env) => {
       compiler.hooks.done.tap("BundleModuleReport", (stats) => {
         const destination = path.resolve(__dirname, "tmp/build-analysis");
         fs.mkdirSync(destination, { recursive: true });
+        // Edge development builds use the Chrome client but must not replace its stats.
+        const target =
+          process.env.REACT_APP_FILE_BRIDGE_DEV === "true"
+            ? "edge-dev"
+            : `${process.env.REACT_APP_CLIENT}${process.env.REACT_APP_LITE === "true" ? "-lite" : ""}`;
         fs.writeFileSync(
-          path.join(
-            destination,
-            `${process.env.REACT_APP_CLIENT}${process.env.REACT_APP_LITE === "true" ? "-lite" : ""}-webpack.json`
-          ),
-          JSON.stringify(
-            stats.toJson({
+          path.join(destination, `${target}-webpack.json`),
+          JSON.stringify({
+            target,
+            mode: env,
+            ...stats.toJson({
               all: false,
               assets: true,
+              entrypoints: true,
               chunks: true,
               chunkModules: true,
               modules: true,
@@ -179,8 +184,8 @@ const extWebpack = (config, env) => {
               modulesSpace: Infinity,
               chunkModulesSpace: Infinity,
               nestedModulesSpace: Infinity,
-            })
-          )
+            }),
+          })
         );
       });
     },

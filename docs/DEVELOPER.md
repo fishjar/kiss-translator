@@ -154,7 +154,19 @@ kiss-translator/
 
 ### 扩展包体积分析
 
-- 运行 `pnpm analyze:chrome` 可审计 Chrome 构建产物体积分布。
+运行 `pnpm build:chrome` 后执行 `pnpm analyze:chrome`。终端和 `build/analysis/report.json` 中的 `contentScript` 单列普通网页的 `content` 入口。首载脚本按产物路径去重，统计打包后、压缩传输前的实际字节数。已打进入口的动态依赖计入首载，独立的延迟脚本计入 `lazyScriptBytes`。仅供文件翻译页使用的桥接脚本、弹窗和本地 AI 运行时均不计入。
+
+在相同目标、构建模式和依赖环境下对照两次构建，可将首次报告保存到独立目录。
+
+```sh
+pnpm build:chrome
+pnpm analyze:chrome build/chrome tmp/chrome-base
+# 修改代码后重新构建
+pnpm build:chrome
+pnpm analyze:chrome --baseline tmp/chrome-base/report.json
+```
+
+`initialScriptBytesDelta` 为本次首载字节数减去基线值，正数表示增加。目标、模式或已安装的直接依赖版本不一致时跳过对比并说明原因。`--baseline` 仅用于报告差值，不触发整包预算检查。
 
 ---
 
