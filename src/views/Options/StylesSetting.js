@@ -124,7 +124,8 @@ function StyleFields({ customStyle, deleteStyle, updateStyle, isBuiltin }) {
     if (uiLang === "en") {
       return [q.zh, q.en];
     }
-    return [q.en, q[uiLang]];
+    // 该语言暂无示例句时回退到英文示例，避免预览为空
+    return [q.en, q[uiLang] || q.en];
   }, [uiLang]);
 
   return (

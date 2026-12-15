@@ -75,7 +75,7 @@ test("provides distinct popup loading and domain status labels", () => {
 });
 
 test("registers the stop_speaking label for TTS playing states", () => {
-  // i18n.js 合并段会把 RU_I18N[key] 回填为 I18N[key].ru，故期望对象含 ru。
+  // i18n.js 合并段会把 RU_I18N[key] 回填为 I18N[key].ru，AR_I18N 同理回填 ar，故期望对象含 ru 与 ar。
   expect(I18N.stop_speaking).toEqual({
     zh: "停止朗读",
     en: "Stop",
@@ -85,6 +85,7 @@ test("registers the stop_speaking label for TTS playing states", () => {
     tr: "Okumayı durdur",
     vi: "Dừng đọc",
     ru: "Остановить чтение",
+    ar: "إيقاف",
   });
   expect(RU_I18N.stop_speaking).toBe("Остановить чтение");
 });
