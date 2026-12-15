@@ -77,6 +77,7 @@
     "build:lite": "pnpm build:chrome --lite && pnpm build:edge --lite && pnpm build:firefox --lite && pnpm zip --lite",
     "build+zip": "cross-env CI=true pnpm build && pnpm zip",
     "test": "react-app-rewired test",
+    "test:translation-regression": "pnpm run test --watchAll=false --runInBand --silent --verbose --runTestsByPath src/providers/translationAdapter.test.js src/fileTranslation/pluginTranslation.integration.test.js src/fileBridge.test.js",
     "test:local-ai": "vitest run --dir src/localAi",
     "test:subtitle-segmentation": "babel-node src/scripts/test-subtitle-segmentation.js",
     "test:terms": "babel-node src/scripts/test-term-replace.js",

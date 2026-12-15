@@ -1,4 +1,4 @@
-name: PR type check
+name: PR type check and translation tests
 
 on:
   pull_request:
@@ -26,4 +26,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm exec tsc --noEmit --pretty false
+      - name: Check TypeScript types
+        run: pnpm exec tsc --noEmit --pretty false
+      - name: Test translation adapter and file bridge
+        timeout-minutes: 5
+        run: time pnpm run test:translation-regression

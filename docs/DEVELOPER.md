@@ -126,9 +126,12 @@ kiss-translator/
 | 测试框架           | 命令示例                                                                                             | 覆盖范围                                                                       |
 | :----------------- | :--------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
 | **Jest (CRA)**     | `CI=true pnpm test --watch=false <path>`                                                             | 扩展核心逻辑、React 组件、fileTranslation、providers、config 等（`*.test.js`） |
+| **翻译链路回归**   | `pnpm run test:translation-regression`                                                                | 翻译适配器、文件翻译插件调用与文件桥接，使用模拟服务，无需密钥               |
 | **Vitest**         | `pnpm test:local-ai`                                                                                 | `src/localAi/` 下的端侧 AI 与文档结构测试（`*.test.ts`）                       |
 | **Node `--test`**  | `pnpm test:icons-gen` / `pnpm test:build` / `pnpm test:archive` / `pnpm test:file-translation-build` | 图标生成、打包产物、归档与文件翻译构建测试（`src/scripts/*.test.mjs`）         |
 | **Babel 脚本测试** | `pnpm test:subtitle-segmentation` / `pnpm test:terms`                                                | 字幕断句与术语替换专项脚本验证                                                 |
+
+面向 `dev` 的 PR 在类型检查通过后运行翻译链路回归测试。可在 `Test translation adapter and file bridge` 步骤的日志中查看用例名称与耗时。
 
 ---
 
