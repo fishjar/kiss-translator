@@ -555,6 +555,41 @@ describe("YouTubeSubtitleList", () => {
     manager.destroy();
   });
 
+  test("centers and highlights an offscreen subtitle after measuring the new rows", async () => {
+    const manager = new YouTubeSubtitleList(createVideoElement());
+    const subtitles = Array.from({ length: 60 }, (_, index) => ({
+      start: index * 1000,
+      end: (index + 1) * 1000,
+      text: `Line ${index}`,
+    }));
+    const height = jest
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(56);
+    try {
+      manager.initialize(subtitles);
+      await flushPromises();
+      renderVisibleSubtitleItems(manager);
+      const list = manager.subtitleListUl;
+      expect(list.querySelector('[data-index="30"]')).toBeNull();
+
+      manager.jumpToTime(subtitles[30].start, 30);
+      // The first render measures the new rows, the next applies their offsets.
+      manager._renderVirtualSubtitles(true);
+      manager._renderVirtualSubtitles(true);
+
+      const active = list.querySelector(".active-subtitle");
+      expect(active.dataset.index).toBe("30");
+      const { scrollTop, clientHeight } = manager.subtitleScrollContainer;
+      const rowHeight = active.offsetHeight + manager._subtitleItemGap;
+      expect(parseFloat(active.style.top) + rowHeight / 2).toBe(
+        scrollTop + clientHeight / 2
+      );
+    } finally {
+      height.mockRestore();
+      manager.destroy();
+    }
+  });
+
   describe("renderMarkdownToElement", () => {
     test("renders headings, lists, bold text, and paragraphs without innerHTML injection", () => {
       const container = document.createElement("div");
