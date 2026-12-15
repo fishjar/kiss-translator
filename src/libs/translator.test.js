@@ -222,6 +222,56 @@ describe("Translator rule styles", () => {
       }
     );
   });
+  test("stop restores the original page without switching off translation", async () => {
+    document.body.innerHTML =
+      '<main id="root"><p>Original article text</p></main>';
+    const translator = createTranslator();
+    await flushAsync();
+    expect(document.querySelector(".kiss-translator-wrapper")).not.toBeNull();
+
+    translator.stop();
+    expect(document.querySelector(".kiss-translator-wrapper")).toBeNull();
+    expect(translator.rule.transOpen).toBe("true");
+
+    const replacement = createTranslator(translator.rule);
+    await flushAsync();
+    expect(document.querySelector(".kiss-translator-wrapper")).not.toBeNull();
+    replacement.toggle();
+    expect(replacement.rule.transOpen).toBe("false");
+    expect(document.querySelector(".kiss-translator-wrapper")).toBeNull();
+  });
+
+  test("a stopped translator cannot start when the document finishes loading", async () => {
+    document.body.innerHTML = '<main id="root"><p>New article text</p></main>';
+    const readyState = jest
+      .spyOn(document, "readyState", "get")
+      .mockReturnValue("loading");
+    try {
+      const translator = createTranslator();
+      translator.stop();
+      document.dispatchEvent(new Event("DOMContentLoaded"));
+      await flushAsync();
+      expect(apiTranslate).not.toHaveBeenCalled();
+      expect(translator.rule.transOpen).toBe("true");
+    } finally {
+      readyState.mockRestore();
+    }
+  });
+
+  test("disabling during terminology loading keeps translation off after recreation", async () => {
+    const { loadTerminologySnapshot } = require("./terminologyStorage");
+    loadTerminologySnapshot.mockResolvedValue([]);
+    document.body.innerHTML = '<main id="root"><p>New article text</p></main>';
+    const translator = createTranslator({ termsList: ["topic"] });
+    translator.disable();
+    expect(translator.rule.transOpen).toBe("false");
+    translator.stop();
+    createTranslator(translator.rule);
+    await flushAsync();
+    expect(loadTerminologySnapshot).toHaveBeenCalledTimes(1);
+    expect(apiTranslate).not.toHaveBeenCalled();
+  });
+
   test.each(["toggle", "change-table"])(
     "%s during table loading ignores the canceled snapshot",
     async (action) => {
@@ -563,12 +613,16 @@ describe("Translator rule styles", () => {
       expect(style).not.toBeNull();
       const state = translator.beginRuleEditing();
       expect(document.querySelector(selector)).toBe(style);
+      expect(translator.rule.transOpen).toBe("false");
 
       translator.setRuleEditingPreview(true);
       await flushAsync();
+      expect(translator.rule.transOpen).toBe("true");
       translator.setRuleEditingPreview(false);
+      expect(translator.rule.transOpen).toBe("false");
       translator.endRuleEditing(state);
       await flushAsync();
+      expect(translator.rule.transOpen).toBe(transOpen);
       expect(document.querySelector(selector)).toBe(style);
       expect(document.querySelectorAll(selector)).toHaveLength(1);
       // MV3 合规版本不再执行 injectJs，避免动态脚本注入
