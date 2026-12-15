@@ -4,6 +4,7 @@ import { supportsApiCapability } from "../config/serviceSelection";
 import { logger } from "../libs/log.js";
 import { downloadBlobFile } from "../libs/utils.js";
 import { buildBilingualVtt, buildTranslationOnlyVtt } from "./vtt.js";
+import { getSubtitleListRange } from "./subtitleListRange.js";
 import { getSettingWithDefault, saveEdit } from "../libs/storage.js";
 import { openOptionsPage } from "../libs/navigation.js";
 import { apiSummarizeVideo, getVideoSummarySignature } from "../apis/index.js";
@@ -625,59 +626,6 @@ export class YouTubeSubtitleList {
   }
 
   /**
-   * 通过偏移表二分查找某个 scrollTop 所在的字幕索引。
-   * @param {number} offset 滚动容器内相对虚拟列表顶部的像素偏移
-   * @returns {number} 与该偏移最接近的字幕索引；空列表返回 -1
-   */
-  _findIndexByOffset(offset) {
-    const length = this.bilingualSubtitles.length;
-    if (length === 0) return -1;
-
-    let left = 0;
-    let right = length - 1;
-    let best = 0;
-    while (left <= right) {
-      const mid = (left + right) >> 1;
-      if (this._virtualOffsets[mid] <= offset) {
-        best = mid;
-        left = mid + 1;
-      } else {
-        right = mid - 1;
-      }
-    }
-    return Math.min(best, length - 1);
-  }
-
-  /**
-   * 计算当前滚动视口需要渲染的字幕索引区间。
-   * 会在视口上下加入 overscan，保证快速滚动时目标行提前出现在 DOM 中。
-   * @returns {{ start: number, end: number }} end 为不包含的结束索引
-   */
-  _getVirtualRange() {
-    const container = this.subtitleScrollContainer;
-    const length = this.bilingualSubtitles.length;
-    if (!container || length === 0) {
-      return { start: 0, end: 0 };
-    }
-
-    const viewportTop = Math.max(
-      0,
-      container.scrollTop - this._virtualTopPadding
-    );
-    const viewportBottom = viewportTop + container.clientHeight;
-    const start = Math.max(
-      0,
-      this._findIndexByOffset(viewportTop) - this._virtualOverscan
-    );
-    const end = Math.min(
-      length,
-      this._findIndexByOffset(viewportBottom) + this._virtualOverscan + 1
-    );
-
-    return { start, end };
-  }
-
-  /**
    * 根据当前滚动位置重建可见字幕 DOM。
    * @param {boolean} force 为 false 且可见区间未变化时直接返回；为 true 时强制重建以反映数据或高度变化。
    */
@@ -686,7 +634,13 @@ export class YouTubeSubtitleList {
     // 隐藏状态下只更新数据源，不重建和测量 DOM，避免 display:none 导致虚拟高度缓存被 0 值覆盖。
     if (!this._isSubtitleTabVisible()) return;
 
-    const { start, end } = this._getVirtualRange();
+    const { start, end } = getSubtitleListRange({
+      offsets: this._virtualOffsets,
+      scrollTop: this.subtitleScrollContainer.scrollTop,
+      clientHeight: this.subtitleScrollContainer.clientHeight,
+      topPadding: this._virtualTopPadding,
+      overscan: this._virtualOverscan,
+    });
     if (!force && start === this._virtualStart && end === this._virtualEnd) {
       return;
     }
