@@ -64,6 +64,45 @@ import FloatingButton from "../../components/FloatingButton";
 
 const selectionUnavailable = () => false;
 
+// Steam 客户端内嵌浏览器（CEF）窗口尺寸与普通浏览器差异很大，沿用浏览器里
+// 保存的悬浮球坐标容易落到窗口外或遮挡内容，因此在 Steam 环境下固定贴右居中，
+// 窗口过小时先隐藏，等窗口恢复到可用尺寸再显示。
+export function isSteamClient(
+  userAgent = navigator.userAgent,
+  hostname = window.location.hostname
+) {
+  return (
+    userAgent.includes("Valve Steam") ||
+    /(^|\.)steamloopback\.host$/.test(hostname) ||
+    /(^|\.)steampowered\.com$/.test(hostname) ||
+    /(^|\.)steamcommunity\.com$/.test(hostname)
+  );
+}
+
+export function resolveFabPosition({
+  windowSize,
+  fabSize,
+  fabX,
+  fabY,
+  fabEdge,
+  steam,
+}) {
+  if (steam) {
+    return {
+      left: windowSize.w - fabSize,
+      top: Math.max(0, (windowSize.h - fabSize) / 2),
+      edge: "right",
+      steamWait: windowSize.w < 500 || windowSize.h < 300,
+    };
+  }
+  return {
+    left: fabX ?? -fabSize,
+    top: fabY ?? windowSize.h / 2,
+    edge: fabEdge,
+    steamWait: false,
+  };
+}
+
 function subscribeSelectionEnabled(onChange) {
   const handleChange = (event) => {
     if (event.detail?.action === MSG_TRANSBOX_TOGGLE) onChange();
@@ -327,17 +366,23 @@ export function ContentFabContent({
   );
 
   // Position the FAB at the viewport edge and vertical center on first load.
-  const fabProps = useMemo(
-    () => ({
+  const fabProps = useMemo(() => {
+    const { steamWait, ...position } = resolveFabPosition({
+      windowSize,
+      fabSize,
+      fabX,
+      fabY,
+      fabEdge,
+      steam: isSteamClient(),
+    });
+    return {
       windowSize,
       width: fabSize,
       height: fabSize,
-      left: fabX ?? -fabSize,
-      top: fabY ?? windowSize.h / 2,
-      edge: fabEdge,
-    }),
-    [windowSize, fabSize, fabX, fabY, fabEdge]
-  );
+      ...position,
+      steamWait,
+    };
+  }, [windowSize, fabSize, fabX, fabY, fabEdge]);
 
   const items = [
     {
@@ -373,6 +418,9 @@ export function ContentFabContent({
     },
   ].filter((item) => !item.hidden);
 
+  const { steamWait, ...draggableProps } = fabProps;
+  if (steamWait) return null;
+
   return (
     <Draggable
       key="fab"
@@ -381,7 +429,7 @@ export function ContentFabContent({
       idleOpacity={opacity}
       fitContent // The fixed menu must not be constrained by the FAB wrapper.
       expanded={opensMenu && open} // Keep the anchor fully revealed while the menu is open.
-      {...fabProps}
+      {...draggableProps}
       show={showFab}
       onStart={handleStart}
       onMove={handleMove}

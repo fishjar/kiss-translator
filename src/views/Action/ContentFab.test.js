@@ -16,7 +16,7 @@ jest.mock("@mui/material/Dialog", () => {
 /* eslint-disable testing-library/no-container, testing-library/no-unnecessary-act */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import ContentFab from "./ContentFab";
+import ContentFab, { isSteamClient, resolveFabPosition } from "./ContentFab";
 import {
   EVENT_KISS_INNER,
   MSG_OPEN_OPTIONS,
@@ -709,5 +709,49 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
     expect(mockDialogProps.latest?.open).toBe(true);
     const expectedValue = context === "shadow root";
     expect(mockDialogProps.latest.disableEnforceFocus).toBe(expectedValue);
+  });
+});
+
+describe("Steam client FAB position", () => {
+  test("detects Steam by user agent and hostname", () => {
+    expect(isSteamClient("Mozilla/5.0 Valve Steam Client", "example.com")).toBe(
+      true
+    );
+    expect(isSteamClient("Mozilla/5.0", "store.steampowered.com")).toBe(true);
+    expect(isSteamClient("Mozilla/5.0", "steamcommunity.com")).toBe(true);
+    expect(isSteamClient("Mozilla/5.0", "example.com")).toBe(false);
+  });
+
+  test("pins the FAB to the right center in Steam and waits on tiny windows", () => {
+    expect(
+      resolveFabPosition({
+        windowSize: { w: 1200, h: 800 },
+        fabSize: 56,
+        fabX: 10,
+        fabY: 20,
+        fabEdge: "left",
+        steam: true,
+      })
+    ).toEqual({ left: 1144, top: 372, edge: "right", steamWait: false });
+    expect(
+      resolveFabPosition({
+        windowSize: { w: 400, h: 800 },
+        fabSize: 56,
+        steam: true,
+      }).steamWait
+    ).toBe(true);
+  });
+
+  test("keeps stored position outside Steam", () => {
+    expect(
+      resolveFabPosition({
+        windowSize: { w: 1200, h: 800 },
+        fabSize: 56,
+        fabX: 10,
+        fabY: 20,
+        fabEdge: "left",
+        steam: false,
+      })
+    ).toEqual({ left: 10, top: 20, edge: "left", steamWait: false });
   });
 });
