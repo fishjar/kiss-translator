@@ -26,7 +26,8 @@ import {
   OPT_SYNCTOKEN_PERFIX,
 } from "../../config";
 import { useRef, useState } from "react";
-import { changeSyncEncryptKey, syncSettingAndRules } from "../../libs/sync";
+import { syncSettingAndRules } from "../../libs/sync";
+import { changeSyncEncryptKey } from "../../libs/syncKeyRotation";
 import { useAlert } from "../../hooks/Alert";
 import { useConfirm } from "../../hooks/Confirm";
 import { useSetting } from "../../hooks/Setting";

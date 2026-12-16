@@ -73,7 +73,8 @@ jest.mock("./syncCrypto", () => ({
   decryptSyncValue: jest.fn(),
 }));
 
-import { changeSyncEncryptKey, syncData, syncSettingAndRules } from "./sync";
+import { syncData, syncSettingAndRules } from "./sync";
+import { changeSyncEncryptKey } from "./syncKeyRotation";
 import {
   apiCreateGist,
   apiGetGist,
@@ -93,6 +94,7 @@ import {
   storage,
 } from "./storage";
 import { decryptSyncValue, encryptSyncValue } from "./syncCrypto";
+import { TERMINOLOGY_SYNC_KEY } from "./terminologyStorage";
 import { createClient, getPatcher } from "webdav";
 
 const SYNC_DESCRIPTION = "kiss translator sync files";
@@ -143,9 +145,9 @@ const gistFileContent = (value, updateAt) =>
     updateAt,
   });
 
-const encryptedGistFileContent = (value, updateAt) =>
+const encryptedGistFileContent = (value, updateAt, key = SETTING_KEY) =>
   JSON.stringify({
-    key: SETTING_KEY,
+    key,
     value: `cipher:${Buffer.from(JSON.stringify(value)).toString("base64")}`,
     updateAt,
   });
@@ -652,6 +654,55 @@ describe("GitHub Gist sync", () => {
     expect(apiUpdateGistFile).not.toHaveBeenCalled();
   });
 
+  test.each([
+    [SETTING_KEY, "decrypt failed"],
+    [RULES_KEY, "decrypt failed"],
+    [WORDS_KEY, "decrypt failed"],
+    [TERMINOLOGY_SYNC_KEY, "Invalid terminology dataset"],
+  ])(
+    "rejects a passphrase change before applying data if %s is invalid",
+    async (key, error) => {
+      getSyncWithDefault.mockResolvedValue({
+        syncType: "GitHub Gist",
+        syncUrl: "existing-gist",
+        syncKey: SYNC_KEY,
+        syncEncryptKey: SYNC_ENCRYPT_KEY,
+        syncMeta: {},
+      });
+      getSettingWithDefault.mockResolvedValue({ local: true });
+      getRulesWithDefault.mockResolvedValue([]);
+      getWordsWithDefault.mockResolvedValue({});
+      const files = {};
+      // Earlier files are newer than local data and would be adopted by a normal sync.
+      for (const [name, value] of [
+        [SETTING_KEY, { remote: true }],
+        [RULES_KEY, [{ pattern: "*" }]],
+        [WORDS_KEY, { hello: true }],
+        [TERMINOLOGY_SYNC_KEY, { formatVersion: 1, tables: [] }],
+      ]) {
+        files[name] = { content: encryptedGistFileContent(value, 50, name) };
+      }
+      files[key].content =
+        key === TERMINOLOGY_SYNC_KEY
+          ? encryptedGistFileContent({ formatVersion: 9, tables: [] }, 50, key)
+          : JSON.stringify({ key, value: "bad-cipher:value", updateAt: 50 });
+      apiGetGist.mockResolvedValue({ files });
+
+      await expect(
+        changeSyncEncryptKey({
+          oldEncryptKey: SYNC_ENCRYPT_KEY,
+          newEncryptKey: NEW_SYNC_ENCRYPT_KEY,
+        })
+      ).rejects.toThrow(error);
+
+      expect(setSetting).not.toHaveBeenCalled();
+      expect(setRules).not.toHaveBeenCalled();
+      expect(setWords).not.toHaveBeenCalled();
+      expect(apiUpdateGistFile).not.toHaveBeenCalled();
+      expect(putSync).not.toHaveBeenCalled();
+    }
+  );
+
   test("changes encryption passphrase after re-encrypting personal sync data", async () => {
     getSyncWithDefault.mockResolvedValue({
       autoSync: false,
@@ -726,12 +777,16 @@ describe("GitHub Gist sync", () => {
       JSON.stringify({ formatVersion: 1, tables: [] }),
       NEW_SYNC_ENCRYPT_KEY
     );
-    const uploadedSetting = JSON.parse(apiUpdateGistFile.mock.calls[4][3]);
-    const uploadedRules = JSON.parse(apiUpdateGistFile.mock.calls[5][3]);
-    const uploadedWords = JSON.parse(apiUpdateGistFile.mock.calls[6][3]);
-    expect(uploadedSetting.updateAt).toBe(9999);
-    expect(uploadedRules.updateAt).toBe(9999);
-    expect(uploadedWords.updateAt).toBe(9999);
+    const uploads = apiUpdateGistFile.mock.calls
+      .slice(4)
+      .map(([, , , content]) => JSON.parse(content));
+    expect(uploads.map(({ key }) => key)).toEqual([
+      SETTING_KEY,
+      RULES_KEY,
+      WORDS_KEY,
+      TERMINOLOGY_SYNC_KEY,
+    ]);
+    for (const upload of uploads) expect(upload.updateAt).toBe(9999);
     expect(putSync).toHaveBeenCalledWith({
       syncMeta: expect.objectContaining({
         [SETTING_KEY]: {
@@ -764,7 +819,7 @@ describe("GitHub Gist sync", () => {
     );
   });
 
-  test("keeps old encryption passphrase when re-encryption fails", async () => {
+  test("keeps the old passphrase when the final terminology upload fails", async () => {
     getSyncWithDefault.mockResolvedValue({
       syncType: "GitHub Gist",
       syncUrl: "existing-gist",
@@ -778,8 +833,18 @@ describe("GitHub Gist sync", () => {
       },
     });
     getSettingWithDefault.mockResolvedValue({ setting: true });
+    getRulesWithDefault.mockResolvedValue([]);
+    getWordsWithDefault.mockResolvedValue({});
     apiGetGist.mockResolvedValue({ files: {} });
-    apiUpdateGistFile.mockRejectedValue(new Error("upload failed"));
+    apiUpdateGistFile.mockImplementation(
+      async (_id, _token, filename, content) => {
+        if (
+          filename === TERMINOLOGY_SYNC_KEY &&
+          JSON.parse(content).updateAt > 0
+        )
+          throw new Error("upload failed");
+      }
+    );
 
     await expect(
       changeSyncEncryptKey({
@@ -788,9 +853,9 @@ describe("GitHub Gist sync", () => {
       })
     ).rejects.toThrow("upload failed");
 
-    expect(putSync).not.toHaveBeenCalledWith({
-      syncEncryptKey: NEW_SYNC_ENCRYPT_KEY,
-    });
+    expect(
+      putSync.mock.calls.some(([patch]) => "syncEncryptKey" in patch)
+    ).toBe(false);
   });
 
   test("uses the supplied old passphrase instead of a stale local passphrase", async () => {
