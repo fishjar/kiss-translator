@@ -26,10 +26,11 @@ const xmlUnescape = (text) =>
       "&quot;": '"',
       "&apos;": "'",
     };
-    if (named[entity]) return named[entity];
-    const point = entity.startsWith("&#x")
-      ? parseInt(entity.slice(3, -1), 16)
-      : Number(entity.slice(2, -1));
+    const lower = entity.toLowerCase();
+    if (named[lower]) return named[lower];
+    const point = lower.startsWith("&#x")
+      ? parseInt(lower.slice(3, -1), 16)
+      : Number(lower.slice(2, -1));
     if (
       !Number.isInteger(point) ||
       point < 0 ||
