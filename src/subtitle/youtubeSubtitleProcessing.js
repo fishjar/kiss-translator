@@ -308,6 +308,55 @@ export function isQualityPoor(
   return longLinesCount / lines.length > percentageThreshold;
 }
 
+// 声音说明也可能按词拆开。对没有闭合的括号只向前查看一行（默认 15 个词），避免反复扫描整条轨道。
+function findInlineBracketEnd(events, start, timeout) {
+  const closers = [];
+  const parts = [];
+  for (let i = start; i < events.length && i < start + 15; i++) {
+    if (i > start && events[i].start - events[i - 1].end > timeout) break;
+    const text = events[i].text || "";
+    for (let pos = 0; pos < text.length; pos++) {
+      const bracket = text[pos];
+      if (bracket === "(" || bracket === "[") {
+        closers.push(bracket === "(" ? ")" : "]");
+        continue;
+      }
+      if (bracket !== ")" && bracket !== "]") continue;
+      if (closers.pop() !== bracket) return -1;
+      if (closers.length) continue;
+
+      const next = events[i + 1];
+      let suffix = text.slice(pos + 1);
+      if (!suffix.trim() && next && next.start - events[i].end <= timeout) {
+        suffix = ` ${next.text || ""}`;
+      }
+      if (/^\s*[:：]/.test(suffix)) return -1; // [A]: 是说话人标记。
+      parts.push(text.slice(0, pos));
+      const content = parts.join(" ").slice(1).trim();
+      // 没有冒号时只把句首形式视作新说话人；如 [A] and [B] 中的小写续文仍接在上一句。
+      if (
+        bracket === "]" &&
+        /^(?:\p{Nd}+\p{L}?|\p{Lu})$/u.test(content) &&
+        /^\s+(?:(?:[\p{Quotation_Mark}…¿¡]|\.{3})\s*)*(?!\p{Lowercase})[\p{L}\p{Nd}]/u.test(
+          suffix
+        )
+      ) {
+        return -1;
+      }
+      // 加号也常出现在声音说明中。用 0 代表每个变量或数值，只接受由这些操作数组成的简单算式。
+      const operands = content
+        .replace(/\p{Nd}+(?:[.,]\p{Nd}+)?/gu, "0")
+        .replace(/0?[a-zA-Z\p{Script=Greek}]/gu, "0");
+      const isMath =
+        /(?!\+)\p{Sm}/u.test(content) ||
+        /^[+-]?0(?:\s*[-+*/^]\s*[+-]?0)*$/.test(operands);
+      return isMath ? i : -1;
+    }
+    parts.push(text);
+  }
+  return -1;
+}
+
 /**
  * 核心断句分行状态机算法，主要用于英文和欧系空格分隔语系。
  *
@@ -386,6 +435,7 @@ export function processSubtitles({
   let currentBuffer = [];
   let bufferWordCount = 0;
   let bufferLength = 0;
+  let inlineBracketEnd = -1;
 
   const flushBuffer = () => {
     if (currentBuffer.length > 0) {
@@ -400,9 +450,14 @@ export function processSubtitles({
     bufferLength = 0;
   };
 
-  flatEvents.forEach((segment) => {
+  flatEvents.forEach((segment, index) => {
     if (!segment.text) return;
 
+    let startsWithSign = segment.text.startsWith("♪");
+    if (index > inlineBracketEnd && /^[[(]/.test(segment.text)) {
+      inlineBracketEnd = findInlineBracketEnd(flatEvents, index, timeout);
+      startsWithSign = inlineBracketEnd < 0;
+    }
     const lastSegment = currentBuffer[currentBuffer.length - 1];
 
     if (lastSegment) {
@@ -415,7 +470,6 @@ export function processSubtitles({
         bufferLength + 1 + segment.text.length > maxChars;
       const isWordLimitExceeded =
         (usePause || isPauseOfSentence) && bufferWordCount >= maxWords;
-      const startsWithSign = /^[[(♪]/.test(segment.text);
       // 语音识别的对齐词可能带前导空格（如 " but"），仅匹配时去掉，不改原文。
       const startsWithPauseWord =
         usePause &&

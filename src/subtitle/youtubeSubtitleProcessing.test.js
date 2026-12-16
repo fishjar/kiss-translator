@@ -567,6 +567,149 @@ describe("youtubeSubtitleProcessing", () => {
     ).toEqual([{ text: "hello.", start: 0, end: 1000, translation: "" }]);
   });
 
+  test.each([
+    ["(where x ≠ 0),", "(where x ≠ 0),".split(" ")],
+    ["(x ≠ 0 ⇒ ∃y∈ℝ, xy = 1)", ["(x ≠ 0 ⇒ ∃y∈ℝ, xy = 1)"]],
+    ...["(-1)", "(-x)", "(x^2)"].map((term) => [term, [term]]),
+    ...["/", "*", "-"].map((operator) => [
+      `(x ${operator} 2)`,
+      ["(x", operator, "2)"],
+    ]),
+  ])(
+    "keeps the inline expression %s in the same rule subtitle",
+    (text, parts) => {
+      const words = ["For", "every", "x", ...parts, "y", "exists."];
+      const prepared = prepareTimedTextEvents([
+        {
+          tStartMs: 0,
+          dDurationMs: 2200,
+          segs: words.map((utf8, index) => ({ utf8, tOffsetMs: index * 200 })),
+        },
+      ]);
+
+      expect(
+        runBuiltinSegmentation({ ...prepared, fromLang: "en", mode: "rule" })
+      ).toEqual([
+        {
+          start: 0,
+          end: 2200,
+          text: `For every x ${text} y exists.`,
+          translation: "",
+        },
+      ]);
+    }
+  );
+
+  test.each([
+    [
+      ["The variable", "(x)", "is positive."],
+      false,
+      ["The variable (x) is positive."],
+    ],
+    ...[
+      "(laughs)",
+      "(porte fermée)",
+      "(笑)",
+      "(door-bell)",
+      "(laughter/applause)",
+      "(laughter + applause)",
+      "(door (distant) slams)",
+      "(unfinished",
+      "[Applause] Thank you!",
+      "♪ singing",
+    ].map((label) => [["Hello", label], false, ["Hello", label]]),
+    [["Hello", "(door slams)"], true, ["Hello", "(door slams)"]],
+    ...["(laughs),", "[Applause],", "(sighs)，"].map((label) => [
+      ["Hello", label, "thank you."],
+      false,
+      ["Hello", `${label} thank you.`],
+    ]),
+    [
+      ["Hello", "(door slams)", ", who is there?"],
+      true,
+      ["Hello", "(door slams) , who is there?"],
+    ],
+    ...[false, true].map((isAsr) => [
+      ["Take", "(f(x) = 0), then continue."],
+      isAsr,
+      ["Take (f(x) = 0), then continue."],
+    ]),
+    [
+      ["Take", "(f", "(theta)", "= 0), then continue."],
+      false,
+      ["Take (f (theta) = 0), then continue."],
+    ],
+    [
+      ["We are live", "[Announcer]: Final call."],
+      false,
+      ["We are live", "[Announcer]: Final call."],
+    ],
+    ...[
+      "[A]: Final call.",
+      "[Alex + Sam]: Final call.",
+      "[α]：Final call.",
+    ].map((text) => [["We are live", text], true, ["We are live", text]]),
+    ...[false, true].flatMap((isAsr) => [
+      ...[
+        "[2] I will take it from here.",
+        "[A] Thanks.",
+        "[2] 42 people came.",
+        "[2] …I see.",
+        "[2] ...I see.",
+        "[A] ¿Qué tal?",
+        "[2] 今日は。",
+        "[A] ǅuro!",
+      ].map((speech) => [
+        ["Thanks for joining", speech],
+        isAsr,
+        ["Thanks for joining", speech],
+      ]),
+      ...["[2] != 3.", "[2] % 3.", "[2] (x + 1)."].map((expression) => [
+        ["Evaluate", expression],
+        isAsr,
+        [`Evaluate ${expression}`],
+      ]),
+      [
+        ["We found that", "[A] and [B] differ."],
+        isAsr,
+        ["We found that [A] and [B] differ."],
+      ],
+      [
+        ["Results from reference", "[2] show the effect."],
+        isAsr,
+        ["Results from reference [2] show the effect."],
+      ],
+      [["Simplify", "(2x + 1)", "first."], isAsr, ["Simplify (2x + 1) first."]],
+    ]),
+    [["Evaluate", "[x] first."], true, ["Evaluate [x] first."]],
+    [["Add", "[2] + 3."], true, ["Add [2] + 3."]],
+    [["Multiply", "[2]x."], false, ["Multiply [2]x."]],
+    [["See", "[2] …"], false, ["See [2] …"]],
+    [
+      ["Hello", "[2A] Everyone ready?"],
+      true,
+      ["Hello", "[2A] Everyone ready?"],
+    ],
+    [["Hello", "[12] «Bonjour.»"], true, ["Hello", "[12] «Bonjour.»"]],
+  ])(
+    "preserves rule subtitle boundaries for %j (ASR %s)",
+    (texts, isAsr, expected) => {
+      const events = texts.map((utf8, index) => ({
+        tStartMs: index * 500,
+        dDurationMs: 500,
+        segs: [{ utf8 }],
+      }));
+      const prepared = prepareTimedTextEvents(events, "en", { isAsr });
+      const cues = runBuiltinSegmentation({
+        ...prepared,
+        fromLang: "en",
+        mode: "rule",
+      });
+
+      expect(cues.map((cue) => cue.text)).toEqual(expected);
+    }
+  );
+
   test("reprocesses overlong space-separated subtitles with pause rules", () => {
     const flatEvents = Array.from({ length: 18 }, (_, index) => ({
       text: index === 0 ? "First," : `word${index}`,
