@@ -5962,6 +5962,117 @@ describe("Translator rule styles", () => {
     }
   );
 
+  describe("favorite highlights on dynamic pages", () => {
+    const highlight = `.${Translator.KISS_CLASS.highlight}`;
+    const changeFavorite = (word, isFavorite) => {
+      document.dispatchEvent(
+        new CustomEvent(EVENT_FAVORITE_WORD_CHANGE, {
+          detail: { word, isFavorite },
+        })
+      );
+    };
+    const rule = {
+      autoScan: "false",
+      selector: "p",
+      transOpen: "false",
+      highlightWords: OPT_HIGHLIGHT_WORDS_BEFORETRANS,
+    };
+
+    test("drops removed paragraphs and nested scopes but keeps same-batch moves", async () => {
+      document.body.innerHTML = `
+        <main id="root">
+          <p id="removed">Library</p>
+          <section><article><p id="nested">Library</p></article></section>
+          <p id="moved">Library</p><p id="reordered">Library</p>
+          <aside></aside>
+        </main>
+      `;
+      createTranslator(rule, { preInit: true });
+      const root = document.getElementById("root");
+      const removed = document.getElementById("removed");
+      const nested = document.getElementById("nested");
+      const moved = document.getElementById("moved");
+      const reordered = document.getElementById("reordered");
+      removed.remove();
+      root.querySelector("section").remove();
+      root.querySelector("aside").append(moved);
+      root.append(reordered);
+      // Check after observer delivery, before an idle scan can rediscover moved nodes.
+      await Promise.resolve();
+      changeFavorite("library", true);
+
+      expect(removed.querySelector(highlight)).toBeNull();
+      expect(nested.querySelector(highlight)).toBeNull();
+      expect(moved.querySelector(highlight)).not.toBeNull();
+      expect(reordered.querySelector(highlight)).not.toBeNull();
+    });
+
+    test("refreshes a reattached paragraph after favorites changed while detached", async () => {
+      document.body.innerHTML = '<main id="root"><p>Native library</p></main>';
+      createTranslator(rule, { preInit: true }, ["native"]);
+      await flushMutations();
+      const paragraph = document.querySelector("p");
+      paragraph.remove();
+      await flushMutations();
+      changeFavorite("native", false);
+      changeFavorite("library", true);
+      expect(paragraph.querySelector(highlight).textContent).toBe("Native");
+
+      document.getElementById("root").append(paragraph);
+      await flushMutations();
+      expect(
+        Array.from(
+          paragraph.querySelectorAll(highlight),
+          (node) => node.textContent
+        )
+      ).toEqual(["library"]);
+      changeFavorite("library", false);
+      expect(paragraph.querySelector(highlight)).toBeNull();
+    });
+
+    test.each([
+      OPT_HIGHLIGHT_WORDS_BEFORETRANS,
+      OPT_HIGHLIGHT_WORDS_AFTERTRANS,
+      OPT_HIGHLIGHT_WORDS_BOTH,
+    ])(
+      "only updates backups of remaining translation-only hosts (%s)",
+      async (mode) => {
+        document.body.innerHTML =
+          '<main id="root"><p>Old library</p><p>Current library</p></main>';
+        const translator = createTranslator(
+          {
+            ...rule,
+            transOpen: "true",
+            transOnly: "true",
+            highlightWords: mode,
+          },
+          { minLength: 0 }
+        );
+        await flushMutations();
+        const [old, current] = document.querySelectorAll("p");
+        const backup = `template.${Translator.KISS_CLASS.backup}`;
+        const oldSource = old.querySelector(backup).content;
+        const currentSource = current.querySelector(backup).content;
+        old.remove();
+        await flushMutations();
+        changeFavorite("library", true);
+        expect(oldSource.querySelector(highlight)).toBeNull();
+        expect(currentSource.querySelector(highlight).textContent).toBe(
+          "library"
+        );
+
+        translator.updateRule({ transOnly: "false" });
+        await flushMutations();
+        expect(current.querySelector(highlight).textContent).toBe("library");
+        translator.stop();
+        changeFavorite("current", true);
+        expect(
+          current.querySelector(`[data-kiss-favorite-word="current"]`)
+        ).toBeNull();
+      }
+    );
+  });
+
   test("updates current-page highlights without retranslating", async () => {
     document.body.innerHTML = `
       <main id="root">

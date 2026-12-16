@@ -1355,6 +1355,10 @@ export class Translator {
         }
       }
 
+      if (removedParents.size && this.#favoriteHighlightScopes.size) {
+        this.#releaseDetachedFavoriteScopes(removedParents);
+      }
+
       for (const mutation of mutations) {
         if (this.#isIgnoredMutation(mutation, scanContext)) continue;
 
@@ -2861,6 +2865,13 @@ export class Translator {
       this.#rule.highlightWords === OPT_HIGHLIGHT_WORDS_BEFORETRANS ||
       this.#rule.highlightWords === OPT_HIGHLIGHT_WORDS_BOTH
     ) {
+      // Reattached paragraphs missed favorite removals while they were detached.
+      if (
+        this.#observedNodes.has(node) &&
+        !this.#favoriteHighlightScopes.has(node)
+      ) {
+        this.#removeFavoriteWordHighlights(undefined, [node]);
+      }
       this.#favoriteHighlightScopes.add(node);
       this.#highlightWordsDeeply(node);
     }
@@ -3307,6 +3318,36 @@ export class Translator {
       seen.add(normalized);
       return true;
     });
+  }
+
+  #releaseDetachedFavoriteScopes(removedParents) {
+    // Check final connectivity after same-batch moves. Internal moves into
+    // translation backups have already been excluded by #isIgnoredMutation.
+    const stack = [];
+    for (const node of removedParents.keys()) {
+      if (node.nodeType === Node.ELEMENT_NODE && !node.isConnected) {
+        stack.push(node);
+      }
+    }
+
+    // Limit cleanup to removed subtrees even on pages with thousands of scopes.
+    while (stack.length && this.#favoriteHighlightScopes.size) {
+      const node = stack.pop();
+      this.#favoriteHighlightScopes.delete(node);
+      for (
+        let child = node.firstElementChild;
+        child;
+        child = child.nextElementSibling
+      ) {
+        stack.push(child);
+      }
+      if (
+        node instanceof HTMLTemplateElement &&
+        node.classList.contains(Translator.KISS_CLASS.backup)
+      ) {
+        stack.push(node.content);
+      }
+    }
   }
 
   #handleFavoriteWordChange(event) {
