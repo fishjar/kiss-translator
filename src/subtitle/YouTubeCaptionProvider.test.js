@@ -1543,6 +1543,33 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(props().acquisition.phase).toBe("ready");
   });
 
+  test("stops an acquisition during early cache lookup when CC reports false", async () => {
+    let finishCacheLookup;
+    captionCacheRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCacheLookup = resolve;
+        })
+    );
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button"></button></div></div>';
+    create({ showList: false });
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("loading");
+    expect(mockAcquire).not.toHaveBeenCalled();
+
+    document
+      .querySelector(".ytp-subtitles-button")
+      .setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("cc_off");
+
+    finishCacheLookup(null);
+    await act(async () => flushPromises());
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
+  });
+
   test("fetch retry failure preserves same-track subtitles and translation retry does not fetch", async () => {
     create();
     await act(async () => flushPromises());

@@ -951,12 +951,16 @@ export class YouTubeCaptionProvider {
   }
 
   #applyInitialDisabledCc() {
+    // 覆盖缓存查询/快照请求等早期抓取阶段（此时 inFlight 尚未置为 true），避免状态停留在 loading。
     const active =
       this.#acquirer?.inFlight ||
+      this.#processingId ||
       this.#managerInstance ||
       this.#subtitleListManager ||
       this.#subtitles.length ||
-      this.#acquisitionState.phase === "ready";
+      ["loading", "waiting", "waiting_playback", "ready"].includes(
+        this.#acquisitionState.phase
+      );
     if (active) this.#stopForDisabledCc();
     else this.#ccBlocked = true;
   }
@@ -2265,12 +2269,6 @@ export class YouTubeCaptionProvider {
   }
 
   /**
-   * 销毁双语字幕管理器以及字幕侧边栏，恢复网页原生字幕展示状态。
-   *
-   * @private
-   * @returns {void}
-   */
-  /**
    * 原生 CC 已关闭且不应继续翻译时，统一取消抓取/处理并销毁渲染器。
    *
    * @private
@@ -2295,6 +2293,12 @@ export class YouTubeCaptionProvider {
     };
   }
 
+  /**
+   * 销毁双语字幕管理器以及字幕侧边栏，恢复网页原生字幕展示状态。
+   *
+   * @private
+   * @returns {void}
+   */
   #destroyManager({ destroyList = false } = {}) {
     this.#playerUi.showYtCaption();
 
