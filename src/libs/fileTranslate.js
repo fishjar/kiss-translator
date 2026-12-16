@@ -369,22 +369,89 @@ export function renderInlineHtml(text) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
+  let sentinel = "\uE000";
+  while (html.includes(sentinel)) {
+    sentinel += "\uE000";
+  }
+  const placeholders = [];
+  const restoreRe = new RegExp(`${sentinel}KT[CT](\\d+)${sentinel}`, "g");
+  const mathRe = new RegExp(`\\$((?:(?!${sentinel}KTT)[^$\\n])+)\\$`, "g");
+  const restoreRaw = (value) =>
+    value.replace(
+      restoreRe,
+      (_match, index) => placeholders[Number(index)].raw
+    );
+  const stash = (fragment, raw = fragment, prefix = "KTC") => {
+    const token = `${sentinel}${prefix}${placeholders.length}${sentinel}`;
+    placeholders.push({ fragment, raw });
+    return token;
+  };
+  const escapeAttr = (value) => value.replace(/"/g, "&quot;");
+  const normalizeUrl = (url) => {
+    let out = "";
+    for (let i = 0; i < url.length; i++) {
+      const code = url.charCodeAt(i);
+      if (code <= 0x1f || code === 0x7f || /\s/.test(url[i])) {
+        continue;
+      }
+      out += url[i];
+    }
+    return out;
+  };
+  const isSafeUrl = (url) =>
+    !/^(?:javascript|vbscript|data):/i.test(normalizeUrl(url));
+  const isSafeImageUrl = (url) => {
+    const normalized = normalizeUrl(url);
+    return (
+      !/^(?:javascript|vbscript|data):/i.test(normalized) ||
+      /^data:image\//i.test(normalized)
+    );
+  };
+
   // 行内代码
-  html = html.replace(
-    /`([^`\n]+)`/g,
-    '<code class="kt-md-inline-code">$1</code>'
+  html = html.replace(/`([^`\n]+)`/g, (match, code) =>
+    stash(`<code class="kt-md-inline-code">${code}</code>`, match, "KTC")
   );
-  // 数学公式
-  html = html.replace(/\$([^$\n]+)\$/g, '<span class="kt-md-math">$1</span>');
   // 图片
   html = html.replace(
     /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
-    '<img src="$2" alt="$1" style="max-width:100%; border-radius:4px;" />'
+    (match, alt, url) => {
+      const rawAlt = restoreRaw(alt);
+      const rawUrl = restoreRaw(url);
+      if (!isSafeImageUrl(rawUrl)) {
+        return match;
+      }
+      return stash(
+        `<img src="${escapeAttr(rawUrl)}" alt="${escapeAttr(rawAlt)}" style="max-width:100%; border-radius:4px;" />`,
+        restoreRaw(match),
+        "KTT"
+      );
+    }
   );
   // 链接
   html = html.replace(
     /\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+    (_match, label, url) => {
+      const rawUrl = restoreRaw(url);
+      if (!isSafeUrl(rawUrl)) {
+        return label;
+      }
+      const open = stash(
+        `<a href="${escapeAttr(rawUrl)}" target="_blank" rel="noopener noreferrer">`,
+        undefined,
+        "KTT"
+      );
+      const close = stash("</a>", undefined, "KTT");
+      return `${open}${label}${close}`;
+    }
+  );
+  // 数学公式
+  html = html.replace(mathRe, (match, expr) =>
+    stash(
+      `<span class="kt-md-math">${restoreRaw(expr)}</span>`,
+      restoreRaw(match),
+      "KTC"
+    )
   );
   // 粗体
   html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -396,6 +463,13 @@ export function renderInlineHtml(text) {
   html = html.replace(/~~([^~]+)~~/g, "<del>$1</del>");
   // 换行
   html = html.replace(/\n/g, "<br />");
+
+  if (placeholders.length) {
+    html = html.replace(
+      restoreRe,
+      (_match, index) => placeholders[Number(index)].fragment
+    );
+  }
 
   return html;
 }
