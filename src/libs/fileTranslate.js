@@ -374,14 +374,15 @@ export function renderInlineHtml(text) {
     sentinel += "\uE000";
   }
   const placeholders = [];
-  const restoreRe = new RegExp(`${sentinel}KTI(\\d+)${sentinel}`, "g");
+  const restoreRe = new RegExp(`${sentinel}KT[CT](\\d+)${sentinel}`, "g");
+  const mathRe = new RegExp(`\\$((?:(?!${sentinel}KTT)[^$\\n])+)\\$`, "g");
   const restoreRaw = (value) =>
     value.replace(
       restoreRe,
       (_match, index) => placeholders[Number(index)].raw
     );
-  const stash = (fragment, raw = fragment) => {
-    const token = `${sentinel}KTI${placeholders.length}${sentinel}`;
+  const stash = (fragment, raw = fragment, prefix = "KTC") => {
+    const token = `${sentinel}${prefix}${placeholders.length}${sentinel}`;
     placeholders.push({ fragment, raw });
     return token;
   };
@@ -409,11 +410,7 @@ export function renderInlineHtml(text) {
 
   // 行内代码
   html = html.replace(/`([^`\n]+)`/g, (match, code) =>
-    stash(`<code class="kt-md-inline-code">${code}</code>`, match)
-  );
-  // 数学公式
-  html = html.replace(/\$([^$\n]+)\$/g, (match, expr) =>
-    stash(`<span class="kt-md-math">${expr}</span>`, restoreRaw(match))
+    stash(`<code class="kt-md-inline-code">${code}</code>`, match, "KTC")
   );
   // 图片
   html = html.replace(
@@ -426,7 +423,8 @@ export function renderInlineHtml(text) {
       }
       return stash(
         `<img src="${escapeAttr(rawUrl)}" alt="${escapeAttr(rawAlt)}" style="max-width:100%; border-radius:4px;" />`,
-        restoreRaw(match)
+        restoreRaw(match),
+        "KTT"
       );
     }
   );
@@ -439,11 +437,21 @@ export function renderInlineHtml(text) {
         return label;
       }
       const open = stash(
-        `<a href="${escapeAttr(rawUrl)}" target="_blank" rel="noopener noreferrer">`
+        `<a href="${escapeAttr(rawUrl)}" target="_blank" rel="noopener noreferrer">`,
+        undefined,
+        "KTT"
       );
-      const close = stash("</a>");
+      const close = stash("</a>", undefined, "KTT");
       return `${open}${label}${close}`;
     }
+  );
+  // 数学公式
+  html = html.replace(mathRe, (match, expr) =>
+    stash(
+      `<span class="kt-md-math">${restoreRaw(expr)}</span>`,
+      restoreRaw(match),
+      "KTC"
+    )
   );
   // 粗体
   html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");

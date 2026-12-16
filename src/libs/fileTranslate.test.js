@@ -900,4 +900,27 @@ describe("renderInlineHtml", () => {
       '<a href="https://example.com/a" target="_blank" rel="noopener noreferrer">first</a> and <a href="https://example.com/b" target="_blank" rel="noopener noreferrer">second</a>'
     );
   });
+
+  test("keeps separate links when their URLs contain dollar signs", () => {
+    expect(
+      renderInlineHtml(
+        "[a](https://example.com/$foo) [b](https://example.com/$bar)"
+      )
+    ).toBe(
+      '<a href="https://example.com/$foo" target="_blank" rel="noopener noreferrer">a</a> <a href="https://example.com/$bar" target="_blank" rel="noopener noreferrer">b</a>'
+    );
+    expect(
+      renderInlineHtml(
+        "[price $5](https://example.com/a) [price $10](https://example.com/b)"
+      )
+    ).toBe(
+      '<a href="https://example.com/a" target="_blank" rel="noopener noreferrer">price $5</a> <a href="https://example.com/b" target="_blank" rel="noopener noreferrer">price $10</a>'
+    );
+  });
+
+  test("restores backtick code spans inside inline math without leaking placeholders", () => {
+    expect(renderInlineHtml("$x + `foo`$")).toBe(
+      '<span class="kt-md-math">x + `foo`</span>'
+    );
+  });
 });
