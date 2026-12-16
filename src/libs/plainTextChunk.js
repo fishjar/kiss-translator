@@ -1,11 +1,9 @@
 function findPlainTextBreakIndex(text, limit) {
-  // Look one character past the limit so a period inside a word is not a sentence end.
-  const slice = text.slice(0, limit + 1);
   let breakIndex = -1;
   const naturalBreakRegex = /(?:[。！？]+|[.?!]+(?=\s+|$)|\n+)/g;
   let match;
 
-  while ((match = naturalBreakRegex.exec(slice)) !== null) {
+  while ((match = naturalBreakRegex.exec(text)) !== null) {
     const candidate = match.index + match[0].length;
     if (candidate > 0 && candidate <= limit) {
       breakIndex = candidate;
@@ -45,10 +43,12 @@ function readPlainTextNewline(source, offset) {
   return count ? { count, nextOffset } : null;
 }
 
-function findPlainTextLineEnd(source, offset) {
+function findPlainTextLineEnd(source, offset, limit) {
+  // One extra character distinguishes a period inside a word from a sentence end.
+  const scanEnd = Math.min(source.length, offset + limit + 1);
   let cursor = offset;
 
-  while (cursor < source.length) {
+  while (cursor < scanEnd) {
     const char = source[cursor];
     if (char === "\r" || char === "\n") break;
     cursor++;
@@ -70,7 +70,7 @@ export function readNextPlainTextChunk(source, offset, limit) {
     };
   }
 
-  const lineEnd = findPlainTextLineEnd(source, offset);
+  const lineEnd = findPlainTextLineEnd(source, offset, limit);
   const lineLength = lineEnd - offset;
 
   if (lineLength <= limit) {
