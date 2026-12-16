@@ -974,6 +974,8 @@ export class YouTubeCaptionProvider {
    */
   #syncYtSubtitleState(ytSubtitleBtn) {
     const on = this.#readCcPressed(ytSubtitleBtn);
+    // 同一按钮的属性可能暂时缺失，保留上次明确状态和待确认的用户操作。
+    if (on === null) return;
     if (this.#asr?.active) {
       this.#lastCc = on;
       return;

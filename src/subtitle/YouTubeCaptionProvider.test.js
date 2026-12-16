@@ -1509,6 +1509,22 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(mockAcquire).toHaveBeenCalledTimes(1);
   });
 
+  test("keeps translating when a known CC button briefly loses aria-pressed before reporting false", async () => {
+    create();
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    const cc = document.querySelector(".ytp-subtitles-button");
+    cc.removeAttribute("aria-pressed");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    cc.setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+    expect(mockManagers[0].destroy).not.toHaveBeenCalled();
+  });
+
   test("stops the renderer when a CC button bound without aria-pressed later reports false", async () => {
     document.body.innerHTML =
       '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button"></button></div></div>';
