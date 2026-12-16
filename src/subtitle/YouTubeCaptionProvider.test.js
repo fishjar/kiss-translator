@@ -48,6 +48,7 @@ let mockSnapshotReady = true;
 const mockAsrControllers = [];
 let mockDelayAsr = false;
 let mockAsrSupported = true;
+let mockAsrService = { apiSlug: "asr" };
 let mockRealUi = false;
 jest.mock("./asr/controller", () => ({
   get youtubeAsrSupported() {
@@ -59,7 +60,7 @@ jest.mock("./asr/controller", () => ({
       this.active = false;
       mockAsrControllers.push(this);
     }
-    service = () => ({ apiSlug: "asr" });
+    service = () => mockAsrService;
     start = jest.fn(() => {
       this.active = true;
       if (mockDelayAsr) {
@@ -353,6 +354,7 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     mockAsrControllers.length = 0;
     mockDelayAsr = false;
     mockAsrSupported = true;
+    mockAsrService = { apiSlug: "asr" };
     mockRealUi = false;
     mockDocInfo = {};
     mockTrack = { languageCode: "en", vssId: "a.en", kind: "asr" };
@@ -1510,6 +1512,73 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(mockAcquire).toHaveBeenCalledTimes(2);
   });
 
+  test("does not translate while YouTube CC is off at startup and starts once CC is turned on", async () => {
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="false"></button></div></div>';
+    create();
+    await act(async () => flushPromises());
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("idle");
+    const cc = document.querySelector(".ytp-subtitles-button");
+    cc.setAttribute("aria-pressed", "true");
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(props().acquisition.phase).toBe("ready");
+  });
+
+  test("stops an acquisition which started before the CC button appeared", async () => {
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"></div></div>';
+    let finishAcquire;
+    mockAcquire.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishAcquire = resolve;
+        })
+    );
+    create();
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+
+    document.querySelector(".ytp-right-controls").innerHTML =
+      '<button class="ytp-subtitles-button" aria-pressed="false"></button>';
+    await act(async () => flushPromises());
+    expect(mockCancel).toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
+
+    finishAcquire(mockResult("video-1"));
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(props().acquisition.phase).toBe("cc_off");
+  });
+
+  test("stops the renderer when the CC control is rebuilt while off", async () => {
+    create();
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    const oldCc = document.querySelector(".ytp-subtitles-button");
+    const freshCc = document.createElement("button");
+    freshCc.className = "ytp-subtitles-button";
+    freshCc.setAttribute("aria-pressed", "false");
+    oldCc.replaceWith(freshCc);
+    await act(async () => flushPromises());
+
+    expect(mockManagers[0].destroy).toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
+  });
+
+  test("does not translate when a configured ASR service is unavailable", async () => {
+    mockAsrService = null;
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="false"></button></div></div>';
+    create({ asrApiSlug: "asr" });
+    await act(async () => flushPromises());
+    expect(mockAsrControllers).toHaveLength(1);
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("idle");
+  });
+
   test("YouTube changing CC during track initialization is not treated as a user stop", async () => {
     create();
     await act(async () => flushPromises());
@@ -1519,6 +1588,83 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     await act(async () => flushPromises());
     expect(props().acquisition.phase).toBe("ready");
     expect(mockAcquire).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps translating when a known CC button briefly loses aria-pressed before reporting false", async () => {
+    create();
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    const cc = document.querySelector(".ytp-subtitles-button");
+    cc.removeAttribute("aria-pressed");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    cc.setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+    expect(mockManagers[0].destroy).not.toHaveBeenCalled();
+  });
+
+  test("stops the renderer when a CC button bound without aria-pressed later reports false", async () => {
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button"></button></div></div>';
+    create();
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    const cc = document.querySelector(".ytp-subtitles-button");
+    cc.setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(mockManagers[0].destroy).toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
+
+    cc.setAttribute("aria-pressed", "true");
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(2);
+    expect(props().acquisition.phase).toBe("ready");
+  });
+
+  test("keeps running when an initially unattributed CC button later reports false with active ASR service", async () => {
+    mockAsrService = { apiSlug: "asr", apiType: "openai" };
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button"></button></div></div>';
+    create({ asrApiSlug: "asr" });
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    document
+      .querySelector(".ytp-subtitles-button")
+      .setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+  });
+
+  test("stops an acquisition during early cache lookup when CC reports false", async () => {
+    let finishCacheLookup;
+    captionCacheRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCacheLookup = resolve;
+        })
+    );
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button"></button></div></div>';
+    create({ showList: false });
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("loading");
+    expect(mockAcquire).not.toHaveBeenCalled();
+
+    document
+      .querySelector(".ytp-subtitles-button")
+      .setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("cc_off");
+
+    finishCacheLookup(null);
+    await act(async () => flushPromises());
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
   });
 
   test("fetch retry failure preserves same-track subtitles and translation retry does not fetch", async () => {
