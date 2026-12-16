@@ -1081,21 +1081,21 @@ export class Translator {
     }
 
     if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", () => this.#run());
+      document.addEventListener("DOMContentLoaded", this.#run, { once: true });
     } else {
       this.#run();
     }
   }
 
   // 启动
-  #run() {
+  #run = () => {
     if (this.#editorPaused) return;
     if (this.#rule.transOpen === "true") {
       this.enable();
     } else if (this.#setting.preInit) {
       this.#init();
     }
-  }
+  };
 
   // 初始化
   #init() {
@@ -6045,6 +6045,10 @@ overflow-wrap: anywhere !important;`;
 
   // 开启翻译
   enable() {
+    if (this.#editorPaused) return;
+    // SPA restarts and popup replies read the switch while terminology is still loading.
+    this.#rule.transOpen = "true";
+
     const sources = [
       ...terminologySourceList(this.#rule),
       this.#apiSetting || {},
@@ -6085,10 +6089,9 @@ overflow-wrap: anywhere !important;`;
       return this.#terminologyLoading;
     }
 
-    if (this.#enabled || this.#editorPaused) return;
+    if (this.#enabled) return;
     this.#terminologyWarning = terminologyWarningHandler(this.#setting.uiLang);
     this.#enabled = true;
-    this.#rule.transOpen = "true";
     this.#cancelTranslationRequests();
     this.#restorePendingPlainTextPreSources();
 
@@ -6141,17 +6144,20 @@ overflow-wrap: anywhere !important;`;
     }
   }
 
-  // 关闭翻译
+  // Explicitly switching off also cancels a start still waiting for the DOM or terminology.
   disable() {
-    if (this.#terminologyLoading) {
-      this.#cancelTranslationRequests();
-      this.#terminologyLoading = null;
-    }
+    this.#rule.transOpen = "false";
+    if (this.#enabled || this.#terminologyLoading)
+      this.#deactivateTranslation();
+  }
+
+  // Teardown is shared with SPA replacement and editor pauses. Keep the page preference intact.
+  #deactivateTranslation() {
+    this.#cancelTranslationRequests();
+    this.#terminologyLoading = null;
     if (!this.#enabled) return;
     this.#enabled = false;
     this.#terminologyReady = false;
-    this.#rule.transOpen = "false";
-    this.#cancelTranslationRequests();
     // 关闭翻译时立即废弃语言检测中的按住任务
     this.#holdGeneration += 1;
 
@@ -6220,7 +6226,8 @@ overflow-wrap: anywhere !important;`;
 
   // 停止运行
   stop({ preserveInjector = false } = {}) {
-    this.#cancelTranslationRequests();
+    document.removeEventListener("DOMContentLoaded", this.#run);
+    this.#deactivateTranslation();
     this.setTouchMode("off");
     document.removeEventListener(
       EVENT_FAVORITE_WORD_CHANGE,
@@ -6229,8 +6236,6 @@ overflow-wrap: anywhere !important;`;
     document.removeEventListener("mouseover", this.#boundFavoriteMouseOver);
     document.removeEventListener("mouseout", this.#boundFavoriteMouseOut);
     this.#removeTranslatedLinkActivation();
-    this.#hideHoverBubble();
-    this.disable();
     this.#resetOptions();
     this.#disableMouseHover();
     this.#disableTransOnlyRevert();
@@ -6471,7 +6476,11 @@ overflow-wrap: anywhere !important;`;
   }
 
   get rule() {
-    return { ...this.#rule };
+    // A hidden editor preview reports off without changing the page preference.
+    return {
+      ...this.#rule,
+      transOpen: this.#editorPaused ? "false" : this.#rule.transOpen,
+    };
   }
 
   get eventName() {

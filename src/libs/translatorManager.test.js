@@ -73,50 +73,7 @@ jest.mock("./browser", () => ({
 }));
 
 jest.mock("./translator", () => ({
-  Translator: jest.fn().mockImplementation((args) => {
-    mockTranslatorArgs.push(args);
-    const instance = {
-      setting: args.setting,
-      rule: args.rule,
-      stop: jest.fn(function stop() {
-        this.rule.transOpen = "false";
-      }),
-      setTouchMode: jest.fn(function (mode, direction) {
-        if (direction)
-          this.setting.mouseHoverSetting = {
-            ...this.setting.mouseHoverSetting,
-            touchDirection: direction,
-          };
-        return mode;
-      }),
-      rescan: jest.fn(),
-      toggle: jest.fn(),
-      enable: jest.fn(),
-      disable: jest.fn(),
-      toggleTransOnly: jest.fn(),
-      toggleStyle: jest.fn(),
-      updateRule: jest.fn(function updateRule(patch) {
-        this.rule = { ...this.rule, ...patch };
-      }),
-      updateApiSettings: jest.fn(function updateApiSettings(transApis) {
-        this.setting = { ...this.setting, transApis };
-      }),
-      toggleTransbox: jest.fn(function toggleTransbox() {
-        this.setting.tranboxSetting.transOpen =
-          !this.setting.tranboxSetting.transOpen;
-      }),
-      toggleMouseHover: jest.fn(function toggleMouseHover() {
-        this.setting.mouseHoverSetting.useMouseHover =
-          !this.setting.mouseHoverSetting.useMouseHover;
-      }),
-      toggleInputTranslate: jest.fn(function toggleInputTranslate() {
-        this.setting.inputRule.transOpen = !this.setting.inputRule.transOpen;
-      }),
-      toggleHoverNode: jest.fn(),
-    };
-    mockTranslatorInstances.push(instance);
-    return instance;
-  }),
+  Translator: jest.fn(),
 }));
 
 jest.mock("./tranbox", () => ({
@@ -237,9 +194,7 @@ function setupMockConstructors() {
     const instance = {
       setting: args.setting,
       rule: args.rule,
-      stop: jest.fn(function stop() {
-        this.rule.transOpen = "false";
-      }),
+      stop: jest.fn(),
       setTouchMode: jest.fn(function (mode, direction) {
         if (direction)
           this.setting.mouseHoverSetting = {
@@ -250,8 +205,12 @@ function setupMockConstructors() {
       }),
       rescan: jest.fn(),
       toggle: jest.fn(),
-      enable: jest.fn(),
-      disable: jest.fn(),
+      enable: jest.fn(function enable() {
+        this.rule.transOpen = "true";
+      }),
+      disable: jest.fn(function disable() {
+        this.rule.transOpen = "false";
+      }),
       toggleTransOnly: jest.fn(),
       toggleStyle: jest.fn(),
       updateRule: jest.fn(function updateRule(patch) {
@@ -488,20 +447,26 @@ describe("TranslatorManager SPA lifecycle", () => {
     }
   );
 
-  test("restarts runtime modules when body is replaced", async () => {
-    const manager = createManager();
-    manager.start();
+  test.each([true, false])(
+    "restarts runtime modules with the user's latest translation switch (%s) when body is replaced",
+    async (enabled) => {
+      const manager = createManager({ rule: { transOpen: String(!enabled) } });
+      manager.start();
+      sendRuntimeMessage({ action: "trans-toggle", args: { enabled } });
 
-    replaceBody();
-    await flushMutationObserver();
-    jest.runOnlyPendingTimers();
+      replaceBody();
+      await flushMutationObserver();
+      jest.runOnlyPendingTimers();
 
-    expect(Translator).toHaveBeenCalledTimes(2);
-    expect(mockTranslatorInstances[0].stop).toHaveBeenCalledTimes(1);
-    expect(mockPopupInstances[0].destroy).toHaveBeenCalledTimes(1);
-    expect(mockFabInstances[0].destroy).toHaveBeenCalledTimes(1);
-    expect(browser.runtime.onMessage.addListener).toHaveBeenCalledTimes(1);
-  });
+      expect(Translator).toHaveBeenCalledTimes(2);
+      expect(mockTranslatorArgs[1].rule.transOpen).toBe(String(enabled));
+      expect(mockTranslatorInstances[0].stop).toHaveBeenCalledTimes(1);
+      expect(mockPopupInstances[0].destroy).toHaveBeenCalledTimes(1);
+      expect(mockFabInstances[0].destroy).toHaveBeenCalledTimes(1);
+      expect(browser.runtime.onMessage.addListener).toHaveBeenCalledTimes(1);
+      expect(browser.storage.onChanged.addListener).toHaveBeenCalledTimes(1);
+    }
+  );
 
   test("coordinates screenshot FAB suspension and closes the image session before destroying the FAB", () => {
     const manager = createManager();
