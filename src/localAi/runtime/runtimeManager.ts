@@ -1,5 +1,5 @@
 import { PaddleOCR, type OcrResult } from "@paddleocr/paddleocr-js";
-import { LocalModelManager } from "../core/modelManager";
+import { LocalModelManager } from "../core/localModelManager";
 import { captureDiagnostic, diagnosticDetail } from "../../libs/diagnostics/transport";
 import { summary, preview } from "../../libs/diagnostics/privacy";
 import { CATALOG, OCR_GROUPS, getCatalogModel } from "../core/catalog";
