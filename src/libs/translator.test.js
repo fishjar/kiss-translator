@@ -5644,6 +5644,88 @@ describe("Translator rule styles", () => {
     expect(wrapper.textContent).toBe("Translated mixed inline content");
   });
 
+  test("compiles one favorite regex per word list across paragraphs and rescans", () => {
+    document.body.innerHTML = `
+      <main id="root">
+        <p>Native library tools</p>
+        <p>Library for native tools</p>
+      </main>
+    `;
+    const highlights = document.getElementsByClassName(
+      Translator.KISS_CLASS.highlight
+    );
+    const regex = jest.spyOn(global, "RegExp");
+    try {
+      const translator = createTranslator(
+        { transOpen: "false", highlightWords: OPT_HIGHLIGHT_WORDS_BEFORETRANS },
+        { preInit: true },
+        ["native", "NATIVE", "library"]
+      );
+      translator.rescan();
+      expect(highlights).toHaveLength(4);
+      document.dispatchEvent(
+        new CustomEvent(EVENT_FAVORITE_WORD_CHANGE, {
+          detail: { word: "tools", isFavorite: true },
+        })
+      );
+      expect(highlights).toHaveLength(6);
+      translator.rescan({ clearFavoriteHighlights: true });
+      expect(highlights).toHaveLength(6);
+
+      expect(
+        regex.mock.calls
+          .filter(
+            ([pattern, flags]) =>
+              flags === "gi" &&
+              typeof pattern === "string" &&
+              pattern.startsWith("\\b(")
+          )
+          .map(([pattern]) => pattern)
+      ).toEqual([
+        "\\b(native|library)\\b",
+        "\\b(tools)\\b",
+        "\\b(native|library|tools)\\b",
+      ]);
+    } finally {
+      regex.mockRestore();
+    }
+  });
+
+  test("matches literal favorites across nodes after removal and re-adding", () => {
+    document.body.innerHTML = `
+      <main id="root">
+        <p>Node.js and NodeXjs</p>
+        <p>NODE.JS with a+b, aab and mynode.js</p>
+      </main>
+    `;
+    const translator = createTranslator(
+      { transOpen: "false", highlightWords: OPT_HIGHLIGHT_WORDS_BEFORETRANS },
+      { preInit: true },
+      ["node.js", "a+b"]
+    );
+    const highlights = () =>
+      Array.from(
+        document.querySelectorAll(`#root .${Translator.KISS_CLASS.highlight}`),
+        (node) => node.textContent
+      );
+    const update = (word, isFavorite) => {
+      document.dispatchEvent(
+        new CustomEvent(EVENT_FAVORITE_WORD_CHANGE, {
+          detail: { word, isFavorite },
+        })
+      );
+      translator.rescan({ clearFavoriteHighlights: true });
+    };
+
+    expect(highlights()).toEqual(["Node.js", "NODE.JS", "a+b"]);
+    update("NODE.JS", false);
+    expect(highlights()).toEqual(["a+b"]);
+    update("a+b", false);
+    expect(highlights()).toEqual([]);
+    update("node.js", true);
+    expect(highlights()).toEqual(["Node.js", "NODE.JS"]);
+  });
+
   test("keeps pre-translation highlights out of the translation request", async () => {
     const sourceText = "A model evaluation security incident report";
     document.body.innerHTML = '<main id="root"><p id="target"></p></main>';
