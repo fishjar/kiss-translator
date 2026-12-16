@@ -127,7 +127,8 @@ flowchart LR
 
 - **双构建衔接**：`config-overrides.js` 将 `runtimeManager` 别名映射至 `src/localAi/runtime/runtimeManager.webpack.js`，实际推理产物由 `vite.config.local-ai.ts` 构建到 `.local-ai-build/`，并通过 `src/scripts/local-ai-cache.mjs` 做增量缓存。
 - **关键源码入口**：
-  - 模型目录与下载管理：`src/localAi/core/catalog.ts`、`downloadManager.ts`、`modelManager.ts`、`opfs.ts`
+  - 模型管理：扩展 UI 通过 `src/localAi/core/modelManager.ts` 的 `sharedModelManager` 发送 RPC。推理端的 `RuntimeManager` 直接从 `core/localModelManager.ts` 加载本地实现，避免反向引入 `runtimeHostAdapter.ts`。
+  - 模型目录与下载存储：`src/localAi/core/catalog.ts`、`downloadManager.ts`、`opfs.ts`
   - 硬件后端与内存调度：`src/localAi/core/deviceManager.ts`、`backendScheduler.ts`、`modelMemory.ts`
   - 推理结果缓存：`src/localAi/core/inferenceCache.ts`（缓存文本与结构化结果，不缓存二进制音视频/图片）
 
