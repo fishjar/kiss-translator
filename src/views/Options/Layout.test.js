@@ -38,6 +38,33 @@ test("uses full-width rail for file translation page", () => {
   expect(isFullWidthOptionsPage("/apis")).toBe(false);
 });
 
+test("blocks selection from the page margins without blocking blur or content selection", () => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const selection = document.getSelection();
+  const isPrevented = (target, type) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    act(() => root.render(<Layout />));
+    const main = container.querySelector("main");
+    const heading = main.querySelector("h1");
+    expect(isPrevented(heading, "selectstart")).toBe(false);
+    selection.selectAllChildren(heading);
+    expect(selection.toString()).toBe(heading.textContent);
+
+    expect(isPrevented(main, "mousedown")).toBe(false);
+    expect(isPrevented(main, "selectstart")).toBe(true);
+    expect(selection.rangeCount).toBe(0);
+  } finally {
+    selection.removeAllRanges();
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
 test("shows the current plugin API next to the plugin page description", () => {
   mockPathname = "/plugins";
   const container = document.createElement("div");

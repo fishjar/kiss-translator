@@ -132,6 +132,7 @@ export default function Layout() {
   }, []);
   const navigationTriggerRef = useRef(null);
   const backgroundRef = useRef(null);
+  const mainRef = useRef(null);
   const [latestVersion, setLatestVersion] = useState("");
   const isMobile = useMediaQueryMatch("(max-width: 1179px)");
   const isWidePage = isWideOptionsPage(pathname);
@@ -179,6 +180,20 @@ export default function Layout() {
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
   }, [location.pathname]);
+
+  useEffect(() => {
+    const main = mainRef.current;
+    // Chromium can focus a nearby input when a slight drag or triple-click
+    // starts in the margin. Cancel selection only, so mousedown still blurs.
+    const preventMarginSelection = (event) => {
+      if (event.target !== main) return;
+      event.preventDefault();
+      main.ownerDocument.getSelection()?.removeAllRanges();
+    };
+    main.addEventListener("selectstart", preventMarginSelection);
+    return () =>
+      main.removeEventListener("selectstart", preventMarginSelection);
+  }, []);
 
   useLayoutEffect(() => {
     if (!isMobile || !navigationOpen) return undefined;
@@ -359,7 +374,7 @@ export default function Layout() {
               onLocalAiUnavailable={showLiteDialog}
             />
           )}
-          <main className="kt-options-main">
+          <main className="kt-options-main" ref={mainRef}>
             <div
               className={`kt-options-main__inner ${
                 isFullWidthPage
