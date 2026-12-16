@@ -6045,6 +6045,10 @@ overflow-wrap: anywhere !important;`;
 
   // 开启翻译
   enable() {
+    if (this.#editorPaused) return;
+    // SPA restarts and popup replies read the switch while terminology is still loading.
+    this.#rule.transOpen = "true";
+
     const sources = [
       ...terminologySourceList(this.#rule),
       this.#apiSetting || {},
@@ -6085,10 +6089,9 @@ overflow-wrap: anywhere !important;`;
       return this.#terminologyLoading;
     }
 
-    if (this.#enabled || this.#editorPaused) return;
+    if (this.#enabled) return;
     this.#terminologyWarning = terminologyWarningHandler(this.#setting.uiLang);
     this.#enabled = true;
-    this.#rule.transOpen = "true";
     this.#cancelTranslationRequests();
     this.#restorePendingPlainTextPreSources();
 

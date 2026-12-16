@@ -258,6 +258,34 @@ describe("Translator rule styles", () => {
     }
   });
 
+  test("manual enable survives recreation while terminology is loading", async () => {
+    const { loadTerminologySnapshot } = require("./terminologyStorage");
+    const loads = [];
+    loadTerminologySnapshot.mockImplementation(
+      () => new Promise((resolve) => loads.push(resolve))
+    );
+    document.body.innerHTML = '<main id="root"><p>New article text</p></main>';
+    const translator = createTranslator({
+      transOpen: "false",
+      termsList: ["topic"],
+    });
+
+    translator.enable();
+    const snapshot = translator.rule;
+    expect(snapshot.transOpen).toBe("true");
+    translator.stop();
+    createTranslator(snapshot);
+    expect(loadTerminologySnapshot).toHaveBeenCalledTimes(2);
+
+    loads[0]([]);
+    await flushAsync();
+    expect(apiTranslate).not.toHaveBeenCalled();
+    loads[1]([{ id: "topic", terms: "", aiTerms: "" }]);
+    await flushAsync();
+    expect(apiTranslate).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".kiss-translator-wrapper")).not.toBeNull();
+  });
+
   test("disabling during terminology loading keeps translation off after recreation", async () => {
     const { loadTerminologySnapshot } = require("./terminologyStorage");
     loadTerminologySnapshot.mockResolvedValue([]);
