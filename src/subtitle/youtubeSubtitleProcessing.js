@@ -326,19 +326,27 @@ function findInlineBracketEnd(events, start, timeout) {
       if (closers.length) continue;
 
       const next = events[i + 1];
-      const suffix =
-        text.slice(pos + 1).trimStart() ||
-        (next && next.start - events[i].end <= timeout
-          ? next.text?.trimStart()
-          : "");
-      if (/^[:：]/.test(suffix)) return -1; // [A]: 是说话人标记。
+      let suffix = text.slice(pos + 1);
+      if (!suffix.trim() && next && next.start - events[i].end <= timeout) {
+        suffix = ` ${next.text || ""}`;
+      }
+      if (/^\s*[:：]/.test(suffix)) return -1; // [A]: 是说话人标记。
       parts.push(text.slice(0, pos));
       const content = parts.join(" ").slice(1).trim();
+      // 没有冒号时只把句首形式视作新说话人；如 [A] and [B] 中的小写续文仍接在上一句。
+      if (
+        bracket === "]" &&
+        /^(?:\p{Nd}+\p{L}?|\p{Lu})$/u.test(content) &&
+        /^\s+(?:(?:[\p{Quotation_Mark}…¿¡]|\.{3})\s*)*(?!\p{Lowercase})[\p{L}\p{Nd}]/u.test(
+          suffix
+        )
+      ) {
+        return -1;
+      }
       // 加号也常出现在声音说明中。用 0 代表每个变量或数值，只接受由这些操作数组成的简单算式。
-      const operands = content.replace(
-        /[a-zA-Z]|\p{Script=Greek}|\p{Nd}+(?:[.,]\p{Nd}+)?/gu,
-        "0"
-      );
+      const operands = content
+        .replace(/\p{Nd}+(?:[.,]\p{Nd}+)?/gu, "0")
+        .replace(/0?[a-zA-Z\p{Script=Greek}]/gu, "0");
       const isMath =
         /(?!\+)\p{Sm}/u.test(content) ||
         /^[+-]?0(?:\s*[-+*/^]\s*[+-]?0)*$/.test(operands);

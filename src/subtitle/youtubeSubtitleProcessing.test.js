@@ -649,6 +649,48 @@ describe("youtubeSubtitleProcessing", () => {
       "[Alex + Sam]: Final call.",
       "[α]：Final call.",
     ].map((text) => [["We are live", text], true, ["We are live", text]]),
+    ...[false, true].flatMap((isAsr) => [
+      ...[
+        "[2] I will take it from here.",
+        "[A] Thanks.",
+        "[2] 42 people came.",
+        "[2] …I see.",
+        "[2] ...I see.",
+        "[A] ¿Qué tal?",
+        "[2] 今日は。",
+        "[A] ǅuro!",
+      ].map((speech) => [
+        ["Thanks for joining", speech],
+        isAsr,
+        ["Thanks for joining", speech],
+      ]),
+      ...["[2] != 3.", "[2] % 3.", "[2] (x + 1)."].map((expression) => [
+        ["Evaluate", expression],
+        isAsr,
+        [`Evaluate ${expression}`],
+      ]),
+      [
+        ["We found that", "[A] and [B] differ."],
+        isAsr,
+        ["We found that [A] and [B] differ."],
+      ],
+      [
+        ["Results from reference", "[2] show the effect."],
+        isAsr,
+        ["Results from reference [2] show the effect."],
+      ],
+      [["Simplify", "(2x + 1)", "first."], isAsr, ["Simplify (2x + 1) first."]],
+    ]),
+    [["Evaluate", "[x] first."], true, ["Evaluate [x] first."]],
+    [["Add", "[2] + 3."], true, ["Add [2] + 3."]],
+    [["Multiply", "[2]x."], false, ["Multiply [2]x."]],
+    [["See", "[2] …"], false, ["See [2] …"]],
+    [
+      ["Hello", "[2A] Everyone ready?"],
+      true,
+      ["Hello", "[2A] Everyone ready?"],
+    ],
+    [["Hello", "[12] «Bonjour.»"], true, ["Hello", "[12] «Bonjour.»"]],
   ])(
     "preserves rule subtitle boundaries for %j (ASR %s)",
     (texts, isAsr, expected) => {
