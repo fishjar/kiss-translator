@@ -3347,6 +3347,13 @@ export class Translator {
       ) {
         stack.push(node.content);
       }
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        // 移除 Shadow DOM 宿主时不会触发其内部 MutationObserver，需一并递归释放
+        const shadowRoot = this.#getShadowRoot(node);
+        if (shadowRoot) {
+          stack.push(shadowRoot);
+        }
+      }
     }
   }
 

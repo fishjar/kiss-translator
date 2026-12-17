@@ -6007,6 +6007,25 @@ describe("Translator rule styles", () => {
       expect(reordered.querySelector(highlight)).not.toBeNull();
     });
 
+    test("drops favorite highlight scopes inside removed shadow hosts", async () => {
+      document.body.innerHTML =
+        '<main id="root"><div id="host"></div><div id="kept"></div></main>';
+      const host = document.getElementById("host");
+      const kept = document.getElementById("kept");
+      const removedShadow = host.attachShadow({ mode: "open" });
+      removedShadow.innerHTML = "<p>Library</p>";
+      const keptShadow = kept.attachShadow({ mode: "open" });
+      keptShadow.innerHTML = "<p>Library</p>";
+
+      createTranslator({ ...rule, scanAll: "true" }, { preInit: true });
+      host.remove();
+      await Promise.resolve();
+      changeFavorite("library", true);
+
+      expect(removedShadow.querySelector(highlight)).toBeNull();
+      expect(keptShadow.querySelector(highlight)).not.toBeNull();
+    });
+
     test("refreshes a reattached paragraph after favorites changed while detached", async () => {
       document.body.innerHTML = '<main id="root"><p>Native library</p></main>';
       createTranslator(rule, { preInit: true }, ["native"]);
