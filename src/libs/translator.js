@@ -373,6 +373,8 @@ export class Translator {
   #useSheetFallback = false; // Firefox 跨作用域限制标记：adoptedStyleSheets 不可用时直接走内联 <style>
   #apisMap = new Map(); // 用于接口快速查找
   #favWords = []; // 收藏词汇
+  // Replace the array on edits so cached regexes expire with their word lists.
+  #favoriteWordRegexes = new WeakMap();
   #favoriteHighlightScopes = new Set(); // 已进入收藏词高亮流程的扫描单元
   #favoriteSourceGroups = new WeakMap(); // 高亮替换节点时同步翻译组持有的原文
 
@@ -3207,11 +3209,11 @@ export class Translator {
       return;
     }
 
+    wordRegex.lastIndex = 0;
     if (!wordRegex.test(textNode.textContent)) {
       return;
     }
 
-    wordRegex.lastIndex = 0;
     const fragments = textNode.textContent.split(wordRegex);
     const newNodes = [];
 
@@ -3262,9 +3264,14 @@ export class Translator {
       return;
     }
 
-    const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const escapedWords = words.map(escapeRegex);
-    const wordRegex = new RegExp(`\\b(${escapedWords.join("|")})\\b`, "gi");
+    let wordRegex = this.#favoriteWordRegexes.get(words);
+    if (!wordRegex) {
+      wordRegex = new RegExp(
+        `\\b(${words.map(escapeRegex).join("|")})\\b`,
+        "gi"
+      );
+      this.#favoriteWordRegexes.set(words, wordRegex);
+    }
 
     if (Translator.isElementOrFragment(parentNode)) {
       const walker = document.createTreeWalker(
@@ -3339,8 +3346,10 @@ export class Translator {
     });
 
     if (isFavorite) {
+      // Share one cache key across scopes without compiling the full list.
+      const addedWords = [word.trim()];
       scopes.forEach((scope) => {
-        this.#highlightWordsDeeply(scope, [word.trim()]);
+        this.#highlightWordsDeeply(scope, addedWords);
       });
     } else {
       this.#removeFavoriteWordHighlights(normalized, scopes);
