@@ -115,10 +115,13 @@ export function parseBilingualVtt(vttText) {
   const cues = cleanText.split(/\n[ \t]*\n+/);
   const result = [];
 
-  // 判断首个块是否为 "WEBVTT" 文件头，若是则跳过它，从索引 1 开始解析
-  const startIndex = cues[0].toUpperCase().includes("WEBVTT") ? 1 : 0;
+  // A cue identifier may also start with WEBVTT when the response has no header.
+  const [firstLine, secondLine = ""] = cues[0].split("\n", 2);
+  const hasHeader =
+    /^WEBVTT(?:[ \t]|$)/i.test(firstLine) &&
+    !/^[ \t]*\d[\d:.,]*[ \t]*-->[ \t]*\d/.test(secondLine);
 
-  for (let i = startIndex; i < cues.length; i++) {
+  for (let i = hasHeader ? 1 : 0; i < cues.length; i++) {
     const cue = cues[i];
     // 每一个合法的字幕块必须包含 "-->" 时间轴指示器，否则跳过
     if (!cue.includes("-->")) continue;

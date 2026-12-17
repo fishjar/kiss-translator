@@ -80,6 +80,22 @@ describe("vtt", () => {
     ]);
   });
 
+  test.each(["1", "WebVTT intro"])(
+    "keeps a headerless first cue with identifier %s that mentions WebVTT",
+    (identifier) => {
+      const cue = `${identifier}\n00:01.000 --> 00:02.000\nWhat is WebVTT?\nSubtitle format`;
+
+      expect(parseBilingualVtt(cue)).toEqual([
+        {
+          start: 1000,
+          end: 2000,
+          text: "What is WebVTT?",
+          translation: "Subtitle format",
+        },
+      ]);
+    }
+  );
+
   test("parseBilingualVtt ignores trailing WebVTT cue settings after end timestamp", () => {
     const vttWithSettings = [
       "WEBVTT",
