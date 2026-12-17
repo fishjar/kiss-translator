@@ -86,6 +86,9 @@ const safeDecodeSegment = (segment) => {
 const splitPathSegments = (value = "") =>
   String(value).trim().split("/").filter(Boolean);
 
+const hasDotSegment = (segments) =>
+  segments.some((segment) => segment === "." || segment === "..");
+
 const isLocalOrIpHost = (hostname) => {
   const lower = hostname.toLowerCase();
   return (
@@ -172,8 +175,18 @@ export const buildS3RequestUrl = ({
   );
   const prefixSegments = splitPathSegments(prefix);
   const keySegments = splitPathSegments(key);
+  // RFC 3986 不转义 "."，若保留 dot-segment，fetch 发包前会按 URL 规范折叠，
+  // 导致实际请求路径与 SigV4 签名路径不一致（Path-Style 下还会跳出 bucket）。
+  if (hasDotSegment(prefixSegments)) {
+    throw new Error("Invalid S3 prefix: path segments must not be '.' or '..'");
+  }
   if (keySegments.length === 0) {
     throw new Error("Invalid S3 object key");
+  }
+  if (hasDotSegment(keySegments)) {
+    throw new Error(
+      "Invalid S3 object key: path segments must not be '.' or '..'"
+    );
   }
   const objectSegments = [
     ...(prefixSegments.length > 0 ? prefixSegments : [APP_LCNAME]),
@@ -432,8 +445,9 @@ const requestS3Object = async (rawConfig, method, key, body = "") => {
         typeof parsed.response === "string"
           ? extractXmlTag(parsed.response, "Code")
           : "";
-      // 存储桶本身不存在必须报错，不能误判为“远端尚无同步文件”。
-      if (code !== "NoSuchBucket" && code !== "NoSuchVersion") {
+      // 仅在明确解析出 NoSuchKey 时视为对象不存在；其余 404（如反代 HTML 404、空响应 404）
+      // 一律抛错，避免误判为远端尚无同步文件而继续发出 PUT。
+      if (code === "NoSuchKey") {
         return null;
       }
     }

@@ -200,6 +200,68 @@ describe("buildS3RequestUrl & encodeRfc3986", () => {
       })
     ).toThrow("Invalid S3 object key");
   });
+
+  test("rejects dot segments in prefix and key while keeping normal dots and repeated slashes", () => {
+    for (const forcePathStyle of [false, true]) {
+      for (const badPrefix of [
+        ".",
+        "..",
+        "./a",
+        "a/./b",
+        "a/.",
+        "../a",
+        "a/../b",
+        "a/..",
+        " . ",
+        "/../",
+      ]) {
+        expect(() =>
+          buildS3RequestUrl({
+            endpoint: "https://s3.example.com",
+            bucket: "b",
+            prefix: badPrefix,
+            key: "k.json",
+            forcePathStyle,
+          })
+        ).toThrow("Invalid S3 prefix: path segments must not be '.' or '..'");
+      }
+
+      for (const badKey of [
+        ".",
+        "..",
+        "./k.json",
+        "a/./k.json",
+        "../k.json",
+        "a/../k.json",
+      ]) {
+        expect(() =>
+          buildS3RequestUrl({
+            endpoint: "https://s3.example.com",
+            bucket: "b",
+            prefix: "kiss",
+            key: badKey,
+            forcePathStyle,
+          })
+        ).toThrow(
+          "Invalid S3 object key: path segments must not be '.' or '..'"
+        );
+      }
+    }
+
+    expect(
+      buildS3RequestUrl({
+        endpoint: "https://s3.example.com",
+        bucket: "b",
+        prefix: "a//b/.hidden/v1.0/...",
+        key: "sub//kiss-setting_v2.json",
+        forcePathStyle: true,
+      })
+    ).toEqual({
+      url: "https://s3.example.com/b/a/b/.hidden/v1.0/.../sub/kiss-setting_v2.json",
+      host: "s3.example.com",
+      canonicalUri: "/b/a/b/.hidden/v1.0/.../sub/kiss-setting_v2.json",
+    });
+  });
 });
 
 describe("signS3Request (AWS official SigV4 vectors)", () => {
@@ -382,49 +444,52 @@ describe("getS3Object & putS3Object", () => {
     ).toBe(true);
   });
 
-  test("returns null on GET 404 NoSuchKey or empty 404, but throws on NoSuchBucket and PUT 404", async () => {
-    fetchData.mockRejectedValueOnce(
-      new Error(
-        JSON.stringify({
-          status: 404,
-          statusText: "Not Found",
-          response:
-            "<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>",
-        })
-      )
+  test("returns null only on GET 404 NoSuchKey and throws on other 404 responses without issuing PUT", async () => {
+    const mockHttpError = (response, statusText = "Not Found") =>
+      fetchData.mockRejectedValueOnce(
+        new Error(JSON.stringify({ status: 404, statusText, response }))
+      );
+
+    mockHttpError(
+      "<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>"
     );
     await expect(getS3Object(BASE_CONFIG, "k.json")).resolves.toBeNull();
 
-    fetchData.mockRejectedValueOnce(
-      new Error(
-        JSON.stringify({ status: 404, statusText: "Not Found", response: "" })
-      )
-    );
-    await expect(getS3Object(BASE_CONFIG, "k.json")).resolves.toBeNull();
+    for (const [response, expectedMessage] of [
+      ["", "HTTP 404 Not Found"],
+      [
+        "<html><body><h1>404 Not Found</h1></body></html>",
+        "HTTP 404 Not Found",
+      ],
+      [{ message: "not found" }, "HTTP 404 Not Found"],
+      [
+        "<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist.</Message></Error>",
+        "HTTP 404 Not Found (NoSuchBucket: The specified bucket does not exist.)",
+      ],
+      [
+        "<Error><Code>NoSuchVersion</Code><Message>The specified version does not exist.</Message></Error>",
+        "HTTP 404 Not Found (NoSuchVersion: The specified version does not exist.)",
+      ],
+      [
+        "<Error><Code>InvalidURI</Code><Message>Could not parse URI.</Message></Error>",
+        "HTTP 404 Not Found (InvalidURI: Could not parse URI.)",
+      ],
+    ]) {
+      fetchData.mockClear();
+      mockHttpError(response);
+      await expect(getS3Object(BASE_CONFIG, "k.json")).rejects.toThrow(
+        expectedMessage
+      );
+      expect(fetchData).toHaveBeenCalledTimes(1);
+      expect(fetchData.mock.calls[0][1].method).toBe("GET");
+    }
 
-    fetchData.mockRejectedValueOnce(
-      new Error(
-        JSON.stringify({
-          status: 404,
-          statusText: "Not Found",
-          response:
-            "<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist.</Message></Error>",
-        })
-      )
-    );
-    await expect(getS3Object(BASE_CONFIG, "k.json")).rejects.toThrow(
-      "HTTP 404 Not Found (NoSuchBucket: The specified bucket does not exist.)"
+    mockHttpError("<Error><Code>NoSuchKey</Code></Error>");
+    await expect(putS3Object(BASE_CONFIG, "k.json", "{}")).rejects.toThrow(
+      "HTTP 404 Not Found (NoSuchKey)"
     );
 
-    fetchData.mockRejectedValueOnce(
-      new Error(
-        JSON.stringify({
-          status: 404,
-          statusText: "Not Found",
-          response: "<Error><Code>NoSuchBucket</Code></Error>",
-        })
-      )
-    );
+    mockHttpError("<Error><Code>NoSuchBucket</Code></Error>");
     await expect(putS3Object(BASE_CONFIG, "k.json", "{}")).rejects.toThrow(
       "HTTP 404 Not Found (NoSuchBucket)"
     );

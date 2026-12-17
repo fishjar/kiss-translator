@@ -950,6 +950,16 @@ describe("S3 sync", () => {
     expect(result).toEqual({ value: { darkMode: "dark" }, isNew: false });
   });
 
+  test("rejects without uploading when S3 GET fails with a generic 404", async () => {
+    getSyncWithDefault.mockResolvedValue({ ...s3Config });
+    getS3Object.mockRejectedValue(new Error("HTTP 404 Not Found"));
+
+    await expect(syncData(SETTING_KEY, { darkMode: "dark" })).rejects.toThrow(
+      "HTTP 404 Not Found"
+    );
+    expect(putS3Object).not.toHaveBeenCalled();
+  });
+
   test("downloads newer remote S3 data without writing back", async () => {
     getSyncWithDefault.mockResolvedValue({
       ...s3Config,

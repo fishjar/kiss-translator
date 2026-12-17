@@ -189,9 +189,7 @@ export default function SyncSetting() {
       const base64Config = btoa(jsonString);
       const shareString = `${OPT_SYNCTOKEN_PERFIX}${base64Config}`;
       await navigator.clipboard.writeText(shareString);
-      logger
-        .child("options")
-        .debug("Share string copied to clipboard", shareString);
+      logger.child("options").debug("Share string copied to clipboard");
     } catch (error) {
       logger
         .child("options")
@@ -203,7 +201,7 @@ export default function SyncSetting() {
   const handleImportFromClipboard = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      logger.child("options").debug("read_clipboard", text);
+      logger.child("options").debug("read_clipboard");
       if (text.startsWith(OPT_SYNCTOKEN_PERFIX)) {
         const base64Config = text.slice(OPT_SYNCTOKEN_PERFIX.length);
         const jsonString = atob(base64Config);
@@ -247,7 +245,7 @@ export default function SyncSetting() {
           logger.child("options").warn("Invalid config structure");
         }
       } else {
-        logger.child("options").warn("Invalid share string", text);
+        logger.child("options").warn("Invalid share string");
       }
     } catch (error) {
       logger

@@ -9,6 +9,7 @@ import {
   OPT_SYNCTYPE_WORKER,
 } from "../../config";
 import SyncSetting from "./SyncSetting";
+import { kissLog } from "../../libs/log";
 import { syncSettingAndRules } from "../../libs/sync";
 import { changeSyncEncryptKey } from "../../libs/syncKeyRotation";
 import SettingsSearchTarget from "./SettingsSearchTarget";
@@ -481,5 +482,60 @@ describe("SyncSetting S3 configuration", () => {
 
     targetView.unmount();
     workerView.unmount();
+  });
+
+  test("does not log raw share strings or clipboard text when copying or importing", async () => {
+    let clipboardText = "";
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: jest.fn(async (text) => {
+          clipboardText = text;
+        }),
+        readText: jest.fn(async () => clipboardText),
+      },
+      configurable: true,
+    });
+
+    const view = renderSyncSetting(OPT_SYNCTYPE_S3, "", {
+      syncUrl: "https://s3.us-east-1.amazonaws.com",
+      syncUser: "AKIA_SECRET_USER",
+      syncKey: "SECRET_ACCESS_KEY_VALUE",
+      s3Bucket: "my-bucket",
+      syncEncryptKey: "SUPER_SECRET_PASSPHRASE",
+    });
+    const copyButton = [...view.container.querySelectorAll("button")].find(
+      (element) => element.textContent.trim() === "copy"
+    );
+    const importButton = [...view.container.querySelectorAll("button")].find(
+      (element) => element.textContent.trim() === "import"
+    );
+
+    kissLog.mockClear();
+    await act(async () => copyButton.click());
+    expect(clipboardText.startsWith("kt_")).toBe(true);
+    expect(kissLog.mock.calls).toEqual([["Share string copied to clipboard"]]);
+    expect(JSON.stringify(kissLog.mock.calls)).not.toContain(clipboardText);
+    expect(JSON.stringify(kissLog.mock.calls)).not.toContain(
+      "SECRET_ACCESS_KEY_VALUE"
+    );
+
+    kissLog.mockClear();
+    await act(async () => importButton.click());
+    expect(kissLog.mock.calls).toEqual([["read_clipboard"]]);
+    expect(JSON.stringify(kissLog.mock.calls)).not.toContain(clipboardText);
+
+    const invalidClipboard = "not-a-share-string-PRIVATE_CLIPBOARD_TOKEN";
+    clipboardText = invalidClipboard;
+    mockUpdateSync.mockClear();
+    kissLog.mockClear();
+    await act(async () => importButton.click());
+    expect(mockUpdateSync).not.toHaveBeenCalled();
+    expect(kissLog.mock.calls).toEqual([
+      ["read_clipboard"],
+      ["Invalid share string"],
+    ]);
+    expect(JSON.stringify(kissLog.mock.calls)).not.toContain(invalidClipboard);
+
+    view.unmount();
   });
 });
