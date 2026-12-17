@@ -2,15 +2,22 @@
 // Direct React DOM fixtures require act and explicit DOM queries.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import Settings, {
+import SettingsPage, {
   AutoTranslateClipboardSetting,
   ExtCommands,
 } from "./Setting";
 import UploadButton from "./UploadButton";
 import DownloadButton from "./DownloadButton";
-import { OPT_TRANS_GEMINI, SETTINGS_VERSION_V1 } from "../../config";
+import {
+  OPT_TRANS_GEMINI,
+  SETTINGS_VERSION_V1,
+  STOKEY_RULES,
+  STOKEY_SETTING,
+  STOKEY_WORDS,
+} from "../../config";
 import { browser } from "../../libs/browser";
 import { useAlert } from "../../hooks/Alert";
+import { ConfirmProvider } from "../../hooks/Confirm";
 import { useSetting } from "../../hooks/Setting";
 import { useFab } from "../../hooks/Fab";
 import { useShortcut } from "../../hooks/Shortcut";
@@ -103,6 +110,14 @@ async function renderCommands() {
   });
 
   return { container, root };
+}
+
+function Settings() {
+  return (
+    <ConfirmProvider>
+      <SettingsPage />
+    </ConfirmProvider>
+  );
 }
 
 async function renderSettings() {
@@ -230,6 +245,84 @@ describe("Settings cache feedback", () => {
 });
 
 describe("Settings backup import", () => {
+  test.each([true, false])(
+    "restores only selected datasets after confirmation=%s",
+    async (confirmed) => {
+      mockIsExt = false;
+      localStorage.clear();
+      useAlert.mockReturnValue(alert);
+      useSetting.mockReturnValue({
+        setting: { uiLang: "en", logLevel: 3, clearCache: false },
+        updateSetting: jest.fn(),
+      });
+      useFab.mockReturnValue({ fab: {}, updateFab: jest.fn() });
+      useShortcut.mockReturnValue({ shortcut: [], setShortcut: jest.fn() });
+      const rules = [
+        { pattern: "example.org" },
+        { pattern: "*", transOnly: "true" },
+      ];
+      localStorage.setItem(STOKEY_RULES, JSON.stringify(rules));
+      const { root } = await renderSettings();
+      try {
+        const { handleData } = DownloadButton.mock.calls.find(
+          ([props]) => props.text === "backup_export"
+        )[0];
+        const data = await handleData();
+        const { handleImport } = UploadButton.mock.calls.at(-1)[0];
+        localStorage.removeItem(STOKEY_RULES);
+        localStorage.setItem(STOKEY_WORDS, JSON.stringify({ keep: {} }));
+        let imported;
+        await act(async () => {
+          imported = handleImport(data);
+        });
+        expect(localStorage.getItem(STOKEY_RULES)).toBeNull();
+        const dialog = document.querySelector('[role="dialog"]');
+        const inputs = dialog.querySelectorAll('input[type="checkbox"]');
+        expect(inputs).toHaveLength(3);
+        await act(async () => {
+          inputs[0].click();
+          inputs[2].click();
+          dialog.querySelectorAll("button")[confirmed ? 1 : 0].click();
+          await imported;
+        });
+        expect(JSON.parse(localStorage.getItem(STOKEY_RULES))).toEqual(
+          confirmed ? rules : null
+        );
+        expect(localStorage.getItem(STOKEY_SETTING)).toBeNull();
+        expect(JSON.parse(localStorage.getItem(STOKEY_WORDS))).toEqual({
+          keep: {},
+        });
+        expect(alert.success).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+      } finally {
+        act(() => root.unmount());
+        localStorage.clear();
+        mockIsExt = true;
+      }
+    }
+  );
+
+  test("rejects invalid JSON and standalone rule files without patching settings", async () => {
+    browser.commands.getAll.mockResolvedValue([]);
+    useAlert.mockReturnValue(alert);
+    const updateSetting = jest.fn();
+    useSetting.mockReturnValue({
+      setting: { uiLang: "en", logLevel: 3, clearCache: false },
+      updateSetting,
+    });
+    useFab.mockReturnValue({ fab: {}, updateFab: jest.fn() });
+    const { root } = await renderSettings();
+    try {
+      const { handleImport } = UploadButton.mock.calls.at(-1)[0];
+      await handleImport("{");
+      await handleImport('[{"pattern":"*"}]');
+      expect(alert.error).toHaveBeenCalledTimes(2);
+      expect(alert.error).toHaveBeenCalledWith("backup_import_failed");
+      expect(updateSetting).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   test("identifies a versionless JSON backup as V1 while preserving its fields", async () => {
     browser.commands.getAll.mockResolvedValue([]);
     useAlert.mockReturnValue(alert);
@@ -298,7 +391,9 @@ describe("Settings backup import", () => {
     const { root } = await renderSettings();
 
     try {
-      const { handleData } = DownloadButton.mock.calls.at(-1)[0];
+      const { handleData } = DownloadButton.mock.calls.find(
+        ([props]) => props.text === "backup_settings_only"
+      )[0];
       const exported = handleData();
       expect(JSON.parse(exported)).toEqual({ ...setting, fab });
 

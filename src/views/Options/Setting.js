@@ -21,6 +21,15 @@ import {
 } from "../../libs/clipboard";
 import Grid from "@mui/material/Grid";
 import Typography from "@mui/material/Typography";
+import Checkbox from "@mui/material/Checkbox";
+import FormGroup from "@mui/material/FormGroup";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import { useConfirm } from "../../hooks/Confirm";
+import {
+  exportOverviewBackup,
+  parseOverviewBackup,
+  restoreOverviewBackup,
+} from "../../libs/overviewBackup";
 
 import {
   UI_LANGS,
@@ -40,7 +49,6 @@ import {
   MSG_CONTEXT_MENUS,
   MSG_UPDATE_CSP,
   DEFAULT_HTTP_TIMEOUT,
-  getSettingVersion,
   OPT_LANGS_TO_REVERSED as OPT_LANGS_TO,
 } from "../../config";
 import { useShortcut } from "../../hooks/Shortcut";
@@ -231,6 +239,7 @@ export default function Settings() {
   // 设置 Hook
   const { setting, updateSetting } = useSetting();
   const alert = useAlert();
+  const confirm = useConfirm();
   // 悬浮查词 FAB 浮球设置 Hook
   const { fab, updateFab } = useFab();
 
@@ -254,6 +263,8 @@ export default function Settings() {
     });
   };
 
+  const handleExportError = () => alert.error(i18n("backup_export_failed"));
+
   // Report cache clearing only after the local or background operation completes.
   const handleClearCache = async () => {
     if (await tryClearCaches()) {
@@ -263,21 +274,61 @@ export default function Settings() {
     }
   };
 
-  // Resolve the backup schema before merging with the current settings.
-  // FAB preferences live in their own storage key, so restore them separately.
   const handleImport = async (data) => {
     try {
-      const { fab: importedFab, ...imported } = JSON.parse(data);
-      updateSetting({ ...imported, version: getSettingVersion(imported) });
-      if (
-        importedFab &&
-        typeof importedFab === "object" &&
-        !Array.isArray(importedFab)
-      ) {
-        updateFab(importedFab);
+      const backup = parseOverviewBackup(data);
+      if (backup.format) {
+        const groups = [
+          ["setting", i18n("backup_settings_group")],
+          [
+            "rules",
+            `${i18n("global_rule")} + ${i18n("personal_rules")} (${backup.rules.length - 1})`,
+          ],
+          [
+            "words",
+            `${i18n("vocabulary_book")} (${Object.keys(backup.words).length})`,
+          ],
+        ];
+        const selected = new Set(groups.map(([key]) => key));
+        const confirmed = await confirm({
+          title: i18n("import"),
+          message: (
+            <>
+              {i18n("backup_replace_selected")}
+              <FormGroup>
+                {groups.map(([key, label]) => (
+                  <FormControlLabel
+                    key={key}
+                    label={label}
+                    control={
+                      <Checkbox
+                        defaultChecked
+                        onChange={(_, checked) => {
+                          if (checked) selected.add(key);
+                          else selected.delete(key);
+                        }}
+                      />
+                    }
+                  />
+                ))}
+              </FormGroup>
+            </>
+          ),
+          confirmText: i18n("import"),
+        });
+        if (!confirmed || !selected.size) return;
+        await restoreOverviewBackup(backup, selected);
+      } else {
+        // Old files are partial settings patches and may predate FAB backups.
+        await Promise.all([
+          updateSetting(backup.setting),
+          backup.fab && updateFab(backup.fab),
+        ]);
       }
-    } catch (err) {
-      logger.child("options").error("import setting", err);
+      alert.success(i18n("backup_import_success"));
+    } catch {
+      // JSON parse errors can contain snippets of private backup data.
+      alert.error(i18n("backup_import_failed"));
     }
   };
 
@@ -332,10 +383,20 @@ export default function Settings() {
         >
           <UploadButton text={i18n("import")} handleImport={handleImport} />
           <DownloadButton
-            handleData={() => JSON.stringify({ ...setting, fab }, null, 2)}
-            text={i18n("export")}
-            fileName={`kiss-setting_v2_${Date.now()}.json`}
+            handleData={exportOverviewBackup}
+            text={i18n("backup_export")}
+            fileName={`kiss-backup_${Date.now()}.json`}
+            onError={handleExportError}
           />
+          <DownloadButton
+            handleData={() => JSON.stringify({ ...setting, fab }, null, 2)}
+            text={i18n("backup_settings_only")}
+            fileName={`kiss-setting_v2_${Date.now()}.json`}
+            onError={handleExportError}
+          />
+          <Typography variant="body2" color="text.secondary">
+            {i18n("backup_description")}
+          </Typography>
         </Stack>
 
         {/* 基础参数网格配置区 */}

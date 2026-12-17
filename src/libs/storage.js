@@ -477,19 +477,20 @@ export function saveEdit(
   );
 }
 
+/** Local backups and cloud sync must use the same defaults and migrations. */
+export async function readSyncValue(transaction, storageKey) {
+  const rawValue = await transaction.getObj(storageKey);
+  if (storageKey === STOKEY_SETTING) return normalizeStoredSetting(rawValue);
+  if (storageKey === STOKEY_RULES) return rawValue || DEFAULT_RULES;
+  if (storageKey === STOKEY_WORDS) return rawValue || {};
+  return rawValue;
+}
+
 /** Read business data and sync settings within the page's write boundary. */
 export function readSyncSnapshot(storageKey) {
   return withTransaction(async (transaction) => {
-    const rawValue = await transaction.getObj(storageKey);
+    const value = await readSyncValue(transaction, storageKey);
     const syncConfig = (await transaction.getObj(STOKEY_SYNC)) || DEFAULT_SYNC;
-    const value =
-      storageKey === STOKEY_SETTING
-        ? normalizeStoredSetting(rawValue)
-        : storageKey === STOKEY_RULES
-          ? rawValue || DEFAULT_RULES
-          : storageKey === STOKEY_WORDS
-            ? rawValue || {}
-            : rawValue;
     return { value, syncConfig };
   });
 }
