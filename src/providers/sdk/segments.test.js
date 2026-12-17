@@ -70,6 +70,18 @@ test("XML incrementally emits only complete elements and refuses malformed final
     parseSegments('<root><t id="a">x</root>', { items, format: "xml" })
   ).toThrow();
 });
+test("XML unescapes uppercase named and hex entities without failing", () => {
+  const response =
+    '<root><t id="a">&LT;b&GT;&AMP;&#X4E2D;&#x6587;&LT;/b&GT;</t><t id="b">second</t></root>';
+  expect(parseSegments(response, { items, format: "xml" })).toEqual({ items });
+
+  const parser = createXmlSegmentParser({ items });
+  expect(parser.push(response)).toEqual([
+    { type: "item.complete", id: "a", text: items[0].text },
+    { type: "item.complete", id: "b", text: items[1].text },
+  ]);
+  expect(parser.finish()).toEqual({ items });
+});
 test("NDJSON handles split CRLF, empty frames and a final unterminated record", () => {
   const parser = createNDJSONParser();
   expect(parser.push('{"x":')).toEqual([]);
