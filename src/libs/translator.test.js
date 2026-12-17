@@ -3867,6 +3867,19 @@ describe("Translator rule styles", () => {
   });
 
   describe("paragraph auxiliary nodes", () => {
+    test("only direct non-whitespace text counts on elements and fragments", () => {
+      const fragment = document.createDocumentFragment();
+      const paragraph = document.createElement("p");
+      paragraph.innerHTML = "  <!-- comment --><em>Nested</em> ";
+      fragment.append(paragraph);
+      expect(Translator.hasTextNode(paragraph)).toBe(false);
+      paragraph.append("Direct");
+      expect(Translator.hasTextNode(paragraph)).toBe(true);
+      expect(Translator.hasTextNode(fragment)).toBe(false);
+      fragment.append("Direct");
+      expect(Translator.hasTextNode(fragment)).toBe(true);
+    });
+
     test("refreshes layout snapshots between preview scans", () => {
       document.body.innerHTML =
         '<main id="root"><div id="target">Outer <span id="nested" style="display:none"><div id="block">Nested block</div></span> after.</div></main>';
@@ -6631,6 +6644,26 @@ describe("Translator rule styles", () => {
       document.querySelector(`h3 a .${Translator.KISS_CLASS.warpper}`)
     ).toBeNull();
     expect(requestedTexts).toEqual([]);
+  });
+
+  test("adopts both direct wrappers and restores their sources in order", async () => {
+    document.body.innerHTML = `<main id="root"><p>
+      <b>First source</b><kiss-translator class="kiss-translator-wrapper notranslate">First translation</kiss-translator>
+      <br>
+      <i>Second source</i><kiss-translator class="kiss-translator-wrapper notranslate">Second translation</kiss-translator>
+    </p></main>`;
+    const host = document.querySelector("p");
+    const originals = [...host.children];
+    const translator = createTranslator();
+    await flushAsync();
+    translator.updateRule({ transOnly: "true" });
+    await flushAsync();
+    expect(host.querySelector("b, i")).toBeNull();
+    expect(host.textContent).toMatch(/First translation\s+Second translation/);
+    translator.updateRule({ transOnly: "false" });
+    await flushAsync();
+    expect([...host.children]).toEqual(originals);
+    expect(apiTranslate).not.toHaveBeenCalled();
   });
 
   test("syncs translation-only mode after adopting restored wrappers", async () => {

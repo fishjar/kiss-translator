@@ -95,6 +95,7 @@ import { isSameStorageValue } from "./storageEquality";
 import { KISS_UI_SELECTOR } from "./kissUi";
 
 const PARAGRAPH_METADATA_SELECTOR = "script, style, template";
+const EMPTY_TRANSLATION_WRAPPERS = Object.freeze([]);
 
 // 判定“这次按住在翻译触发前就已经在移动”的最小位移 (CSS 像素)。
 // 用于区分两种按住：一按下就开始移动（本意是拖拽/手势）与按住不动、
@@ -311,7 +312,7 @@ export class Translator {
   // 判断是否直接包含非空文本节点
   static hasTextNode(el) {
     if (!Translator.isElementOrFragment(el)) return false;
-    for (const child of el.childNodes) {
+    for (let child = el.firstChild; child; child = child.nextSibling) {
       if (child.nodeType === Node.TEXT_NODE && /\S/.test(child.nodeValue)) {
         return true;
       }
@@ -2507,7 +2508,7 @@ export class Translator {
         this.#translationUpdates.some(
           ({ hostNode }) => hostNode === targetNode
         ) ||
-        Array.from(this.#findTranslationWrappers(targetNode)).some(
+        this.#findTranslationWrappers(targetNode).some(
           (wrapper) => !this.#translationNodes.has(wrapper)
         );
       if (hasPendingTranslation) {
@@ -5231,11 +5232,20 @@ overflow-wrap: anywhere !important;`;
     this.#hideHoverBubble();
   }
 
-  // 查找指定节点下所有译文节点
+  // Collect direct wrappers before callers move or remove them. Most hosts
+  // have no translation on the first scan, so allocate only on a match.
   #findTranslationWrappers(parentNode) {
-    return parentNode.querySelectorAll(
-      `:scope > .${Translator.KISS_CLASS.warpper}`
-    );
+    let wrappers;
+    for (
+      let child = parentNode.firstElementChild;
+      child;
+      child = child.nextElementSibling
+    ) {
+      if (child.classList?.contains(Translator.KISS_CLASS.warpper)) {
+        (wrappers ??= []).push(child);
+      }
+    }
+    return wrappers ?? EMPTY_TRANSLATION_WRAPPERS;
   }
 
   // 清理所有插入的译文dom
@@ -5521,9 +5531,7 @@ overflow-wrap: anywhere !important;`;
   #tryAdoptExistingTranslationHost(hostNode) {
     if (!Translator.isElementOrFragment(hostNode)) return false;
 
-    const wrappers = Array.from(hostNode.children || []).filter((child) =>
-      child.classList?.contains(Translator.KISS_CLASS.warpper)
-    );
+    const wrappers = this.#findTranslationWrappers(hostNode);
     if (!wrappers.length) return false;
     // Rediscovery must retain the processing token used by pending DOM writes.
     if (this.#processedNodes.has(hostNode)) return true;
