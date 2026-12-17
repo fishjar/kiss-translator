@@ -23,6 +23,7 @@ import {
   OPT_SYNCTYPE_WORKER,
   OPT_SYNCTYPE_WEBDAV,
   OPT_SYNCTYPE_GIST,
+  OPT_SYNCTYPE_S3,
   OPT_SYNCTOKEN_PERFIX,
 } from "../../config";
 import { useRef, useState } from "react";
@@ -39,6 +40,7 @@ import {
   ContentPasteIcon,
   EditIcon,
   FolderSharedRoundedIcon,
+  StorageRoundedIcon,
   SyncIcon,
   VisibilityIcon,
   VisibilityOffIcon,
@@ -56,6 +58,10 @@ const SYNC_METHOD_METADATA = {
   [OPT_SYNCTYPE_WORKER]: {
     Icon: CloudSyncRoundedIcon,
     descriptionKey: "sync_method_worker_description",
+  },
+  [OPT_SYNCTYPE_S3]: {
+    Icon: StorageRoundedIcon,
+    descriptionKey: "sync_method_s3_description",
   },
 };
 
@@ -163,15 +169,24 @@ export default function SyncSetting() {
   // 将当前同步服务的 Url、User、Key 生成一段 Base64 分享口令以支持跨设备一键同步导入
   const handleGenerateShareString = async () => {
     try {
-      const base64Config = btoa(
-        JSON.stringify({
-          syncType: syncType,
-          syncUrl: syncUrl,
-          syncUser: syncUser,
-          syncKey: syncKey,
-          syncEncryptKey: syncEncryptKey,
-        })
+      // 将非 ASCII 字符转义为 \uXXXX，避免含中文路径前缀时 btoa 抛错，同时保持纯 ASCII 分享码与旧版完全兼容。
+      const jsonString = JSON.stringify({
+        syncType: syncType,
+        syncUrl: syncUrl,
+        syncUser: syncUser,
+        syncKey: syncKey,
+        syncEncryptKey: syncEncryptKey,
+        ...(isS3Sync && {
+          s3Bucket,
+          s3Region,
+          s3Prefix,
+          s3ForcePathStyle,
+        }),
+      }).replace(
+        /[\u0080-\uffff]/g,
+        (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`
       );
+      const base64Config = btoa(jsonString);
       const shareString = `${OPT_SYNCTOKEN_PERFIX}${base64Config}`;
       await navigator.clipboard.writeText(shareString);
       logger
@@ -212,6 +227,21 @@ export default function SyncSetting() {
             syncUser: updatedConfig.syncUser,
             syncKey: updatedConfig.syncKey,
             syncEncryptKey: updatedConfig.syncEncryptKey || "",
+            ...(updatedConfig.syncType === OPT_SYNCTYPE_S3 && {
+              s3Bucket:
+                typeof updatedConfig.s3Bucket === "string"
+                  ? updatedConfig.s3Bucket
+                  : "",
+              s3Region:
+                typeof updatedConfig.s3Region === "string"
+                  ? updatedConfig.s3Region
+                  : "",
+              s3Prefix:
+                typeof updatedConfig.s3Prefix === "string"
+                  ? updatedConfig.s3Prefix
+                  : "",
+              s3ForcePathStyle: Boolean(updatedConfig.s3ForcePathStyle),
+            }),
           });
         } else {
           logger.child("options").warn("Invalid config structure");
@@ -305,9 +335,17 @@ export default function SyncSetting() {
     syncUrl = "",
     syncUser = "",
     syncKey = "",
+    s3Bucket = "",
+    s3Region = "",
+    s3Prefix = "",
+    s3ForcePathStyle = false,
     syncEncryptKey = "",
   } = sync;
   const isGistSync = syncType === OPT_SYNCTYPE_GIST;
+  const isS3Sync = syncType === OPT_SYNCTYPE_S3;
+  const syncKeyLabel = i18n(
+    isS3Sync ? "s3_secret_access_key" : "data_sync_key"
+  );
   const selectedSyncMethodIndex = OPT_SYNCTYPE_ALL.indexOf(syncType);
   const tabbableSyncMethodIndex =
     selectedSyncMethodIndex === -1 ? 0 : selectedSyncMethodIndex;
@@ -369,7 +407,11 @@ export default function SyncSetting() {
         {!isGistSync && (
           <TextField
             size="small"
-            label={i18n("data_sync_url")}
+            data-settings-search-id="data_sync_url"
+            label={i18n(isS3Sync ? "s3_endpoint" : "data_sync_url")}
+            placeholder={
+              isS3Sync ? "https://s3.us-east-1.amazonaws.com" : undefined
+            }
             name="syncUrl"
             value={syncUrl}
             onChange={handleChange}
@@ -383,22 +425,55 @@ export default function SyncSetting() {
           />
         )}
 
-        {/* 仅在 WebDAV 模式下显示的用户名输入框 */}
-        {syncType === OPT_SYNCTYPE_WEBDAV && (
+        {/* S3 模式下的存储桶、区域与对象路径前缀配置 */}
+        {isS3Sync && (
+          <>
+            <TextField
+              size="small"
+              label={i18n("s3_bucket")}
+              name="s3Bucket"
+              value={s3Bucket}
+              onChange={handleChange}
+            />
+            <TextField
+              size="small"
+              label={i18n("s3_region")}
+              placeholder="us-east-1"
+              name="s3Region"
+              value={s3Region}
+              onChange={handleChange}
+              helperText={i18n("s3_region_helper")}
+            />
+            <TextField
+              size="small"
+              label={i18n("s3_prefix")}
+              placeholder="kiss-translator"
+              name="s3Prefix"
+              value={s3Prefix}
+              onChange={handleChange}
+              helperText={i18n("s3_prefix_helper")}
+            />
+          </>
+        )}
+
+        {/* 仅在 WebDAV / S3 模式下显示的账户或 Access Key ID 输入框 */}
+        {(syncType === OPT_SYNCTYPE_WEBDAV || isS3Sync) && (
           <TextField
             size="small"
-            label={i18n("data_sync_user")}
+            data-settings-search-id="data_sync_user"
+            label={i18n(isS3Sync ? "s3_access_key_id" : "data_sync_user")}
             name="syncUser"
             value={syncUser}
             onChange={handleChange}
           />
         )}
 
-        {/* 云端数据访问密码或 Worker 同步密钥 */}
+        {/* 云端数据访问密码、Worker 同步密钥或 S3 Secret Access Key */}
         <TextField
           size="small"
+          data-settings-search-id="data_sync_key"
           type={showSyncKey ? "text" : "password"}
-          label={i18n("data_sync_key")}
+          label={syncKeyLabel}
           name="syncKey"
           value={syncKey}
           onChange={handleChange}
@@ -408,9 +483,9 @@ export default function SyncSetting() {
                 <IconButton
                   size="small"
                   edge="end"
-                  aria-label={`${i18n(showSyncKey ? "hide" : "show")} ${i18n(
-                    "data_sync_key"
-                  )}`}
+                  aria-label={`${i18n(
+                    showSyncKey ? "hide" : "show"
+                  )} ${syncKeyLabel}`}
                   onClick={() => setShowSyncKey((value) => !value)}
                   onMouseDown={(e) => e.preventDefault()}
                 >
@@ -420,6 +495,29 @@ export default function SyncSetting() {
             ),
           }}
         />
+
+        {isS3Sync && (
+          <Box>
+            <FormControlLabel
+              label={i18n("s3_force_path_style")}
+              control={
+                <Switch
+                  name="s3ForcePathStyle"
+                  checked={Boolean(s3ForcePathStyle)}
+                  onChange={(_, checked) =>
+                    updateSync({ s3ForcePathStyle: checked })
+                  }
+                  inputProps={{
+                    "aria-describedby": "s3-force-path-style-description",
+                  }}
+                />
+              }
+            />
+            <FormHelperText id="s3-force-path-style-description">
+              {i18n("s3_force_path_style_description")}
+            </FormHelperText>
+          </Box>
+        )}
 
         {/* 只读展示同步加密口令，实际设定/修改统一进入弹窗处理。 */}
         <Box>
@@ -514,6 +612,11 @@ export default function SyncSetting() {
               (!isGistSync && !syncUrl) ||
               !syncKey ||
               !syncEncryptKey ||
+              (isS3Sync &&
+                (!syncUrl.trim() ||
+                  !syncUser.trim() ||
+                  !syncKey.trim() ||
+                  !s3Bucket.trim())) ||
               loading
             }
             onClick={handleSyncTest}

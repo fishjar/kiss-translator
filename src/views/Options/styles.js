@@ -367,7 +367,7 @@ button.kt-options-nav__link { width: 100%; border: none; background: transparent
 .kt-api-detail__primary-actions,
 .kt-api-detail__secondary-actions,
 .kt-api-detail__status-actions { flex-wrap: wrap; }
-.kt-sync-methods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.kt-sync-methods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .kt-sync-method { min-height: 116px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; border: 1px solid var(--kt-linev); border-radius: 12px; background: var(--kt-sf0); box-shadow: inset 0 0 0 0 transparent; color: var(--kt-on); cursor: pointer; text-align: left; transition: border-color .3s, background-color .3s, box-shadow .3s, color .3s, transform .15s; }
 .kt-sync-method:active { transform: scale(.98); }
 .kt-sync-method[aria-checked="true"] { border-color: var(--kt-secc); background: var(--kt-secc); box-shadow: inset 0 0 0 1px var(--kt-secc); color: var(--kt-onsecc); }

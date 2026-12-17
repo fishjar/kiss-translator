@@ -79,6 +79,8 @@ test.each([
   ["黑名单", "selection", "blacklist"],
   ["断句", "subtitle", "ai_segmentation"],
   ["加密", "sync", "data_sync_encrypt_key"],
+  ["S3", "sync", "s3_endpoint"],
+  ["存储桶", "sync", "s3_bucket"],
   ["system prompt", "prompts", "system_prompt", "en"],
   ["REQUEST TIMEOUT", "overview", "http_timeout", "en"],
   ["模型", "apis", "api_model"],

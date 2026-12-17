@@ -13,6 +13,7 @@ jest.mock("../config", () => ({
   KV_SALT_SHARE: "share-salt",
   OPT_SYNCTYPE_WEBDAV: "WebDAV",
   OPT_SYNCTYPE_GIST: "GitHub Gist",
+  OPT_SYNCTYPE_S3: "S3",
 }));
 
 jest.mock("./storage", () => ({
@@ -60,6 +61,11 @@ jest.mock("./fetch", () => ({
   fetchPatcher: jest.fn(),
 }));
 
+jest.mock("./s3", () => ({
+  getS3Object: jest.fn(),
+  putS3Object: jest.fn(),
+}));
+
 jest.mock("./log", () =>
   jest.requireActual("../testUtils/scopedLogMock").withScopedLogMock(
     (() => ({
@@ -95,6 +101,7 @@ import {
 } from "./storage";
 import { decryptSyncValue, encryptSyncValue } from "./syncCrypto";
 import { TERMINOLOGY_SYNC_KEY } from "./terminologyStorage";
+import { getS3Object, putS3Object } from "./s3";
 import { createClient, getPatcher } from "webdav";
 
 const SYNC_DESCRIPTION = "kiss translator sync files";
@@ -885,5 +892,177 @@ describe("GitHub Gist sync", () => {
       JSON.stringify({ setting: true }),
       "stale-local-passphrase"
     );
+  });
+});
+
+describe("S3 sync", () => {
+  const s3Config = {
+    syncType: "S3",
+    syncUrl: "https://s3.us-east-1.amazonaws.com",
+    syncUser: "AKIA_TEST",
+    syncKey: "SECRET_TEST",
+    s3Bucket: "my-bucket",
+    s3Region: "us-east-1",
+    s3Prefix: "backups/kiss",
+    s3ForcePathStyle: true,
+    syncEncryptKey: SYNC_ENCRYPT_KEY,
+    syncMeta: {},
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    encryptSyncValue.mockImplementation((value) =>
+      Promise.resolve(`cipher:${Buffer.from(value).toString("base64")}`)
+    );
+    decryptSyncValue.mockImplementation((value) =>
+      Promise.resolve({
+        value: value.startsWith("cipher:")
+          ? Buffer.from(value.slice("cipher:".length), "base64").toString()
+          : value,
+        encrypted: value.startsWith("cipher:"),
+      })
+    );
+  });
+
+  test("uploads local data on initial sync when remote S3 object is missing", async () => {
+    getSyncWithDefault.mockResolvedValue({ ...s3Config });
+    getS3Object.mockResolvedValue(null);
+    putS3Object.mockResolvedValue();
+
+    const result = await syncData(SETTING_KEY, { darkMode: "dark" });
+
+    expect(getS3Object).toHaveBeenCalledWith(
+      {
+        endpoint: s3Config.syncUrl,
+        accessKeyId: s3Config.syncUser,
+        secretAccessKey: s3Config.syncKey,
+        bucket: s3Config.s3Bucket,
+        region: s3Config.s3Region,
+        prefix: s3Config.s3Prefix,
+        forcePathStyle: true,
+      },
+      SETTING_KEY
+    );
+    expect(putS3Object).toHaveBeenCalledTimes(1);
+    const uploaded = JSON.parse(putS3Object.mock.calls[0][2]);
+    expect(uploaded.key).toBe(SETTING_KEY);
+    expect(uploaded.updateAt).toBe(0);
+    expect(result).toEqual({ value: { darkMode: "dark" }, isNew: false });
+  });
+
+  test("downloads newer remote S3 data without writing back", async () => {
+    getSyncWithDefault.mockResolvedValue({
+      ...s3Config,
+      syncMeta: { [SETTING_KEY]: { updateAt: 100, syncAt: 100 } },
+    });
+    getS3Object.mockResolvedValue(
+      encryptedGistFileContent({ fromCloud: true }, 200)
+    );
+
+    const result = await syncData(SETTING_KEY, { fromCloud: false });
+
+    expect(putS3Object).not.toHaveBeenCalled();
+    expect(result).toEqual({ value: { fromCloud: true }, isNew: true });
+  });
+
+  test("uploads local S3 data when local timestamp is newer", async () => {
+    getSyncWithDefault.mockResolvedValue({
+      ...s3Config,
+      syncMeta: { [SETTING_KEY]: { updateAt: 300, syncAt: 100 } },
+    });
+    getS3Object.mockResolvedValue(
+      encryptedGistFileContent({ fromCloud: true }, 200)
+    );
+
+    const result = await syncData(SETTING_KEY, { fromLocal: true });
+
+    expect(putS3Object).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(putS3Object.mock.calls[0][2]).updateAt).toBe(300);
+    expect(result).toEqual({ value: { fromLocal: true }, isNew: false });
+  });
+
+  test("migrates legacy plaintext S3 object via forceWrite without a second GET", async () => {
+    getSyncWithDefault.mockResolvedValue({ ...s3Config });
+    getS3Object.mockResolvedValue(gistFileContent({ legacy: true }, 50));
+
+    const result = await syncData(SETTING_KEY, { legacy: false });
+
+    expect(result).toEqual({ value: { legacy: true }, isNew: true });
+    expect(getS3Object).toHaveBeenCalledTimes(1);
+    expect(putS3Object).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(putS3Object.mock.calls[0][2]).value).toMatch(/^cipher:/);
+  });
+
+  test.each([
+    ["syncUrl", "   "],
+    ["syncUser", "   "],
+    ["syncKey", "   "],
+    ["s3Bucket", ""],
+    ["s3Bucket", "   "],
+  ])(
+    "skips S3 sync when required field %s is blank (%j)",
+    async (field, val) => {
+      getSyncWithDefault.mockResolvedValue({ ...s3Config, [field]: val });
+
+      const result = await syncData(SETTING_KEY, { a: 1 });
+
+      expect(result).toBeUndefined();
+      expect(getS3Object).not.toHaveBeenCalled();
+      expect(putS3Object).not.toHaveBeenCalled();
+    }
+  );
+
+  test("aborts automatic S3 PUT if autoSync is disabled during GET", async () => {
+    let autoSync = true;
+    getSyncWithDefault.mockImplementation(async () => ({
+      ...s3Config,
+      autoSync,
+      syncMeta: { [SETTING_KEY]: { updateAt: 200, syncAt: 100 } },
+    }));
+    getS3Object.mockImplementation(async () => {
+      autoSync = false;
+      return encryptedGistFileContent({ old: true }, 100);
+    });
+
+    const result = await syncData(
+      SETTING_KEY,
+      { fresh: true },
+      { automatic: true }
+    );
+
+    expect(result).toBeUndefined();
+    expect(putS3Object).not.toHaveBeenCalled();
+  });
+
+  test("rotates encryption passphrase for all four S3 datasets using forceWrite", async () => {
+    const nowSpy = jest.spyOn(Date, "now").mockReturnValue(9999);
+    try {
+      getSyncWithDefault.mockResolvedValue({ ...s3Config });
+      getSettingWithDefault.mockResolvedValue({ setting: true });
+      getRulesWithDefault.mockResolvedValue([]);
+      getWordsWithDefault.mockResolvedValue({});
+      getS3Object.mockResolvedValue(null);
+      putS3Object.mockResolvedValue();
+
+      await changeSyncEncryptKey({
+        oldEncryptKey: SYNC_ENCRYPT_KEY,
+        newEncryptKey: NEW_SYNC_ENCRYPT_KEY,
+      });
+
+      // 4 次预读校验 + 4 次 forceWrite 回写（回写阶段不再额外 GET）。
+      expect(getS3Object).toHaveBeenCalledTimes(4);
+      expect(putS3Object).toHaveBeenCalledTimes(8);
+      const lastConfig = putS3Object.mock.calls[7][0];
+      expect(lastConfig.bucket).toBe("my-bucket");
+      expect(lastConfig.prefix).toBe("backups/kiss");
+      expect(lastConfig.forcePathStyle).toBe(true);
+      expect(putS3Object.mock.calls[7][1]).toBe("kiss-terminology_v1.json");
+      expect(putSync).toHaveBeenLastCalledWith(
+        { syncEncryptKey: NEW_SYNC_ENCRYPT_KEY },
+        { preserveDestination: true }
+      );
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
