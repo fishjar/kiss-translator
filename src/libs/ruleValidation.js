@@ -7,6 +7,23 @@ import {
 } from "../config/rules";
 import { matchValue, type } from "./utils";
 
+// 校验图片最小宽高：保留正有限数值（兼容表单数字字符串），无效或继承时回退默认值
+const normalizeImageMinSize = (value, isGlobal, globalDefault) => {
+  if (value === GLOBAL_KEY) {
+    return isGlobal ? globalDefault : GLOBAL_KEY;
+  }
+  if (
+    typeof value === "number" ||
+    (typeof value === "string" && value.trim() !== "")
+  ) {
+    const num = Number(value);
+    if (Number.isFinite(num) && num > 0) {
+      return num;
+    }
+  }
+  return isGlobal ? globalDefault : GLOBAL_KEY;
+};
+
 /**
  * Normalize personal and subscribed rules. Only the subscription loader
  * filters out global patterns and legacy script fields.
@@ -84,6 +101,11 @@ export const checkRules = (rules) => {
         splitParagraph,
         splitLength,
         highlightWords,
+        imageTransOpen,
+        imageSelector,
+        imageIgnoreSelector,
+        imageMinWidth,
+        imageMinHeight,
       }) => ({
         // 确保字段类型及取值的合法性，不合法或空值时回退到默认占位符或空值
         pattern: pattern.trim(),
@@ -163,6 +185,34 @@ export const checkRules = (rules) => {
         highlightWords: matchValue(
           [GLOBAL_KEY, ...OPT_HIGHLIGHT_WORDS_ALL],
           highlightWords
+        ),
+        imageTransOpen:
+          pattern.trim() === GLOBAL_KEY
+            ? ["true", "false"].includes(imageTransOpen)
+              ? imageTransOpen
+              : GLOBLA_RULE.imageTransOpen
+            : matchValue([GLOBAL_KEY, "true", "false"], imageTransOpen),
+        imageSelector:
+          type(imageSelector) === "string"
+            ? imageSelector
+            : pattern.trim() === GLOBAL_KEY
+              ? GLOBLA_RULE.imageSelector
+              : "",
+        imageIgnoreSelector:
+          type(imageIgnoreSelector) === "string"
+            ? imageIgnoreSelector
+            : pattern.trim() === GLOBAL_KEY
+              ? GLOBLA_RULE.imageIgnoreSelector
+              : "",
+        imageMinWidth: normalizeImageMinSize(
+          imageMinWidth,
+          pattern.trim() === GLOBAL_KEY,
+          GLOBLA_RULE.imageMinWidth
+        ),
+        imageMinHeight: normalizeImageMinSize(
+          imageMinHeight,
+          pattern.trim() === GLOBAL_KEY,
+          GLOBLA_RULE.imageMinHeight
         ),
       })
     );
