@@ -131,6 +131,7 @@ export class YouTubeCaptionProvider {
 
   // 最终处理合并、翻译好的双语字幕数组（包含开始/结束时间、原文、翻译）
   #subtitles = [];
+  #canAppendByStart = true;
   // YouTube 返回的原生字幕事件流数据，直接保存以备重处理/降级使用
   #events = [];
   #rawSubtitleEvents = [];
@@ -1713,7 +1714,9 @@ export class YouTubeCaptionProvider {
             }),
           onAppendSubtitles: ({ subtitles, progressed }) => {
             if (!this.#isStaleProcessing(processingVersion))
-              this.#appendProcessedSubtitles(subtitles, progressed);
+              this.#appendProcessedSubtitles(subtitles, progressed, {
+                incremental: true,
+              });
           },
           onChunkComplete: (chunk) => {
             if (!this.#isStaleProcessing(processingVersion))
@@ -1887,12 +1890,25 @@ export class YouTubeCaptionProvider {
    * @private
    * @param {Array<object>} subtitles 新返回的字幕条目。
    * @param {number} progressed 后台处理进度百分比。
-   * @returns {Array<object>} 本次新增的字幕条目。
+   * @param {boolean} incremental Whether the cues came from an incremental callback.
+   * @returns {Array<object>} Cues added or updated, in input order.
    */
-  #upsertProcessedSubtitles(subtitles, progressed) {
+  #upsertProcessedSubtitles(subtitles, progressed, incremental) {
     if (!subtitles?.length) {
       this.#progressed = progressed;
       return [];
+    }
+
+    if (!this.#subtitles.length) this.#canAppendByStart = true;
+    if (incremental && this.#canAppendByStart && subtitles.length === 1) {
+      const cue = subtitles[0];
+      const last = this.#subtitles.at(-1);
+      // A strictly later start rules out any existing start:end key.
+      if (Number.isFinite(cue.start) && (!last || cue.start > last.start)) {
+        this.#subtitles.push(cue);
+        this.#progressed = progressed;
+        return subtitles;
+      }
     }
 
     const existed = new Map(
@@ -1901,6 +1917,9 @@ export class YouTubeCaptionProvider {
     const changed = [];
 
     for (const subtitle of subtitles) {
+      // A non-finite start can leave even the finite cues out of order after
+      // sorting. Use the full index until this timeline is cleared.
+      if (!Number.isFinite(subtitle.start)) this.#canAppendByStart = false;
       const key = `${subtitle.start}:${subtitle.end}`;
       const index = existed.get(key);
       if (index !== undefined) {
@@ -1927,9 +1946,15 @@ export class YouTubeCaptionProvider {
    * @private
    * @param {Array<object>} subtitles 当前分块生成的字幕条目。
    * @param {number} progressed 后台处理进度百分比。
+   * @param {object} [options] Only incremental callbacks may bypass the full merge.
+   * @param {boolean} [options.incremental=false]
    * @returns {void}
    */
-  #appendProcessedSubtitles(subtitles, progressed) {
+  #appendProcessedSubtitles(
+    subtitles,
+    progressed,
+    { incremental = false } = {}
+  ) {
     if (!this.#asr?.active)
       subtitles = subtitles?.map((cue) => {
         const translation = this.#captionFinalCues.get(
@@ -1941,7 +1966,8 @@ export class YouTubeCaptionProvider {
       });
     const managedSubtitles = this.#upsertProcessedSubtitles(
       subtitles,
-      progressed
+      progressed,
+      incremental
     );
 
     if (!this.#managerInstance && this.#subtitles.length) {
