@@ -212,6 +212,36 @@ test.each(["true", "false"])(
   }
 );
 
+test("auto scan snapshots visible blocks once before a visitor changes the DOM", () => {
+  document.body.innerHTML =
+    '<main>Intro <span>inline</span><p id="first">First</p><p hidden>Hidden</p><p id="last">Last</p></main>';
+  const root = document.querySelector("main");
+  const isBlock = jest.fn((node) => node.tagName === "P");
+  const visited = [];
+  visitTranslationTargets(
+    root,
+    {
+      autoScan: "true",
+      ignoreSelector: "script",
+      isBlock,
+      hasText: () => true,
+    },
+    (node) => {
+      visited.push(node.id || node.tagName);
+      if (node === root) {
+        root.prepend(root.lastElementChild);
+        root.insertAdjacentHTML("beforeend", '<p id="new">New</p>');
+      }
+    }
+  );
+  expect(visited).toEqual(["MAIN", "first", "last"]);
+  expect(isBlock.mock.calls.map(([node]) => node.id || node.tagName)).toEqual([
+    "SPAN",
+    "first",
+    "last",
+  ]);
+});
+
 test("filters stylesheet-hidden source without changing the live DOM", () => {
   document.body.innerHTML =
     '<style>.hidden { display:none }</style><p>Visible<span class="hidden">Secret</span></p>';
