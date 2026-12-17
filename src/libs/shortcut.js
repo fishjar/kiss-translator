@@ -1,6 +1,6 @@
 import { isSameSet } from "./utils";
 
-// 修饰键：剪贴板组合键结束时仍需保留，其抬起由各自的 keyup 事件负责
+// 修饰键：松开 Meta 时仍需保留，其抬起由各自的 keyup 事件负责
 const MODIFIER_KEY = /^(Meta|Control|Alt|Shift)(Left|Right)$/;
 
 /**
@@ -9,16 +9,15 @@ const MODIFIER_KEY = /^(Meta|Control|Alt|Shift)(Left|Right)$/;
  * @param {(pressedKeys: Set<string>, event: KeyboardEvent) => void} onKeyDown - 任意物理键按下（非重复）时的回调
  * @param {(pressedKeys: Set<string>, event: KeyboardEvent) => void} onKeyUp - 任意物理键松开时的回调
  * @param {EventTarget} target - 事件监听的目标 DOM 节点，默认为 window
- * @param {object} [options] - 剪贴板事件补齐 keyup 缺失时的可选行为
- * @param {(code: string) => boolean} [options.shouldKeepKey] - 按下集合被纠正时仍要保留的按键判定，默认为修饰键
- * @param {() => void} [options.onResync] - 按下集合被纠正后的回调，供调用方重置自身派生状态
+ * @param {object} [options] - 可选配置
+ * @param {(remainingKeys: Set<string>) => void} [options.onResync] - 松开 Meta 后清理残留非修饰键时的回调，参数为仍按住的按键集合
  * @returns {() => void} - 用于注销事件监听和清空内存状态的清理函数
  */
 export const shortcutListener = (
   onKeyDown = () => {},
   onKeyUp = () => {},
   target = window,
-  { shouldKeepKey = (code) => MODIFIER_KEY.test(code), onResync } = {}
+  { onResync } = {}
 ) => {
   const pressedKeys = new Set(); // 用于缓存当前所有正被按下的按键 (e.code)
 
@@ -28,7 +27,9 @@ export const shortcutListener = (
       return;
     }
 
-    // 屏蔽操作系统级别的 keydown 自动连续重复触发机制
+    // 屏蔽操作系统级别的 keydown 自动连续重复触发机制；
+    // 在 Windows/Linux 上松开 Meta 后若仍按住普通键，忽略 repeat 可防止其被重新加入 pressedKeys。
+    if (e.repeat) return;
     if (pressedKeys.has(e.code)) return;
     pressedKeys.add(e.code);
     onKeyDown(new Set(pressedKeys), e);
@@ -43,6 +44,22 @@ export const shortcutListener = (
     // 以便在回调执行时，pressedKeys 内部依然能保持松开瞬间的完整多键组合状态。
     onKeyUp(new Set(pressedKeys), e);
     pressedKeys.delete(e.code);
+
+    // macOS Firefox 在 Command 组合键下不派发普通键的 keyup（Mozilla Bug 1299553），
+    // 且页面焦点未变化时 blur 兜底也不会触发。松开 Meta 时同步清理残留的非修饰键，
+    // 避免普通键永久卡在 pressedKeys 中影响后续快捷键匹配。
+    if (e.code === "MetaLeft" || e.code === "MetaRight") {
+      let resynced = false;
+      for (const code of [...pressedKeys]) {
+        if (!MODIFIER_KEY.test(code)) {
+          pressedKeys.delete(code);
+          resynced = true;
+        }
+      }
+      if (resynced) {
+        onResync?.(new Set(pressedKeys));
+      }
+    }
   };
 
   // REVIEW: 极具鲁棒性的设计。当窗口失焦时，浏览器可能无法捕获到后续的 keyup 事件，
@@ -51,36 +68,14 @@ export const shortcutListener = (
     pressedKeys.clear();
   };
 
-  // REVIEW: macOS Firefox 在 Command 组合键（如 ⌘C）下不派发普通键的 keyup（Mozilla Bug 1299553），
-  // 此时页面焦点未变化，blur 兜底也不会触发，普通键会永久卡在 pressedKeys 中：
-  // 之后单按左 Alt 之类的快捷键会因按下集合多出一个键而全部失配，再次按 C 也会被误判为自动重复。
-  // 剪贴板事件在组合键完成之后触发，此刻对应的普通键必然已抬起，可据此类事件纠正按下集合。
-  const handleClipboardChordEnd = () => {
-    let resynced = false;
-    for (const code of [...pressedKeys]) {
-      if (shouldKeepKey(code)) continue;
-      pressedKeys.delete(code);
-      resynced = true;
-    }
-    if (resynced) onResync?.(new Set(pressedKeys));
-  };
-
-  const clipboardEvents = ["copy", "cut", "paste"];
-
   // 使用事件捕获机制 (true) 确保能优先拦截快捷键，而不受页面表单、动态组件阻止冒泡的影响
   target.addEventListener("keydown", handleKeyDown, true);
   target.addEventListener("keyup", handleKeyUp, true);
-  for (const type of clipboardEvents) {
-    target.addEventListener(type, handleClipboardChordEnd, true);
-  }
   window.addEventListener("blur", handleBlur);
 
   return () => {
     target.removeEventListener("keydown", handleKeyDown, true);
     target.removeEventListener("keyup", handleKeyUp, true);
-    for (const type of clipboardEvents) {
-      target.removeEventListener(type, handleClipboardChordEnd, true);
-    }
     window.removeEventListener("blur", handleBlur);
     pressedKeys.clear();
   };
@@ -118,18 +113,15 @@ export const shortcutRegister = (targetKeys = [], fn, target = window) => {
     }
   };
 
-  // 按下集合被剪贴板事件纠正后，连同抗干扰标志一起复位：
-  // 干扰键的 keyup 同样不会再到达，否则本轮残留的干扰状态会一直压制后续快捷键。
-  const onResync = () => {
-    hasInterference = false;
+  // 按下集合被 Meta 释放清理后，仅当没有其它按键仍被按住时才复位抗干扰标志；
+  // 若此时仍按住其它修饰键（如 AltLeft），保留干扰标志直到其松开，避免误触发单键快捷键。
+  const onResync = (remaining) => {
+    if (remaining.size === 0) {
+      hasInterference = false;
+    }
   };
 
-  return shortcutListener(onKeyDown, onKeyUp, target, {
-    // 只有不在目标组合内的按键才可被剪贴板事件清除；目标组合内的键交给 keyup 正常判定，
-    // 避免用户正按住快捷键时触发一次复制就打断按下状态。
-    shouldKeepKey: (code) => targetKeySet.has(code),
-    onResync,
-  });
+  return shortcutListener(onKeyDown, onKeyUp, target, { onResync });
 };
 
 /**

@@ -8,10 +8,13 @@ const clipboard = (type) => window.dispatchEvent(new Event(type));
 
 // 模拟 macOS Firefox：Command 组合键只派发修饰键的 keyup，
 // 普通键（如 ⌘C 的 KeyC）的 keyup 永远不到达页面（Mozilla Bug 1299553）。
-const pressCommandChordWithoutKeyUp = () => {
-  keydown("MetaLeft");
-  keydown("KeyC");
-  keyup("MetaLeft");
+const pressCommandChordWithoutKeyUp = (
+  plainKey = "KeyC",
+  metaKey = "MetaLeft"
+) => {
+  keydown(metaKey);
+  keydown(plainKey);
+  keyup(metaKey);
 };
 
 describe("shortcutListener", () => {
@@ -51,6 +54,58 @@ describe("shortcutListener", () => {
     // blur 后集合已清空，松开的 AltLeft 不再构成按下状态。
     expect(releases).toBe(1);
   });
+
+  test("releasing Meta clears orphaned non-modifiers while keeping held modifiers", () => {
+    const held = [];
+    const resynced = [];
+    const unregister = shortcutListener(
+      () => {},
+      (pressedKeys, event) => {
+        if (event.code === "AltLeft") {
+          held.push([...pressedKeys].sort());
+        }
+      },
+      window,
+      {
+        onResync: (remaining) => resynced.push([...remaining].sort()),
+      }
+    );
+
+    keydown("AltLeft");
+    pressCommandChordWithoutKeyUp("KeyC", "MetaLeft");
+    keyup("AltLeft");
+
+    // 正常的 KeyC -> MetaRight 释放序列没有残留键，不应触发 onResync。
+    keydown("MetaRight");
+    keydown("KeyZ");
+    keyup("KeyZ");
+    keyup("MetaRight");
+    unregister();
+
+    expect(resynced).toEqual([["AltLeft"]]);
+    expect(held).toEqual([["AltLeft"]]);
+  });
+
+  test("ignores repeat keydown events after Meta release", () => {
+    const pressed = [];
+    const releases = [];
+    const unregister = shortcutListener(
+      (pressedKeys, event) => pressed.push(event.code),
+      (pressedKeys, event) => releases.push([...pressedKeys, event.code])
+    );
+
+    keydown("MetaLeft");
+    keydown("KeyC");
+    keyup("MetaLeft");
+    keydown("KeyC", { repeat: true });
+    keydown("AltLeft");
+    keyup("AltLeft");
+    keyup("KeyC");
+    unregister();
+
+    expect(pressed).toEqual(["MetaLeft", "KeyC", "AltLeft"]);
+    expect(releases).toContainEqual(["AltLeft", "AltLeft"]);
+  });
 });
 
 describe("shortcutRegister", () => {
@@ -65,48 +120,24 @@ describe("shortcutRegister", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
-  test("a completed copy chord keeps single-key shortcuts working", () => {
+  test("releasing Meta keeps single-key shortcuts working across Command chords", () => {
     const fn = jest.fn();
     const unregister = shortcutRegister(["AltLeft"], fn);
 
-    pressCommandChordWithoutKeyUp();
-    clipboard("copy");
+    pressCommandChordWithoutKeyUp("KeyC", "MetaLeft");
+    keydown("AltLeft");
+    keyup("AltLeft");
+
+    pressCommandChordWithoutKeyUp("KeyX", "MetaRight");
+    keydown("AltLeft");
+    keyup("AltLeft");
+
+    pressCommandChordWithoutKeyUp("KeyV", "MetaLeft");
     keydown("AltLeft");
     keyup("AltLeft");
     unregister();
 
-    expect(fn).toHaveBeenCalledTimes(1);
-  });
-
-  test("cut and paste chords are handled the same way", () => {
-    const fn = jest.fn();
-    const unregister = shortcutRegister(["AltLeft"], fn);
-
-    pressCommandChordWithoutKeyUp();
-    clipboard("cut");
-    keydown("AltLeft");
-    keyup("AltLeft");
-    clipboard("paste");
-    keydown("AltLeft");
-    keyup("AltLeft");
-    unregister();
-
-    expect(fn).toHaveBeenCalledTimes(2);
-  });
-
-  test("a clipboard event does not drop a modifier the user still holds", () => {
-    const held = [];
-    const unregister = shortcutListener(
-      () => {},
-      (pressedKeys) => held.push([...pressedKeys].sort())
-    );
-
-    keydown("AltLeft");
-    clipboard("copy");
-    keyup("AltLeft");
-    unregister();
-
-    expect(held).toEqual([["AltLeft"]]);
+    expect(fn).toHaveBeenCalledTimes(3);
   });
 
   test("other chords still need every key to be released", () => {
@@ -126,7 +157,6 @@ describe("shortcutRegister", () => {
     unregister();
 
     pressCommandChordWithoutKeyUp();
-    clipboard("copy");
     keydown("AltLeft");
     keyup("AltLeft");
 
@@ -134,7 +164,7 @@ describe("shortcutRegister", () => {
   });
 });
 
-// 复现 issue #1545 报告的事件序列（macOS Firefox：⌘C 后 KeyC 的 keyup 缺失）
+// 复现 issue #1545 报告的事件序列（macOS Firefox：⌘C 等 Command 组合键缺失普通键 keyup）
 describe("issue #1545 reproduction", () => {
   test("hover shortcut still fires after a ⌘C copy", () => {
     const fire = jest.fn();
@@ -146,6 +176,7 @@ describe("issue #1545 reproduction", () => {
     keydown("MetaLeft");
     keydown("KeyC");
     clipboard("copy");
+    keyup("MetaLeft");
 
     keydown("AltLeft");
     keyup("AltLeft");
@@ -154,17 +185,119 @@ describe("issue #1545 reproduction", () => {
     expect(fire).toHaveBeenCalledTimes(2);
   });
 
+  test('pressing and releasing AltLeft while MetaLeft is still held does not fire ["AltLeft"]', () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["AltLeft"], fire);
+
+    keydown("MetaLeft");
+    keydown("KeyC");
+    clipboard("copy");
+    keydown("AltLeft");
+    keyup("AltLeft");
+    keyup("MetaLeft");
+    unregister();
+
+    expect(fire).not.toHaveBeenCalled();
+  });
+
+  test('AltLeft held across a ⌘C chord does not misfire ["AltLeft"] on release', () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["AltLeft"], fire);
+
+    keydown("AltLeft");
+    keydown("MetaLeft");
+    keydown("KeyC");
+    clipboard("copy");
+    keyup("MetaLeft");
+    keyup("AltLeft");
+
+    expect(fire).not.toHaveBeenCalled();
+
+    keydown("AltLeft");
+    keyup("AltLeft");
+    unregister();
+
+    expect(fire).toHaveBeenCalledTimes(1);
+  });
+
   test("a second copy still works after the first one", () => {
     const fire = jest.fn();
     const unregister = shortcutRegister(["MetaLeft", "KeyC"], fire);
 
-    pressCommandChordWithoutKeyUp();
-    clipboard("copy");
+    keydown("MetaLeft");
     keydown("KeyC");
-    keyup("KeyC");
+    clipboard("copy");
+    keyup("MetaLeft");
+    expect(fire).toHaveBeenCalledTimes(1);
+
+    // 之后单按 MetaLeft 不应误触发 ["MetaLeft", "KeyC"]
+    keydown("MetaLeft");
+    keyup("MetaLeft");
+    expect(fire).toHaveBeenCalledTimes(1);
+
+    keydown("MetaLeft");
+    keydown("KeyC");
+    clipboard("copy");
     keyup("MetaLeft");
     unregister();
 
+    expect(fire).toHaveBeenCalledTimes(2);
+  });
+
+  test('["AltLeft", "KeyC"] works cleanly after a ⌘C copy without misfiring on AltLeft alone', () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["AltLeft", "KeyC"], fire);
+
+    keydown("MetaLeft");
+    keydown("KeyC");
+    clipboard("copy");
+    keyup("MetaLeft");
+
+    // 单独按左 Alt 不应因残留 KeyC 而误触发 ["AltLeft", "KeyC"]
+    keydown("AltLeft");
+    keyup("AltLeft");
+    expect(fire).not.toHaveBeenCalled();
+
+    keydown("AltLeft");
+    keydown("KeyC");
+    keyup("KeyC");
+    keyup("AltLeft");
+    unregister();
+
     expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  test("non-clipboard Command chord such as ⌘A keeps shortcuts working", () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["AltLeft"], fire);
+
+    pressCommandChordWithoutKeyUp("KeyA");
+
+    keydown("AltLeft");
+    keyup("AltLeft");
+    unregister();
+
+    expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  test("ignores e.repeat after Meta release so Windows/Linux plain-key holds do not re-stick", () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["AltLeft"], fire);
+
+    keydown("MetaLeft");
+    keydown("KeyC");
+    keyup("MetaLeft");
+    keydown("KeyC", { repeat: true });
+
+    keydown("AltLeft");
+    keyup("AltLeft");
+    expect(fire).toHaveBeenCalledTimes(1);
+
+    keyup("KeyC");
+    keydown("AltLeft");
+    keyup("AltLeft");
+    unregister();
+
+    expect(fire).toHaveBeenCalledTimes(2);
   });
 });
