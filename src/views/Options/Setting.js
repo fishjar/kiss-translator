@@ -381,22 +381,16 @@ export default function Settings() {
           useFlexGap
           flexWrap="wrap"
         >
-          <UploadButton text={i18n("import")} handleImport={handleImport} />
+          <UploadButton
+            text={i18n("backup_import")}
+            handleImport={handleImport}
+          />
           <DownloadButton
             handleData={exportOverviewBackup}
             text={i18n("backup_export")}
             fileName={`kiss-backup_${Date.now()}.json`}
             onError={handleExportError}
           />
-          <DownloadButton
-            handleData={() => JSON.stringify({ ...setting, fab }, null, 2)}
-            text={i18n("backup_settings_only")}
-            fileName={`kiss-setting_v2_${Date.now()}.json`}
-            onError={handleExportError}
-          />
-          <Typography variant="body2" color="text.secondary">
-            {i18n("backup_description")}
-          </Typography>
         </Stack>
 
         {/* 基础参数网格配置区 */}

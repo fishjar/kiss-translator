@@ -264,16 +264,16 @@ describe("Settings backup import", () => {
       localStorage.setItem(STOKEY_RULES, JSON.stringify(rules));
       const { root } = await renderSettings();
       try {
-        const { handleData } = DownloadButton.mock.calls.find(
-          ([props]) => props.text === "backup_export"
-        )[0];
-        const data = await handleData();
-        const { handleImport } = UploadButton.mock.calls.at(-1)[0];
+        const [download] = DownloadButton.mock.calls.at(-1);
+        const [upload] = UploadButton.mock.calls.at(-1);
+        expect(download.text).toBe("backup_export");
+        expect(upload.text).toBe("backup_import");
+        const data = await download.handleData();
         localStorage.removeItem(STOKEY_RULES);
         localStorage.setItem(STOKEY_WORDS, JSON.stringify({ keep: {} }));
         let imported;
         await act(async () => {
-          imported = handleImport(data);
+          imported = upload.handleImport(data);
         });
         expect(localStorage.getItem(STOKEY_RULES)).toBeNull();
         const dialog = document.querySelector('[role="dialog"]');
@@ -365,7 +365,7 @@ describe("Settings backup import", () => {
     }
   });
 
-  test("round-trips floating button preferences through export and import", async () => {
+  test("imports floating button preferences from legacy settings files", async () => {
     browser.commands.getAll.mockResolvedValue([]);
     useAlert.mockReturnValue(alert);
     const setting = {
@@ -387,18 +387,11 @@ describe("Settings backup import", () => {
     useSetting.mockReturnValue({ setting, updateSetting });
     useFab.mockReturnValue({ fab, updateFab });
     UploadButton.mockClear();
-    DownloadButton.mockClear();
     const { root } = await renderSettings();
 
     try {
-      const { handleData } = DownloadButton.mock.calls.find(
-        ([props]) => props.text === "backup_settings_only"
-      )[0];
-      const exported = handleData();
-      expect(JSON.parse(exported)).toEqual({ ...setting, fab });
-
       const { handleImport } = UploadButton.mock.calls.at(-1)[0];
-      await handleImport(exported);
+      await handleImport(JSON.stringify({ ...setting, fab }));
 
       expect(updateSetting).toHaveBeenCalledWith(setting);
       expect(updateFab).toHaveBeenCalledWith(fab);
