@@ -773,6 +773,92 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     ]);
   });
 
+  const startCaptionStream = async (initialCues) => {
+    eventsToSubtitles.mockResolvedValueOnce([
+      initialCues,
+      10,
+      { scheduleUntil: jest.fn() },
+    ]);
+    create({ showList: "on" });
+    await flushPromises();
+    return {
+      onAppendSubtitles: eventsToSubtitles.mock.calls[0][0].onAppendSubtitles,
+      manager: mockManagers[0],
+    };
+  };
+
+  test("ordered stream cues skip reindexing and sorting the shared timeline", async () => {
+    const first = { start: 0, end: 1000, text: "first" };
+    const { onAppendSubtitles, manager } = await startCaptionStream([first]);
+    const timeline = manager.formattedSubtitles;
+    const list = YouTubeSubtitleList.mock.results[0].value;
+    const map = jest.spyOn(timeline, "map");
+    const sort = jest.spyOn(timeline, "sort");
+    const second = { start: 1000, end: 2000, text: "second" };
+    const third = { start: 2000, end: 3000, text: "third" };
+    onAppendSubtitles({ subtitles: [second], progressed: 20 });
+    onAppendSubtitles({ subtitles: [third], progressed: 30 });
+
+    expect(map).not.toHaveBeenCalled();
+    expect(sort).not.toHaveBeenCalled();
+    map.mockRestore();
+    sort.mockRestore();
+    expect(timeline).toEqual([first, second, third]);
+    expect(manager.appendSubtitles).toHaveBeenLastCalledWith([third]);
+    expect(manager.repairChunkTranslations.mock.calls.at(-1)[0][0]).toBe(third);
+    expect(list.setBilingualSubtitles).toHaveBeenLastCalledWith(timeline, 30);
+    expect(props().progressed).toBe(30);
+  });
+
+  test("stream corrections keep time order and report only the changed cues", async () => {
+    const last = { start: 2000, end: 3000, text: "draft" };
+    const { onAppendSubtitles, manager } = await startCaptionStream([last]);
+    const corrected = { ...last, text: "corrected" };
+    const first = { start: 0, end: 1000, text: "first" };
+    const middle = { start: 1000, end: 2000, text: "middle" };
+    const next = { start: 3000, end: 4000, text: "next" };
+    onAppendSubtitles({ subtitles: [corrected], progressed: 20 });
+    expect(manager.formattedSubtitles[0]).toBe(corrected);
+    onAppendSubtitles({ subtitles: [first], progressed: 30 });
+    expect(manager.formattedSubtitles).toEqual([first, corrected]);
+    first.isTranslating = true;
+    onAppendSubtitles({
+      subtitles: [next, middle, { ...first, translation: "一" }],
+      progressed: 60,
+    });
+    expect(manager.formattedSubtitles).toEqual([
+      first,
+      middle,
+      corrected,
+      next,
+    ]);
+    expect(manager.appendSubtitles).toHaveBeenLastCalledWith([
+      next,
+      middle,
+      first,
+    ]);
+    expect(manager.formattedSubtitles[0]).toBe(first);
+    expect(first.translation).toBe("一");
+    onAppendSubtitles({ subtitles: [], progressed: 70 });
+    expect(manager.appendSubtitles).toHaveBeenLastCalledWith([]);
+    expect(props().progressed).toBe(70);
+  });
+
+  test("a non-finite start inside the timeline cannot hide an existing cue", async () => {
+    const later = { start: 2000, end: 3000, text: "draft" };
+    const invalid = { start: NaN, end: 2000, text: "invalid" };
+    const earlier = { start: 0, end: 1000, text: "first" };
+    const { onAppendSubtitles, manager } = await startCaptionStream([
+      later,
+      invalid,
+      earlier,
+    ]);
+    const corrected = { ...later, text: "corrected" };
+    onAppendSubtitles({ subtitles: [corrected], progressed: 20 });
+    expect(manager.formattedSubtitles).toHaveLength(3);
+    expect(manager.formattedSubtitles).toContain(corrected);
+  });
+
   test("stream updates and final chunks retain identical objects while translating", async () => {
     let original, afterStream, afterFinal;
     eventsToSubtitles.mockImplementation(
