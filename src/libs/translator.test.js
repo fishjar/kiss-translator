@@ -2990,6 +2990,111 @@ describe("Translator rule styles", () => {
       }
     });
 
+    test.each(["false", "true"])(
+      "anchors once when a rescan removes multiple translations (transOnly: %s)",
+      async (transOnly) => {
+        createTranslator({ transOnly, wrapOriginal: "true" });
+        await flushAsync();
+        await runFrame();
+        await runFrame();
+        const paragraphs = [...document.querySelectorAll("#root p")];
+        const wrapper = `.${Translator.KISS_CLASS.warpper}`;
+        const stable = paragraphs[10].querySelector(wrapper);
+        document.elementFromPoint.mockClear();
+        window.scrollBy.mockClear();
+        apiTranslate.mockClear();
+
+        const changed = paragraphs.slice(0, 10);
+        changed.forEach((p) => p.append(" Updated source."));
+        await flushMutations();
+
+        expect(document.elementFromPoint).toHaveBeenCalledTimes(1);
+        expect(window.scrollBy).toHaveBeenCalledTimes(1);
+        expect(window.scrollBy).toHaveBeenCalledWith(0, -100);
+        expect(document.querySelectorAll(wrapper)).toHaveLength(20);
+        expect(changed.map((p) => p.textContent)).toEqual(
+          changed.map((_, i) => `Original paragraph ${i} Updated source.`)
+        );
+
+        await runFrame();
+        await runFrame();
+        expect(apiTranslate).toHaveBeenCalledTimes(10);
+        expect(document.querySelectorAll(wrapper)).toHaveLength(30);
+        expect(paragraphs[10].querySelector(wrapper)).toBe(stable);
+        expect(
+          document.getElementById("anchor").getBoundingClientRect().top
+        ).toBe(100);
+      }
+    );
+
+    test("removes each wrapper once when a moved subtree and its child both change", async () => {
+      document.getElementById("root").innerHTML =
+        "<section><article><p>Moving paragraph.</p></article></section>" +
+        '<section id="to"><p>Stable paragraph.</p></section>';
+      createTranslator();
+      await flushAsync();
+      await runFrame();
+      await runFrame();
+      const card = document.querySelector("article");
+      const destination = document.getElementById("to");
+      const wrapper = `.${Translator.KISS_CLASS.warpper}`;
+      const stable = destination.querySelector(wrapper);
+      const remove = jest.spyOn(card.querySelector(wrapper), "remove");
+      apiTranslate.mockClear();
+
+      destination.append(card);
+      card.querySelector("p").firstChild.data = "Changed paragraph.";
+      await flushMutations();
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(destination.querySelector(wrapper)).toBe(stable);
+      await runFrame();
+      await runFrame();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].text).toBe("Changed paragraph.");
+      expect(card.querySelectorAll(wrapper)).toHaveLength(1);
+    });
+
+    test("a second rescan discards both queued and late results from the first", async () => {
+      document.getElementById("root").innerHTML =
+        "<p>First original paragraph</p><p>Second original paragraph</p>";
+      createTranslator();
+      await flushAsync();
+      await runFrame();
+      await runFrame();
+
+      let finishSlow;
+      apiTranslate
+        .mockResolvedValueOnce({ trText: "Queued result", isSame: false })
+        .mockImplementationOnce(
+          () => new Promise((resolve) => (finishSlow = resolve))
+        )
+        .mockResolvedValue({ trText: "Latest result", isSame: false });
+      const paragraphs = [...document.querySelectorAll("#root p")];
+      const edit = async (version) => {
+        document.elementFromPoint.mockClear();
+        paragraphs.forEach((p, i) => {
+          p.firstChild.data = `Paragraph ${i} version ${version}`;
+        });
+        await flushMutations();
+        expect(document.elementFromPoint).toHaveBeenCalledTimes(1);
+        await runFrame();
+      };
+
+      await edit(1);
+      expect(frames.size).toBe(1);
+      await edit(2);
+      finishSlow({ trText: "Late result", isSame: false });
+      await flushAsync();
+      await runFrame();
+      expect(
+        Array.from(
+          document.querySelectorAll(`.${Translator.KISS_CLASS.inner}`),
+          (node) => node.textContent
+        )
+      ).toEqual(["Latest result", "Latest result"]);
+      expect(apiTranslate).toHaveBeenCalledTimes(6);
+    });
+
     test("cancels queued insertion and can immediately enable again", async () => {
       const translator = createTranslator({ transOnly: "true" });
       await flushAsync();

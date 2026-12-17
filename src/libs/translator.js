@@ -553,7 +553,6 @@ export class Translator {
 
   // Discovery and host-only updates must not override a queued subtree update.
   #rescanQueue = new Map();
-  #isQueueProcessing = false; // 队列处理状态标志
 
   #translationUpdates = [];
   #cancelTranslationUpdateFlush = null;
@@ -2696,41 +2695,44 @@ export class Translator {
     preserveTranslations = false,
     preserveDescendants = false
   ) {
-    const queued = this.#rescanQueue.get(target);
+    const queue = this.#rescanQueue;
+    const firstTarget = queue.size === 0;
+    const queued = queue.get(target);
     if (
       !queued ||
       (!preserveTranslations &&
         (queued.preserveTranslations || !preserveDescendants))
     ) {
-      this.#rescanQueue.set(target, {
+      queue.set(target, {
         preserveTranslations,
         preserveDescendants,
       });
     }
-    if (!this.#isQueueProcessing) {
-      this.#isQueueProcessing = true;
-      // 开关翻译不取消 DOM 扫描；仅重建扫描状态时废弃旧队列。
-      const queue = this.#rescanQueue;
+    if (firstTarget) {
       scheduleIdle(() => {
+        // A reset discards the old queue. Detach this batch before doing any
+        // DOM work so a failed scan cannot block future observer deliveries.
         if (queue !== this.#rescanQueue || this.#editorPaused) return;
-        const cleanupContext = this.#createScanContext();
+        this.#rescanQueue = new Map();
+        this.#holdUnitsCache = new WeakMap();
+        const cleanup = {
+          scanContext: this.#createScanContext(),
+          cleanedContainers: new Set(),
+          wrappers: new Set(),
+        };
         const containers = new Set();
-        const cleanedContainers = new Set();
         // Invalidate the entire batch before scanning. An ancestor scan can
         // start immediate child translation that a later cleanup would cancel.
-        queue.forEach(
-          ({ preserveTranslations, preserveDescendants }, target) => {
-            const container = this.#invalidateChangedContainer(
-              target,
-              preserveTranslations,
-              preserveDescendants,
-              cleanupContext,
-              cleanedContainers
-            );
-            if (container) containers.add(container);
-          }
-        );
-        queue.clear();
+        queue.forEach((options, target) => {
+          const container = this.#invalidateChangedContainer(
+            target,
+            options,
+            cleanup
+          );
+          if (container) containers.add(container);
+        });
+        // Overlapping subtrees share one removal and viewport anchor.
+        this.#cleanupTranslationElements(cleanup.wrappers);
         if (containers.size) {
           // 清理译文可能改变相邻节点的样式，重扫需要重新读取布局。
           const targetOptions = this.#targetOptions();
@@ -2738,7 +2740,6 @@ export class Translator {
             this.#scanNode(container, targetOptions)
           );
         }
-        this.#isQueueProcessing = false;
       }, 100);
     }
   }
@@ -2746,40 +2747,31 @@ export class Translator {
   // 处理“脏容器”
   #invalidateChangedContainer(
     changedNode,
-    preserveTranslations = false,
-    preserveDescendants = false,
-    scanContext = null,
-    cleanedContainers = null
+    { preserveTranslations, preserveDescendants },
+    { scanContext, cleanedContainers, wrappers }
   ) {
-    // DOM 发生变化，按住翻译的区域单元缓存不再可靠，全部失效
-    this.#holdUnitsCache = new WeakMap();
-
     const container = this.#findChangeContainer(changedNode, scanContext);
     if (!container) return;
 
     if (!preserveTranslations) {
-      const isKeptInline =
-        scanContext?.isKeptInline || ((node) => this.#isKeptInline(node));
-      const preserved = getPreservedInlineAncestor(changedNode, isKeptInline);
-      if (preserved) this.#cleanupAllTranslations(preserved);
+      const preserved = getPreservedInlineAncestor(
+        changedNode,
+        scanContext.isKeptInline
+      );
+      if (preserved) this.#cleanupAllTranslations(preserved, wrappers);
       this.#processedNodes.delete(container); // 删除处理状态，允许重新翻译
-      if (preserveDescendants) {
-        if (!cleanedContainers || !cleanedContainers.has(container)) {
-          cleanedContainers?.add(container);
-          this.#cleanupUnitTranslations(container, scanContext);
-        }
-      } else {
+      if (!preserveDescendants) {
         // Inserted or moved subtrees may contain stale/duplicated wrappers.
         // If an inline insertion resolves to an ancestor host, only that host's
         // own source changed; its other descendants keep their translations.
-        this.#cleanupAllTranslations(changedNode);
-        if (
-          container !== changedNode &&
-          (!cleanedContainers || !cleanedContainers.has(container))
-        ) {
-          cleanedContainers?.add(container);
-          this.#cleanupUnitTranslations(container, scanContext);
-        }
+        this.#cleanupAllTranslations(changedNode, wrappers);
+      }
+      if (
+        (preserveDescendants || container !== changedNode) &&
+        !cleanedContainers.has(container)
+      ) {
+        cleanedContainers.add(container);
+        this.#collectUnitTranslations(container, scanContext, wrappers);
       }
     }
     // Even a reorder must discover previously untranslated targets.
@@ -5275,23 +5267,25 @@ overflow-wrap: anywhere !important;`;
   }
 
   // 清理节点下面所有译文dom
-  #cleanupAllTranslations(root) {
+  #cleanupAllTranslations(root, pendingWrappers = null) {
     this.#cancelTranslationUpdates((node) => root.contains(node));
-    this.#cleanupTranslationElements(
-      root.querySelectorAll(`.${Translator.KISS_CLASS.warpper}`)
-    );
+    const wrappers = root.querySelectorAll(`.${Translator.KISS_CLASS.warpper}`);
+    if (pendingWrappers) {
+      wrappers.forEach((wrapper) => pendingWrappers.add(wrapper));
+    } else {
+      this.#cleanupTranslationElements(wrappers);
+    }
   }
 
-  #cleanupUnitTranslations(root, scanContext = null) {
+  #collectUnitTranslations(root, scanContext, wrappers) {
     const hosts = new Set();
-    const wrappers = [];
     const stack = [root];
     while (stack.length) {
       const node = stack.pop();
       hosts.add(node);
       for (const child of node.children) {
         if (child.classList.contains(Translator.KISS_CLASS.warpper)) {
-          wrappers.push(child);
+          wrappers.add(child);
         } else if (!this.#shouldBreak(child, true, scanContext)) {
           stack.push(child);
         }
@@ -5302,7 +5296,6 @@ overflow-wrap: anywhere !important;`;
     // independent descendant paragraphs and their saved source nodes intact.
     this.#cancelTranslationUpdates((node) => hosts.has(node));
     hosts.forEach((node) => this.#processedNodes.delete(node));
-    this.#cleanupTranslationElements(wrappers);
   }
 
   // 清理子节点译文dom
@@ -5853,7 +5846,6 @@ overflow-wrap: anywhere !important;`;
   #resetOptions() {
     this.#cancelTranslationUpdates();
     this.#rescanQueue = new Map();
-    this.#isQueueProcessing = false;
     // 停止/重扫会清理实例状态，语言检测中的按住任务必须立即过期
     this.#holdGeneration += 1;
     this.#removeShadowRootListener();
