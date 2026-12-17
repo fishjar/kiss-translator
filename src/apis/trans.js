@@ -119,7 +119,12 @@ export function compactUserMsgForHistory(userMsg, docInfo) {
   return userMsg;
 }
 
-const genSystemPrompt = (args) => renderPrompt(args.systemPrompt, args);
+const genSystemPrompt = (args) =>
+  renderPrompt(
+    args.systemPrompt,
+    args,
+    !/^[ \t]*\{\{[A-Za-z][\w]*\}\}[ \t]*$/.test(String(args.systemPrompt ?? ""))
+  );
 
 // 构建 Hy-MT 官方范式的术语与语气前置约束块
 const buildHyMtGlossaryBlock = (glossary) => {
