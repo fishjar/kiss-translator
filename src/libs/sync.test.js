@@ -869,7 +869,7 @@ describe("GitHub Gist sync", () => {
       ])
     ).toEqual([
       [WORDS_KEY, 0],
-      [WORDS_KEY, 1000],
+      [WORDS_KEY, 51],
     ]);
     expect(encryptSyncValue).toHaveBeenLastCalledWith(
       JSON.stringify({ remote: {} }),

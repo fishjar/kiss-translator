@@ -153,10 +153,16 @@ const syncByWebdav = async (
 const syncByWorker = async (
   data,
   { syncUrl, syncKey, canRequest = allowRequest },
-  { prepareUpload } = {}
+  { expected, prepareUpload } = {}
 ) => {
   if (!(await canRequest())) return;
   syncUrl = removeEndchar(syncUrl, "/");
+  // Worker keeps the stored value on equal or newer revisions. Advancing
+  // by just one lets any intervening edit win, so rotation sees a conflict
+  // in the write receipt even when this client's clock is ahead.
+  if (expected && data.updateAt > expected.updateAt) {
+    data = { ...data, updateAt: expected.updateAt + 1 };
+  }
   // A zero revision reads or creates the file. Never submit a newer revision
   // until the current passphrase has actually opened the existing backup.
   if (prepareUpload && data.updateAt > 0) {

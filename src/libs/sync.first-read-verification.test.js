@@ -153,8 +153,8 @@ async function createRemote() {
     get packet() {
       return remote;
     },
-    setValue(value) {
-      remote = { ...remote, value };
+    setValue(value, updateAt = remote.updateAt) {
+      remote = { ...remote, value, updateAt };
     },
     beforeRead(handler) {
       onRead = handler;
@@ -186,6 +186,51 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+test.each([50001, 75000])(
+  "Worker rotation preserves a concurrent edit at %i and can retry",
+  async (editAt) => {
+    await seedConfiguration(OPT_SYNCTYPE_WORKER);
+    const remote = await createRemote();
+    await putSync({
+      syncDataTypes: ["words"],
+      syncMeta: {
+        [KV_WORDS_KEY]: { updateAt: remote.packet.updateAt, syncAt: 51000 },
+      },
+    });
+    const before = await getSyncWithDefault();
+    const newKey = "rotated-fixture";
+    const rotate = () =>
+      changeSyncEncryptKey({
+        oldEncryptKey: CORRECT_KEY,
+        newEncryptKey: newKey,
+      });
+    const edited = JSON.stringify({ added: { createdAt: editAt } });
+    const ciphertext = await encryptSyncValue(edited, CORRECT_KEY);
+    // The first read has taken its snapshot when another device commits.
+    remote.beforeRead(() => {
+      remote.beforeRead(undefined);
+      remote.setValue(ciphertext, editAt);
+    });
+
+    await expect(rotate()).rejects.toThrow("Cloud data changed");
+    expect(remote.writes).toHaveLength(0);
+    expect(remote.packet).toMatchObject({
+      value: ciphertext,
+      updateAt: editAt,
+    });
+    expect(await getSyncWithDefault()).toEqual(before);
+
+    await rotate();
+    expect(remote.writes).toHaveLength(1);
+    expect(remote.packet.updateAt).toBe(editAt + 1);
+    expect(await decryptSyncValue(remote.packet.value, newKey)).toMatchObject({
+      value: edited,
+      contentUpdatedAt: editAt,
+    });
+    expect((await getSyncWithDefault()).syncEncryptKey).toBe(newKey);
+  }
+);
+
 describe.each(PROVIDERS)(
   "first-read verification through %s",
   (_name, type) => {
@@ -211,7 +256,9 @@ describe.each(PROVIDERS)(
         await switchDevice(CLOUD_WORDS, 50000);
         await rotate();
         const rotated = remote.packet;
-        expect(rotated.updateAt).toBe(100000);
+        expect(rotated.updateAt).toBe(
+          type === OPT_SYNCTYPE_WORKER ? 50001 : 100000
+        );
         expect(await decryptSyncValue(rotated.value, newKey)).toMatchObject({
           value: JSON.stringify(CLOUD_WORDS),
           contentUpdatedAt: 50000,
