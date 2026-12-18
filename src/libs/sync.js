@@ -97,7 +97,7 @@ const ensureWebdavRequestPatched = (webdav) => {
 const syncByWebdav = async (
   data,
   { syncUrl, syncUser, syncKey, canRequest = allowRequest },
-  { forceWrite = false, readOnly = false, expected } = {}
+  { readOnly = false, expected, prepareUpload } = {}
 ) => {
   const webdav = await loadWebdav();
   ensureWebdavRequestPatched(webdav);
@@ -123,15 +123,16 @@ const syncByWebdav = async (
   const isExist = await client.exists(filename);
   if (!isExist && readOnly) return null;
   if (!isExist && expected) ensureUnchanged(null, expected);
-  if (isExist && !forceWrite) {
+  if (isExist) {
     if (!(await canRequest())) return;
     const cont = await client.getFileContents(filename, { format: "text" });
     const webData = JSON.parse(cont);
 
-    // REVIEW: 纯时间戳机制。若云端数据版本更新或与本地一致，则放弃本地上传，返回云端数据以更新本地
     if (expected) ensureUnchanged(webData, expected);
-    else if (readOnly || webData.updateAt >= data.updateAt) {
-      return webData;
+    else {
+      if (readOnly) return webData;
+      data = await prepareUpload(webData);
+      if (!data) return webData;
     }
   }
 
@@ -151,10 +152,23 @@ const syncByWebdav = async (
  */
 const syncByWorker = async (
   data,
-  { syncUrl, syncKey, canRequest = allowRequest }
+  { syncUrl, syncKey, canRequest = allowRequest },
+  { prepareUpload } = {}
 ) => {
   if (!(await canRequest())) return;
   syncUrl = removeEndchar(syncUrl, "/");
+  // A zero revision reads or creates the file. Never submit a newer revision
+  // until the current passphrase has actually opened the existing backup.
+  if (prepareUpload && data.updateAt > 0) {
+    const remote = await apiSyncData(`${syncUrl}/sync`, syncKey, {
+      ...data,
+      updateAt: 0,
+    });
+    if (!remote) return;
+    data = await prepareUpload(remote);
+    if (!data) return remote;
+    if (!(await canRequest())) return;
+  }
   return await apiSyncData(`${syncUrl}/sync`, syncKey, data);
 };
 
@@ -191,11 +205,10 @@ const getGistFilename = (key) => {
 const syncByGist = async (
   data,
   { syncUrl, syncKey, destinationRevision = 0, canRequest = allowRequest },
-  { forceWrite = false, readOnly = false, expected } = {}
+  { readOnly = false, expected, prepareUpload } = {}
 ) => {
   let gistId = getGistId(syncUrl);
   const filename = getGistFilename(data.key);
-  const content = JSON.stringify(data, null, 2);
 
   if (!gistId) {
     if (!(await canRequest())) return;
@@ -220,7 +233,7 @@ const syncByGist = async (
       syncKey,
       {
         key: filename,
-        content,
+        content: JSON.stringify(data, null, 2),
       },
       GIST_SYNC_DESCRIPTION
     );
@@ -239,7 +252,7 @@ const syncByGist = async (
   const file = gist.files?.[filename] || gist.files?.[data.key];
   if (!file && readOnly) return null;
   if (!file && expected) ensureUnchanged(null, expected);
-  if (file && !forceWrite) {
+  if (file) {
     if (!(await canRequest())) return;
     const fileContent =
       file.truncated || !file.content
@@ -247,14 +260,21 @@ const syncByGist = async (
         : file.content;
     const gistData = JSON.parse(fileContent);
     if (expected) ensureUnchanged(gistData, expected);
-    else if (readOnly || gistData.updateAt >= data.updateAt) {
-      return gistData;
+    else {
+      if (readOnly) return gistData;
+      data = await prepareUpload(gistData);
+      if (!data) return gistData;
     }
   }
 
   if (!(await canRequest())) return;
   const target = expected && !gist.files[filename] ? data.key : filename;
-  await apiUpdateGistFile(gistId, syncKey, target, content);
+  await apiUpdateGistFile(
+    gistId,
+    syncKey,
+    target,
+    JSON.stringify(data, null, 2)
+  );
   return data;
 };
 
@@ -275,38 +295,59 @@ const encryptSyncData = async (data, syncEncryptKey) => ({
  * @param {string} syncEncryptKey 同步加密口令
  * @returns {Promise<{data: Object, encrypted: boolean}>}
  */
-const decryptSyncData = async (data, syncEncryptKey) => {
-  const { value, encrypted } = await decryptSyncValue(
-    data.value,
-    syncEncryptKey
-  );
+export const decryptSyncData = async (data, syncEncryptKey) => {
+  const {
+    value,
+    encrypted,
+    contentUpdatedAt = data.updateAt,
+  } = await decryptSyncValue(data.value, syncEncryptKey);
+  if (
+    !Number.isSafeInteger(data.updateAt) ||
+    !Number.isSafeInteger(contentUpdatedAt) ||
+    contentUpdatedAt < 0 ||
+    contentUpdatedAt > data.updateAt
+  )
+    throw new Error("Invalid sync revision");
   return {
     data: {
       ...data,
+      updateAt: contentUpdatedAt,
       value,
     },
     encrypted,
   };
 };
 
+// Give re-encrypted files a newer transport revision without pretending the
+// underlying content was edited at rotation time. Pending edits can then win
+// the normal comparison once another client has the new passphrase.
+export async function advanceSyncRevision(data, previousRevision, passphrase) {
+  const updateAt = Math.max(Date.now(), previousRevision + 1);
+  if (!Number.isSafeInteger(updateAt)) throw new Error("Invalid sync revision");
+  return {
+    key: data.key,
+    updateAt,
+    value: await encryptSyncValue(data.value, passphrase, data.updateAt),
+  };
+}
+
 /**
  * 按同步类型分发到 Worker / WebDAV / Gist。
- * options.forceWrite 只用于 WebDAV/Gist 客户端侧跳过远端时间戳比较；
- * Worker 协议不额外透传该字段，重加密时通过提升 updateAt 表达新密文版本。
  */
 export const syncByType = async (syncType, data, args, options) =>
   syncType === OPT_SYNCTYPE_WEBDAV
     ? await syncByWebdav(data, args, options)
     : syncType === OPT_SYNCTYPE_GIST
       ? await syncByGist(data, args, options)
-      : await syncByWorker(data, args);
+      : await syncByWorker(data, args, options);
 
 /**
  * 将已经读取成功的旧版明文远端数据，用当前同步加密口令回写成密文。
  */
 const migratePlainSyncData = async (syncType, data, args, syncEncryptKey) => {
   const encryptedData = await encryptSyncData(data, syncEncryptKey);
-  await syncByType(syncType, encryptedData, args, { forceWrite: true });
+  // A rotation may have completed since the plaintext was downloaded.
+  await syncByType(syncType, encryptedData, args, { expected: data });
 };
 
 /**
@@ -420,47 +461,47 @@ export const syncData = async (
     [KV_RULES_KEY]: STOKEY_RULES,
     [KV_WORDS_KEY]: STOKEY_WORDS,
   }[key];
-  if (isFirstSync && originalMeta.pendingUpload) {
-    // A failed first attempt preserves edits, but does not prove that this
-    // passphrase can read the existing backup. Validate before replacing it.
-    if (!(await canSync())) return;
-    const backup = await syncByType(
-      syncType,
-      { ...encryptedData, updateAt: 0 },
-      args
-    );
-    if (!backup) {
-      if (!(await canSync())) return;
-      throw new Error("Unable to verify the existing sync backup");
+  // A prior successful sync does not prove the key is still current. Verify
+  // the actual remote file before replacing it, including after offline edits.
+  let inspected;
+  const prepareUpload = async (remote) => {
+    const decoded = await decryptSyncData(remote, syncEncryptKey);
+    if (decoded.data.updateAt >= updateAt) {
+      inspected = { remote, decoded };
+      return null;
     }
-    const verified = await decryptSyncData(backup, syncEncryptKey);
-    JSON.parse(verified.data.value);
-
-    const currentConfig = await getSyncWithDefault();
+    const previous = JSON.parse(decoded.data.value);
     if (
-      !isRequestCurrent() ||
-      (currentConfig.destinationRevision || 0) !== destinationRevision ||
-      currentConfig.syncEncryptKey !== syncEncryptKey
-    ) {
-      return;
-    }
-    // Gist discovery may have filled the URL during the validation request.
-    if (syncType === OPT_SYNCTYPE_GIST && !args.syncUrl) {
-      args.syncUrl = currentConfig.syncUrl;
-    }
-  }
+      key === KV_SETTING_KEY &&
+      getSettingVersion(previous) > CURRENT_SETTINGS_VERSION
+    )
+      throw new Error(
+        "Settings were written by a newer client; update before syncing"
+      );
+    if (remote.updateAt >= updateAt)
+      return advanceSyncRevision(data, remote.updateAt, syncEncryptKey);
+    return encryptedData;
+  };
   if (!(await canSync())) return;
-  const encryptedOrLegacyRes = await syncByType(syncType, encryptedData, args);
+  const encryptedOrLegacyRes = await syncByType(
+    syncType,
+    encryptedData,
+    {
+      ...args,
+      canRequest: async () => (await canSync()) && isRequestCurrent(),
+    },
+    { prepareUpload }
+  );
 
   if (!encryptedOrLegacyRes) {
-    if (!(await canSync())) return;
+    if (!isRequestCurrent() || !(await canSync())) return;
     throw new Error("sync data got err", key);
   }
 
-  const { data: res, encrypted } = await decryptSyncData(
-    encryptedOrLegacyRes,
-    syncEncryptKey
-  );
+  const { data: res, encrypted } =
+    inspected?.remote === encryptedOrLegacyRes
+      ? inspected.decoded
+      : await decryptSyncData(encryptedOrLegacyRes, syncEncryptKey);
   const newVal = JSON.parse(res.value);
   if (
     key === KV_SETTING_KEY &&

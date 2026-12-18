@@ -17,7 +17,8 @@ import {
   STOKEY_WORDS,
 } from "../config";
 import { getSyncWithDefault, putSync, storage } from "./storage";
-import { trySyncWords } from "./sync";
+import { syncSelectedData, trySyncWords } from "./sync";
+import { changeSyncEncryptKey } from "./syncKeyRotation";
 import { decryptSyncValue, encryptSyncValue } from "./syncCrypto";
 import { useFavWords } from "../hooks/FavWords";
 import { findStorageState } from "./storageState";
@@ -125,7 +126,9 @@ async function createRemote() {
     writes.push(remote);
   };
   createClient.mockReturnValue({
-    exists: jest.fn(async () => true),
+    exists: jest.fn(
+      async (path) => !path.endsWith(".json") || path.endsWith(KV_WORDS_KEY)
+    ),
     getFileContents: read,
     putFileContents: jest.fn(async (_path, value) => write(value)),
   });
@@ -186,6 +189,57 @@ afterEach(() => {
 describe.each(PROVIDERS)(
   "first-read verification through %s",
   (_name, type) => {
+    test.each([75000, 150000])(
+      "rotation protects the cloud and preserves an offline edit at %i",
+      async (editAt) => {
+        const remote = await createRemote();
+        const newKey = "rotated-fixture";
+        const switchDevice = async (words, updateAt) => {
+          localStorage.clear();
+          await seedConfiguration(type);
+          await putSync({
+            syncDataTypes: ["words"],
+            syncMeta: { [KV_WORDS_KEY]: { updateAt, syncAt: 51000 } },
+          });
+          await storage.setObj(STOKEY_WORDS, words);
+        };
+        const rotate = () =>
+          changeSyncEncryptKey({
+            oldEncryptKey: CORRECT_KEY,
+            newEncryptKey: newKey,
+          });
+        await switchDevice(CLOUD_WORDS, 50000);
+        await rotate();
+        const rotated = remote.packet;
+        expect(rotated.updateAt).toBe(100000);
+        expect(await decryptSyncValue(rotated.value, newKey)).toMatchObject({
+          value: JSON.stringify(CLOUD_WORDS),
+          contentUpdatedAt: 50000,
+        });
+
+        await switchDevice(LOCAL_WORDS, editAt);
+        await trySyncWords();
+        expect(remote.packet).toEqual(rotated);
+        expect(await storage.getObj(STOKEY_WORDS)).toEqual(LOCAL_WORDS);
+        expect((await getSyncWithDefault()).syncMeta[KV_WORDS_KEY]).toEqual({
+          updateAt: editAt,
+          syncAt: 51000,
+        });
+
+        // The same change dialog can adopt an already rotated password on B.
+        await rotate();
+        await syncSelectedData();
+        expect(remote.packet.updateAt).toBeGreaterThan(rotated.updateAt);
+        expect(
+          (await decryptSyncValue(remote.packet.value, newKey)).value
+        ).toBe(JSON.stringify(LOCAL_WORDS));
+        expect(await storage.getObj(STOKEY_WORDS)).toEqual(LOCAL_WORDS);
+        expect(
+          (await getSyncWithDefault()).syncMeta[KV_WORDS_KEY].updateAt
+        ).toBe(editAt);
+      }
+    );
+
     test("repeated retries after failed decryption preserve the encrypted backup", async () => {
       await seedConfiguration(type, WRONG_KEY);
       const remote = await createRemote();

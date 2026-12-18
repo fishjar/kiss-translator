@@ -9,8 +9,8 @@ import {
   STOKEY_WORDS,
 } from "../config";
 import { getSyncWithDefault, putSync, storage } from "./storage";
-import { decryptSyncValue, encryptSyncValue } from "./syncCrypto";
-import { syncByType } from "./sync";
+import { encryptSyncValue } from "./syncCrypto";
+import { advanceSyncRevision, decryptSyncData, syncByType } from "./sync";
 import { SYNC_DATA_KEYS, SYNC_DATA_TYPES, canSyncDataset } from "./syncScope";
 import {
   exportTerminologyDataset,
@@ -89,7 +89,7 @@ export const changeSyncEncryptKey = async ({
   };
   const pending = [];
   // Validate every existing file before writing any. File transports only
-  // rewrap the remote bytes, preserving timestamps and pending local edits.
+  // rewrap the remote bytes, preserving the original content edit time.
   for (const type of types) {
     const key = SYNC_DATA_KEYS[type];
     const request = { key, updateAt: 0 };
@@ -116,15 +116,15 @@ export const changeSyncEncryptKey = async ({
     }
     // A previous attempt may have written some files before the connection
     // failed. A retry using the same two passwords can finish the remaining files.
-    let value;
+    let data;
     let alreadyRotated = false;
     try {
-      ({ value } = await decryptSyncValue(remote.value, oldEncryptKey));
+      ({ data } = await decryptSyncData(remote, oldEncryptKey));
     } catch {
-      ({ value } = await decryptSyncValue(remote.value, newEncryptKey));
+      ({ data } = await decryptSyncData(remote, newEncryptKey));
       alreadyRotated = true;
     }
-    const parsed = JSON.parse(value);
+    const parsed = JSON.parse(data.value);
     if (type === "terminology") validateTerminologyDataset(parsed);
     if (
       type === "setting" &&
@@ -136,12 +136,7 @@ export const changeSyncEncryptKey = async ({
     if (alreadyRotated) continue;
     pending.push({
       remote,
-      data: {
-        key,
-        value: await encryptSyncValue(value, newEncryptKey),
-        // The Worker requires a strictly newer revision, even for a rewrap.
-        updateAt: remote.updateAt + (worker ? 1 : 0),
-      },
+      data: await advanceSyncRevision(data, remote.updateAt, newEncryptKey),
     });
   }
   for (const { remote, data } of pending) {

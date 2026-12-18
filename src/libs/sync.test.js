@@ -741,8 +741,8 @@ describe("GitHub Gist sync", () => {
     for (const [, key] of decryptSyncValue.mock.calls)
       expect(key).toBe(RECOVERY_OLD_ENCRYPT_KEY);
     expect(encryptSyncValue.mock.calls).toEqual([
-      [JSON.stringify({ remote: true }), NEW_SYNC_ENCRYPT_KEY],
-      [JSON.stringify(remoteTables), NEW_SYNC_ENCRYPT_KEY],
+      [JSON.stringify({ remote: true }), NEW_SYNC_ENCRYPT_KEY, 50],
+      [JSON.stringify(remoteTables), NEW_SYNC_ENCRYPT_KEY, 75],
     ]);
     expect(storage.readSyncSnapshot).not.toHaveBeenCalled();
     expect(storage.withTransaction).not.toHaveBeenCalled();
@@ -752,8 +752,8 @@ describe("GitHub Gist sync", () => {
         JSON.parse(content).updateAt,
       ])
     ).toEqual([
-      [SETTING_KEY, 50],
-      [TERMINOLOGY_SYNC_KEY, 75],
+      [SETTING_KEY, 1000],
+      [TERMINOLOGY_SYNC_KEY, 1000],
     ]);
     expect(putSync).toHaveBeenCalledTimes(1);
     expect(putSync).toHaveBeenCalledWith(
@@ -869,11 +869,12 @@ describe("GitHub Gist sync", () => {
       ])
     ).toEqual([
       [WORDS_KEY, 0],
-      [WORDS_KEY, 51],
+      [WORDS_KEY, 1000],
     ]);
     expect(encryptSyncValue).toHaveBeenLastCalledWith(
       JSON.stringify({ remote: {} }),
-      NEW_SYNC_ENCRYPT_KEY
+      NEW_SYNC_ENCRYPT_KEY,
+      50
     );
     expect(setWords).not.toHaveBeenCalled();
     expect(putSync).toHaveBeenCalledTimes(1);
