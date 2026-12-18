@@ -116,11 +116,19 @@ const handlers = {
       },
       ...languageOptions(input, api, ctx.nativeOptions),
       glossary: input.glossary,
-      docInfo: ctx.nativeOptions?.docInfo || {
-        ...input.document,
-        context: input.context || "",
-        summary: input.document?.summary || input.context || "",
-      },
+      docInfo:
+        ctx.nativeOptions?.docInfo ||
+        (input.context ||
+        input.document?.title ||
+        input.document?.description ||
+        input.document?.summary ||
+        input.document?.url
+          ? {
+              ...input.document,
+              context: input.context || "",
+              summary: input.document?.summary || input.context || "",
+            }
+          : undefined),
       textFormat: input.textFormat || "text",
       signal: ctx.signal,
     })) {
