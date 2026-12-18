@@ -178,3 +178,34 @@ test.each(["text", "html"])(
     );
   }
 );
+
+test("native translate does not short-circuit page docInfo with an all-empty document", async () => {
+  const api = {
+    apiType: OPT_TRANS_OPENAI,
+    apiSlug: "docinfo-empty",
+    useStream: false,
+  };
+  const items = [
+    { id: "0", text: "Hello" },
+    { id: "1", text: "World" },
+  ];
+  const registry = createNativeRegistry(() => api);
+  await registry.invoke("docinfo-empty", "translate", {
+    items,
+    targetLanguage: "zh-CN",
+    context: "",
+    document: { title: "", description: "", summary: "", url: "" },
+  }).result;
+  expect(handleTranslate.mock.calls.at(-1)[1].docInfo).toBeUndefined();
+
+  const explicitEmptyRegistry = createNativeRegistry(() => api, {
+    nativeOptions: { docInfo: {} },
+  });
+  await explicitEmptyRegistry.invoke("docinfo-empty", "translate", {
+    items,
+    targetLanguage: "zh-CN",
+    context: "",
+    document: { title: "", description: "", summary: "", url: "" },
+  }).result;
+  expect(handleTranslate.mock.calls.at(-1)[1].docInfo).toEqual({});
+});
