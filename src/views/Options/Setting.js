@@ -40,7 +40,6 @@ import {
   MSG_CONTEXT_MENUS,
   MSG_UPDATE_CSP,
   DEFAULT_HTTP_TIMEOUT,
-  getSettingVersion,
   OPT_LANGS_TO_REVERSED as OPT_LANGS_TO,
 } from "../../config";
 import { useShortcut } from "../../hooks/Shortcut";
@@ -55,8 +54,7 @@ import {
 import { sendBgMsg } from "../../libs/msg";
 import { tryClearCaches } from "../../libs/cache";
 import { LogLevel, logger } from "../../libs/log";
-import UploadButton from "./UploadButton";
-import DownloadButton from "./DownloadButton";
+import OverviewBackup from "./OverviewBackup";
 import ValidationInput from "../../hooks/ValidationInput";
 import OverviewHero from "./OverviewHero";
 import FabAppearanceSetting from "./FabAppearanceSetting";
@@ -263,24 +261,6 @@ export default function Settings() {
     }
   };
 
-  // Resolve the backup schema before merging with the current settings.
-  // FAB preferences live in their own storage key, so restore them separately.
-  const handleImport = async (data) => {
-    try {
-      const { fab: importedFab, ...imported } = JSON.parse(data);
-      updateSetting({ ...imported, version: getSettingVersion(imported) });
-      if (
-        importedFab &&
-        typeof importedFab === "object" &&
-        !Array.isArray(importedFab)
-      ) {
-        updateFab(importedFab);
-      }
-    } catch (err) {
-      logger.child("options").error("import setting", err);
-    }
-  };
-
   // 解构当前基础查词偏好设置
   const {
     uiLang,
@@ -322,21 +302,7 @@ export default function Settings() {
     <Box>
       <OverviewHero />
       <Stack spacing={3}>
-        {/* 数据导入导出控制条 */}
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={2}
-          useFlexGap
-          flexWrap="wrap"
-        >
-          <UploadButton text={i18n("import")} handleImport={handleImport} />
-          <DownloadButton
-            handleData={() => JSON.stringify({ ...setting, fab }, null, 2)}
-            text={i18n("export")}
-            fileName={`kiss-setting_v2_${Date.now()}.json`}
-          />
-        </Stack>
+        <OverviewBackup />
 
         {/* 基础参数网格配置区 */}
         <Box className="kt-overview-settings">
