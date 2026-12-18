@@ -62,7 +62,7 @@ import {
   tryInitDefaultData,
   runDataMigration,
 } from "./libs/storage";
-import { trySyncSettingAndRules } from "./libs/sync";
+import { trySyncSelectedData } from "./libs/sync";
 import { fetchHandle, fetchStreamNative } from "./libs/fetch";
 import { handleFetchPort } from "./libs/requestPort";
 import { PORT_FETCH } from "./config/msg";
@@ -681,7 +681,7 @@ browser.runtime.onStartup.addListener(async () => {
   addContextMenus(contextMenuType);
 
   updateCspRules({ csplist, orilist });
-  trySyncSettingAndRules();
+  trySyncSelectedData();
   trySyncAllSubRules({ subrulesList });
 });
 

@@ -13,8 +13,8 @@ import {
   updateSyncState,
 } from "../libs/storage";
 import {
-  syncSettingAndRules,
-  trySyncSettingAndRules,
+  syncSelectedData,
+  trySyncSelectedData,
   trySyncWords,
 } from "../libs/sync";
 import { findStorageState } from "../libs/storageState";
@@ -231,7 +231,7 @@ describe("synchronization regression scenarios", () => {
     });
 
     await act(async () => {
-      await trySyncSettingAndRules();
+      await trySyncSelectedData();
       await colorHook.toggleDarkMode();
       await wordsHook.toggleFav("offline");
       await rulesHook.put("example.com", { enabled: false });
@@ -249,7 +249,7 @@ describe("synchronization regression scenarios", () => {
     root = createRoot(container);
     await render();
     expect(syncHook.sync.autoSync).toBe(false);
-    await act(async () => trySyncSettingAndRules());
+    await act(async () => trySyncSelectedData());
     expect(createClient).not.toHaveBeenCalled();
   });
 
@@ -264,7 +264,25 @@ describe("synchronization regression scenarios", () => {
     expect((await getSyncWithDefault()).syncMeta).toEqual(metadata);
   });
 
-  test("manual sync uploads all data while disabled and retains the local preference", async () => {
+  test("excludes delayed word edits when only settings remain selected", async () => {
+    await act(async () => wordsHook.toggleFav("local"));
+    await advance(300);
+    const metadata = (await getSyncWithDefault()).syncMeta;
+    await act(async () => syncHook.updateSync({ syncDataTypes: ["setting"] }));
+    await advance(6000);
+
+    expect(createClient).not.toHaveBeenCalled();
+    expect((await getSyncWithDefault()).syncMeta).toEqual(metadata);
+    expect(await storage.getObj(STOKEY_WORDS)).toHaveProperty("local");
+    await act(async () => trySyncSelectedData());
+    expect(remote.getFileContents).toHaveBeenCalledTimes(1);
+    expect(remote.getFileContents.mock.calls[0][0]).toContain(KV_SETTING_KEY);
+    expect(packetValue(packets[KV_SETTING_KEY])).not.toHaveProperty(
+      "syncDataTypes"
+    );
+  });
+
+  test("manual sync uploads the default selection while disabled and retains the local preference", async () => {
     await act(async () => {
       await syncHook.updateSync({ autoSync: false });
       await colorHook.toggleDarkMode();
@@ -277,7 +295,7 @@ describe("synchronization regression scenarios", () => {
         storage.getObj(key)
       )
     );
-    await act(async () => syncSettingAndRules());
+    await act(async () => syncSelectedData());
 
     [KV_SETTING_KEY, KV_RULES_KEY, KV_WORDS_KEY].forEach((key, index) => {
       expect(packetValue(packets[key])).toEqual(expected[index]);
@@ -294,7 +312,7 @@ describe("synchronization regression scenarios", () => {
     remote.getFileContents.mockImplementationOnce(() => pendingRead.promise);
     let pendingSync;
     await act(async () => {
-      pendingSync = trySyncSettingAndRules();
+      pendingSync = trySyncSelectedData();
     });
     await flush();
     expect(remote.getFileContents).toHaveBeenCalledTimes(1);
@@ -329,7 +347,7 @@ describe("synchronization regression scenarios", () => {
 
     // Match the Sync page's manual action without waiting for its metadata timer.
     await act(async () => {
-      await syncSettingAndRules();
+      await syncSelectedData();
       await settingHook.reloadSetting();
     });
     await advance(300);
@@ -365,7 +383,7 @@ describe("synchronization regression scenarios", () => {
 
     await act(async () => {
       // A failed Sync page action intentionally skips reloadSetting.
-      await expect(syncSettingAndRules()).rejects.toThrow(
+      await expect(syncSelectedData()).rejects.toThrow(
         "Transient metadata persistence failure"
       );
     });

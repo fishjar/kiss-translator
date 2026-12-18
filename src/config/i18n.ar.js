@@ -197,7 +197,7 @@ export const AR_I18N = {
   options_appearance_description: `سمة الواجهة وطريقة عرض الترجمة`,
   options_web_description: `مسح الصفحات وطريقة العرض وقواعد المواقع`,
   options_services_description: `إدارة واجهات API ونماذج الذكاء الاصطناعي`,
-  options_sync_description: `مزامنة الإعدادات والقواعد والمفردات بين الأجهزة`,
+  options_sync_description: `اختر البيانات التي تريد مزامنتها بين الأجهزة`,
   options_words_description: `المفردات وسجل التعلّم`,
   options_selection_description: `اضبط لوحة التحديد والقواميس والمشغّلات`,
   options_hover_description: `اضبط مفاتيح تحريك المؤشر والتأخير وطريقة العرض`,

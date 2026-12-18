@@ -37,9 +37,19 @@ import {
   findStorageState,
 } from "./storageState";
 
+import { canSyncDataset, getSyncDataTypes } from "./syncScope";
+import { syncTerminology } from "./terminologySync";
+
 let webdavRequestPatched = false;
-const canSyncAutomatically = async (automatic) =>
-  !automatic || (await getSyncWithDefault()).autoSync !== false;
+const allowRequest = () => true;
+const ensureUnchanged = (current, expected) => {
+  if (
+    !current ||
+    current.updateAt !== expected.updateAt ||
+    current.value !== expected.value
+  )
+    throw new Error("Cloud data changed during passphrase rotation");
+};
 const GIST_SYNC_DESCRIPTION = "kiss translator sync files";
 
 let webdavModulePromise = null;
@@ -86,8 +96,8 @@ const ensureWebdavRequestPatched = (webdav) => {
  */
 const syncByWebdav = async (
   data,
-  { syncUrl, syncUser, syncKey, automatic },
-  { forceWrite = false } = {}
+  { syncUrl, syncUser, syncKey, canRequest = allowRequest },
+  { forceWrite = false, readOnly = false, expected } = {}
 ) => {
   const webdav = await loadWebdav();
   ensureWebdavRequestPatched(webdav);
@@ -100,28 +110,33 @@ const syncByWebdav = async (
   const filename = `/${APP_LCNAME}/${data.key}`;
 
   // 1. 若云端应用根目录不存在，则创建对应文件夹
-  if (!(await canSyncAutomatically(automatic))) return;
+  if (!(await canRequest())) return;
   if ((await client.exists(pathname)) === false) {
-    if (!(await canSyncAutomatically(automatic))) return;
+    if (readOnly) return null;
+    if (expected) ensureUnchanged(null, expected);
+    if (!(await canRequest())) return;
     await client.createDirectory(pathname);
   }
 
   // 2. 若云端文件已存在，则读取云端内容，对比 updateAt 时间戳以决定“谁覆盖谁”
-  if (!(await canSyncAutomatically(automatic))) return;
+  if (!(await canRequest())) return;
   const isExist = await client.exists(filename);
+  if (!isExist && readOnly) return null;
+  if (!isExist && expected) ensureUnchanged(null, expected);
   if (isExist && !forceWrite) {
-    if (!(await canSyncAutomatically(automatic))) return;
+    if (!(await canRequest())) return;
     const cont = await client.getFileContents(filename, { format: "text" });
     const webData = JSON.parse(cont);
 
     // REVIEW: 纯时间戳机制。若云端数据版本更新或与本地一致，则放弃本地上传，返回云端数据以更新本地
-    if (webData.updateAt >= data.updateAt) {
+    if (expected) ensureUnchanged(webData, expected);
+    else if (readOnly || webData.updateAt >= data.updateAt) {
       return webData;
     }
   }
 
   // 3. 若云端没有该文件或本地数据更新，则把本地最新数据上传覆盖云端文件
-  if (!(await canSyncAutomatically(automatic))) return;
+  if (!(await canRequest())) return;
   await client.putFileContents(filename, JSON.stringify(data, null, 2));
   return data;
 };
@@ -134,8 +149,11 @@ const syncByWebdav = async (
  * @param {string} params.syncKey 访问 Worker 的校验密钥
  * @returns {Promise<Object>} 同步后的最新数据
  */
-const syncByWorker = async (data, { syncUrl, syncKey, automatic }) => {
-  if (!(await canSyncAutomatically(automatic))) return;
+const syncByWorker = async (
+  data,
+  { syncUrl, syncKey, canRequest = allowRequest }
+) => {
+  if (!(await canRequest())) return;
   syncUrl = removeEndchar(syncUrl, "/");
   return await apiSyncData(`${syncUrl}/sync`, syncKey, data);
 };
@@ -172,15 +190,15 @@ const getGistFilename = (key) => {
 
 const syncByGist = async (
   data,
-  { syncUrl, syncKey, destinationRevision = 0, automatic },
-  { forceWrite = false } = {}
+  { syncUrl, syncKey, destinationRevision = 0, canRequest = allowRequest },
+  { forceWrite = false, readOnly = false, expected } = {}
 ) => {
   let gistId = getGistId(syncUrl);
   const filename = getGistFilename(data.key);
   const content = JSON.stringify(data, null, 2);
 
   if (!gistId) {
-    if (!(await canSyncAutomatically(automatic))) return;
+    if (!(await canRequest())) return;
     const existingGist = await findGistByDescription(syncKey);
     if (existingGist?.id) {
       gistId = existingGist.id;
@@ -195,7 +213,9 @@ const syncByGist = async (
   }
 
   if (!gistId) {
-    if (!(await canSyncAutomatically(automatic))) return;
+    if (!(await canRequest())) return;
+    if (readOnly) return null;
+    if (expected) ensureUnchanged(null, expected);
     const gist = await apiCreateGist(
       syncKey,
       {
@@ -214,20 +234,27 @@ const syncByGist = async (
     return data;
   }
 
-  if (!(await canSyncAutomatically(automatic))) return;
+  if (!(await canRequest())) return;
   const gist = await apiGetGist(gistId, syncKey);
   const file = gist.files?.[filename] || gist.files?.[data.key];
+  if (!file && readOnly) return null;
+  if (!file && expected) ensureUnchanged(null, expected);
   if (file && !forceWrite) {
-    if (!(await canSyncAutomatically(automatic))) return;
-    const fileContent = file.content || (await apiFetchText(file.raw_url));
+    if (!(await canRequest())) return;
+    const fileContent =
+      file.truncated || !file.content
+        ? await apiFetchText(file.raw_url)
+        : file.content;
     const gistData = JSON.parse(fileContent);
-    if (gistData.updateAt >= data.updateAt) {
+    if (expected) ensureUnchanged(gistData, expected);
+    else if (readOnly || gistData.updateAt >= data.updateAt) {
       return gistData;
     }
   }
 
-  if (!(await canSyncAutomatically(automatic))) return;
-  await apiUpdateGistFile(gistId, syncKey, filename, content);
+  if (!(await canRequest())) return;
+  const target = expected && !gist.files[filename] ? data.key : filename;
+  await apiUpdateGistFile(gistId, syncKey, target, content);
   return data;
 };
 
@@ -267,7 +294,7 @@ const decryptSyncData = async (data, syncEncryptKey) => {
  * options.forceWrite 只用于 WebDAV/Gist 客户端侧跳过远端时间戳比较；
  * Worker 协议不额外透传该字段，重加密时通过提升 updateAt 表达新密文版本。
  */
-const syncByType = async (syncType, data, args, options) =>
+export const syncByType = async (syncType, data, args, options) =>
   syncType === OPT_SYNCTYPE_WEBDAV
     ? await syncByWebdav(data, args, options)
     : syncType === OPT_SYNCTYPE_GIST
@@ -283,66 +310,6 @@ const migratePlainSyncData = async (syncType, data, args, syncEncryptKey) => {
 };
 
 /**
- * 修改同步加密口令时强制用指定口令回写某一类个人同步数据。
- *
- * @param {string} key 同步文件键名
- * @param {*} value 当前本地业务数据
- * @param {string} syncEncryptKey 新同步加密口令
- * @returns {Promise<void>}
- */
-export const forceSyncDataWithEncryptKey = async (
-  key,
-  value,
-  syncEncryptKey
-) => {
-  const {
-    syncType,
-    syncUrl,
-    syncUser,
-    syncKey,
-    syncMeta = {},
-    destinationRevision = 0,
-  } = await getSyncWithDefault();
-
-  if (
-    !syncKey ||
-    !syncEncryptKey ||
-    (syncType !== OPT_SYNCTYPE_GIST && !syncUrl) ||
-    (syncType === OPT_SYNCTYPE_WEBDAV && !syncUser)
-  ) {
-    throw new Error("sync setting is incomplete");
-  }
-
-  // 口令轮换会改变密文内容，必须提升 updateAt 让其他设备感知新版本。
-  const updateAt = Date.now();
-  const args = {
-    syncUrl,
-    syncUser,
-    syncKey,
-    destinationRevision,
-  };
-  const data = await encryptSyncData(
-    {
-      key,
-      value: JSON.stringify(value),
-      updateAt,
-    },
-    syncEncryptKey
-  );
-
-  const res = await syncByType(syncType, data, args, { forceWrite: true });
-  if (!res) {
-    throw new Error("sync data got err", key);
-  }
-
-  syncMeta[key] = {
-    updateAt,
-    syncAt: Date.now(),
-  };
-  await putSync({ syncMeta });
-};
-
-/**
  * 核心同步调度器。根据配置的 syncType（WebDAV / Worker）执行对应的网络同步，
  * 并依据“最新修改时间戳”双向更新本地 Storage 与云端。
  * @param {string} key 存储键值 (如 KV_SETTING_KEY, KV_RULES_KEY)
@@ -354,8 +321,6 @@ export const syncData = async (
   key,
   value,
   {
-    syncEncryptKey: syncEncryptKeyOverride,
-    forceRemoteRead = false,
     persistMeta = true,
     deferCommit = false,
     isRequestCurrent = () => true,
@@ -363,19 +328,30 @@ export const syncData = async (
     automatic = false,
   } = {}
 ) => {
-  // 获取同步服务配置
+  const config = syncConfig || (await getSyncWithDefault());
   const {
     syncType,
     syncUrl,
     syncUser,
     syncKey,
-    syncEncryptKey: savedSyncEncryptKey,
+    syncEncryptKey,
     syncMeta = {},
     destinationRevision = 0,
-  } = syncConfig || (await getSyncWithDefault());
+  } = config;
 
-  const canSync = async () => canSyncAutomatically(automatic);
-  if (!isRequestCurrent() || !(await canSync())) return;
+  // Recheck at each network boundary and inside the final storage transaction.
+  // A selection change must also cancel delayed edits and in-flight downloads.
+  const allowed = (current) =>
+    canSyncDataset(current, key, automatic) &&
+    (current.destinationRevision || 0) === destinationRevision &&
+    current.syncEncryptKey === syncEncryptKey;
+  const canSync = async () => allowed(await getSyncWithDefault());
+  if (
+    !isRequestCurrent() ||
+    !canSyncDataset(config, key, automatic) ||
+    !(await canSync())
+  )
+    return;
 
   if (
     key === KV_SETTING_KEY &&
@@ -385,8 +361,6 @@ export const syncData = async (
       "Local settings were written by a newer client; update before syncing"
     );
   }
-
-  const syncEncryptKey = syncEncryptKeyOverride ?? savedSyncEncryptKey;
 
   // 若未填写必要的同步参数，则直接退出不报错
   if (
@@ -408,25 +382,24 @@ export const syncData = async (
   const data = {
     key,
     value: JSON.stringify(value),
-    // 修改口令时必须先读取远端密文，不能因为本地元数据较新而覆盖它。
-    updateAt: forceRemoteRead ? 0 : updateAt,
+    updateAt,
   };
   const args = {
     syncUrl,
     syncUser,
     syncKey,
     destinationRevision,
-    ...(automatic && { automatic }),
+    canRequest: canSync,
   };
 
   const encryptedData = await encryptSyncData(data, syncEncryptKey);
 
   if (!isRequestCurrent()) return;
 
-  if (isFirstSync && persistMeta && !forceRemoteRead) {
+  if (isFirstSync && persistMeta) {
     let currentDestination = false;
     await updateSyncState((current) => {
-      if ((current.destinationRevision || 0) !== destinationRevision) return;
+      if (!allowed(current)) return;
       currentDestination = true;
       const meta = current.syncMeta?.[key] || {};
       if (meta.firstAttemptAt || meta.syncAt) return;
@@ -447,7 +420,7 @@ export const syncData = async (
     [KV_RULES_KEY]: STOKEY_RULES,
     [KV_WORDS_KEY]: STOKEY_WORDS,
   }[key];
-  if (isFirstSync && originalMeta.pendingUpload && !forceRemoteRead) {
+  if (isFirstSync && originalMeta.pendingUpload) {
     // A failed first attempt preserves edits, but does not prove that this
     // passphrase can read the existing backup. Validate before replacing it.
     if (!(await canSync())) return;
@@ -467,7 +440,7 @@ export const syncData = async (
     if (
       !isRequestCurrent() ||
       (currentConfig.destinationRevision || 0) !== destinationRevision ||
-      currentConfig.syncEncryptKey !== savedSyncEncryptKey
+      currentConfig.syncEncryptKey !== syncEncryptKey
     ) {
       return;
     }
@@ -529,8 +502,7 @@ export const syncData = async (
           }
         : undefined;
     await updateSyncState(async (current, transaction) => {
-      if ((current.destinationRevision || 0) !== destinationRevision)
-        return undefined;
+      if (!allowed(current)) return undefined;
       const currentMeta = current.syncMeta?.[key] || {};
       if (
         !isCurrent() ||
@@ -558,7 +530,7 @@ export const syncData = async (
     return accepted;
   };
   const migrateLegacy = async () => {
-    if (encrypted || forceRemoteRead) return;
+    if (encrypted) return;
     try {
       if (!(await canSync())) return;
       await migratePlainSyncData(syncType, res, args, syncEncryptKey);
@@ -578,6 +550,8 @@ export const syncData = async (
 
 function syncStoredValue(key, storageKey, options = {}) {
   return enqueueStorageSync(storageKey, async () => {
+    if (!canSyncDataset(await getSyncWithDefault(), key, options.automatic))
+      return;
     let originalState;
     let originalEditVersion;
     let originalCommittedVersion;
@@ -626,10 +600,6 @@ function syncStoredValue(key, storageKey, options = {}) {
       if (result || !hasNewEdit()) break;
     } while (true);
     if (!result) return result;
-    // Key rotation intentionally validates every remote file before applying any.
-    if (options.applyRemote === false && options.persistMeta === false) {
-      return { value: result.value, isNew: result.isNew };
-    }
     const commitState = findStorageState(storageKey);
     const enqueueCommit = commitState
       ? commitState.enqueueWrite
@@ -637,7 +607,7 @@ function syncStoredValue(key, storageKey, options = {}) {
     const accepted = await enqueueCommit(async () => {
       const committed = await result.commit({
         applyValue: async (transaction) => {
-          if (result.isNew && options.applyRemote !== false) {
+          if (result.isNew) {
             await transaction.setObj(storageKey, result.value);
           }
         },
@@ -651,16 +621,14 @@ function syncStoredValue(key, storageKey, options = {}) {
       });
       const currentState = findStorageState(storageKey);
       if (committed && currentState && isCurrent()) {
-        if (result.isNew && options.applyRemote !== false)
-          currentState.acceptValue(result.value);
+        if (result.isNew) currentState.acceptValue(result.value);
         else currentState.markSynced(currentState.revision);
       }
       return committed;
     });
-    if (accepted) await result.migrateLegacy();
-    return accepted
-      ? { value: result.value, isNew: result.isNew }
-      : { value, isNew: false };
+    if (!accepted) return;
+    await result.migrateLegacy();
+    return { value: result.value, isNew: result.isNew };
   });
 }
 
@@ -749,21 +717,44 @@ export const syncShareRules = async ({ rules, syncUrl, syncKey }) => {
   return shareUrl;
 };
 
-/**
- * 顺序同步个人设置、自定义规则以及生词本。
- */
-export const syncSettingAndRules = async (options) => {
-  const setting = await syncSetting(options);
-  const rules = await syncRules(options);
-  const words = await syncWords(options);
-  return { setting, rules, words };
+export const trySyncTerminology = async () => {
+  try {
+    await syncTerminology(syncData, { automatic: true });
+  } catch (err) {
+    logger.child("sync").error("sync terminology", err.message);
+  }
 };
 
-/**
- * 包装错误捕获的完整同步链入口。
- */
-export const trySyncSettingAndRules = async () => {
+let terminologyTimer;
+export function scheduleTerminologySync() {
+  clearTimeout(terminologyTimer);
+  terminologyTimer = setTimeout(trySyncTerminology, 3000);
+}
+
+// Process selected datasets in order so Gist discovery finishes before the
+// next file is requested. Each operation still rechecks the current selection.
+export const syncSelectedData = async () => {
+  const selected = getSyncDataTypes(await getSyncWithDefault());
+  const operations = {
+    setting: syncSetting,
+    rules: syncRules,
+    words: syncWords,
+    terminology: () => {
+      clearTimeout(terminologyTimer);
+      return syncTerminology(syncData);
+    },
+  };
+  const result = {};
+  for (const type of selected) {
+    result[type] = await operations[type]();
+    if (!result[type]) throw new Error("Sync interrupted by a local change");
+  }
+  return result;
+};
+
+export const trySyncSelectedData = async () => {
   await trySyncSetting();
   await trySyncRules();
   await trySyncWords();
+  await trySyncTerminology();
 };

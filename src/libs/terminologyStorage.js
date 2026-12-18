@@ -1,3 +1,4 @@
+import { TERMINOLOGY_INDEX, TERMINOLOGY_SYNC_KEY } from "../config/storage";
 import { storage } from "./storage";
 import {
   normalizeTerminologyTable,
@@ -6,8 +7,7 @@ import {
   EMPTY_TERMINOLOGY_TABLES,
 } from "./terminology";
 
-export const TERMINOLOGY_INDEX = "kiss_terminology_index_v1";
-export const TERMINOLOGY_SYNC_KEY = "kiss-terminology_v1.json";
+export { TERMINOLOGY_INDEX, TERMINOLOGY_SYNC_KEY };
 const bodyKey = (id) => `kiss_terminology_table:${id}`;
 export const readTableDirectory = async () =>
   (await storage.getObj(TERMINOLOGY_INDEX)) || [];

@@ -240,10 +240,10 @@ export const SETTINGS_SEARCH_KEYS = {
     "terminology_match_mode",
     "terminology_import_file",
     "terminology_import_url",
-    "terminology_sync",
   ],
   prompts: ["prompt_name", "system_prompt", "user_prompt"],
   sync: [
+    "sync_scope",
     "auto_sync",
     "data_sync_type",
     "data_sync_url",

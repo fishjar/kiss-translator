@@ -1,4 +1,6 @@
 import Box from "@mui/material/Box";
+import Checkbox from "@mui/material/Checkbox";
+import Typography from "@mui/material/Typography";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import { useI18n } from "../../hooks/I18n";
@@ -25,8 +27,14 @@ import {
   OPT_SYNCTYPE_GIST,
   OPT_SYNCTOKEN_PERFIX,
 } from "../../config";
-import { useRef, useState } from "react";
-import { syncSettingAndRules } from "../../libs/sync";
+import { useEffect, useRef, useState } from "react";
+import {
+  getSyncDataTypes,
+  SYNC_DATA_KEYS,
+  SYNC_DATA_TYPES,
+} from "../../libs/syncScope";
+import { readBackupSummary } from "../../libs/overviewBackup";
+import { syncSelectedData } from "../../libs/sync";
 import { changeSyncEncryptKey } from "../../libs/syncKeyRotation";
 import { useAlert } from "../../hooks/Alert";
 import { useConfirm } from "../../hooks/Confirm";
@@ -65,11 +73,30 @@ const SYNC_METHOD_METADATA = {
 export default function SyncSetting() {
   const i18n = useI18n();
   // 全局同步数据状态 Hook
-  const { sync, updateSync } = useSync();
+  const { sync, updateSync, reloadSync } = useSync();
   const alert = useAlert();
   const confirm = useConfirm();
   // 数据同步过程中的 Loading 状态
   const [loading, setLoading] = useState(false);
+  const [savingScope, setSavingScope] = useState(false);
+  const [counts, setCounts] = useState({});
+  const meta = sync?.syncMeta;
+  const rulesSyncAt = meta?.[SYNC_DATA_KEYS.rules]?.syncAt;
+  const wordsSyncAt = meta?.[SYNC_DATA_KEYS.words]?.syncAt;
+  const terminologySyncAt = meta?.[SYNC_DATA_KEYS.terminology]?.syncAt;
+  useEffect(() => {
+    let active = true;
+    readBackupSummary(["rules", "words", "terminology"])
+      .then((next) => {
+        if (active) setCounts(next);
+      })
+      .catch(() => {
+        if (active) setCounts({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [rulesSyncAt, wordsSyncAt, terminologySyncAt]);
   // 同步加密口令只能通过弹窗设定/修改，避免主表单直接误改导致云端密文不可读。
   const [encryptKeyDialogMode, setEncryptKeyDialogMode] = useState(null);
   const [oldEncryptKey, setOldEncryptKey] = useState("");
@@ -149,8 +176,8 @@ export default function SyncSetting() {
     e.preventDefault();
     try {
       setLoading(true);
-      await syncSettingAndRules();
-      reloadSetting();
+      const results = await syncSelectedData();
+      if (results.setting) await reloadSetting();
       alert.success(i18n("sync_success"));
     } catch (err) {
       logger.child("options").error("sync all", err);
@@ -174,9 +201,6 @@ export default function SyncSetting() {
       );
       const shareString = `${OPT_SYNCTOKEN_PERFIX}${base64Config}`;
       await navigator.clipboard.writeText(shareString);
-      logger
-        .child("options")
-        .debug("Share string copied to clipboard", shareString);
     } catch (error) {
       logger
         .child("options")
@@ -188,7 +212,6 @@ export default function SyncSetting() {
   const handleImportFromClipboard = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      logger.child("options").debug("read_clipboard", text);
       if (text.startsWith(OPT_SYNCTOKEN_PERFIX)) {
         const base64Config = text.slice(OPT_SYNCTOKEN_PERFIX.length);
         const jsonString = atob(base64Config);
@@ -217,7 +240,7 @@ export default function SyncSetting() {
           logger.child("options").warn("Invalid config structure");
         }
       } else {
-        logger.child("options").warn("Invalid share string", text);
+        logger.child("options").warn("Invalid share string");
       }
     } catch (error) {
       logger
@@ -264,19 +287,24 @@ export default function SyncSetting() {
           oldEncryptKey,
           newEncryptKey,
         });
+        // Rotation already saved the password for its verified destination.
+        await reloadSync();
+      } else {
+        await updateSync({ syncEncryptKey: newEncryptKey });
       }
-      await updateSync({ syncEncryptKey: newEncryptKey });
       setEncryptKeyDialogMode(null);
       alert.success(i18n("sync_success"));
     } catch (err) {
       logger.child("options").error("save sync encrypt key", err);
       setEncryptKeyError(
-        getSyncErrorMessage(
-          err,
-          encryptKeyDialogMode === "change"
-            ? i18n("sync_encrypt_key_change_failed")
-            : i18n("sync_failed")
-        )
+        err.message === "sync_worker_rotation_scope"
+          ? i18n("sync_worker_rotation_scope")
+          : getSyncErrorMessage(
+              err,
+              encryptKeyDialogMode === "change"
+                ? i18n("sync_encrypt_key_change_failed")
+                : i18n("sync_failed")
+            )
       );
     } finally {
       setSavingEncryptKey(false);
@@ -307,6 +335,40 @@ export default function SyncSetting() {
     syncKey = "",
     syncEncryptKey = "",
   } = sync;
+  const selected = getSyncDataTypes(sync);
+  const allChecked = selected.length === SYNC_DATA_TYPES.length;
+  const groupLabels = {
+    setting: i18n("setting"),
+    rules: i18n("global_rule") + " + " + i18n("personal_rules"),
+    words: i18n("vocabulary_book"),
+    terminology: i18n("terminology_tables"),
+  };
+  const saveScope = async (next) => {
+    const added = next.filter((group) => !selected.includes(group));
+    if (
+      added.some(
+        (group) =>
+          group === "terminology" || meta?.[SYNC_DATA_KEYS[group]]?.syncAt
+      )
+    ) {
+      const accepted = await confirm({
+        title:
+          i18n("sync_scope") +
+          " · " +
+          added.map((group) => groupLabels[group]).join(", "),
+        message: i18n("sync_scope_enable_warning"),
+      });
+      if (!accepted) return;
+    }
+    setSavingScope(true);
+    try {
+      await updateSync({ syncDataTypes: next });
+    } catch {
+      alert.error(i18n("sync_failed"));
+    } finally {
+      setSavingScope(false);
+    }
+  };
   const isGistSync = syncType === OPT_SYNCTYPE_GIST;
   const selectedSyncMethodIndex = OPT_SYNCTYPE_ALL.indexOf(syncType);
   const tabbableSyncMethodIndex =
@@ -481,6 +543,123 @@ export default function SyncSetting() {
           )}
         </Box>
 
+        <Box
+          component="fieldset"
+          disabled={savingScope || loading || savingEncryptKey}
+          sx={{ border: 0, m: 0, p: 0, minWidth: 0 }}
+          aria-describedby="sync-scope-description"
+        >
+          <Typography component="legend" className="kt-options-section-title">
+            {i18n("sync_scope")}
+          </Typography>
+          <FormHelperText id="sync-scope-description" sx={{ mb: 1 }}>
+            {i18n("sync_scope_description")}
+          </FormHelperText>
+          <Box
+            sx={{ border: 1, borderColor: "divider", borderRadius: 2, px: 1 }}
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              sx={{ borderBottom: 1, borderColor: "divider" }}
+            >
+              <FormControlLabel
+                sx={{ m: 0, minHeight: 44 }}
+                label={i18n("select_all")}
+                control={
+                  <Checkbox
+                    name="sync-all"
+                    checked={allChecked}
+                    indeterminate={!!selected.length && !allChecked}
+                    inputProps={{
+                      "aria-checked":
+                        selected.length && !allChecked ? "mixed" : undefined,
+                    }}
+                    onChange={(_, checked) =>
+                      saveScope(checked ? SYNC_DATA_TYPES : [])
+                    }
+                  />
+                }
+              />
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ px: 1 }}
+              >
+                {selected.length} / {SYNC_DATA_TYPES.length}
+              </Typography>
+            </Stack>
+            {SYNC_DATA_TYPES.map((group) => {
+              const syncAt = meta?.[SYNC_DATA_KEYS[group]]?.syncAt;
+              const help =
+                group === "setting"
+                  ? i18n("sync_scope_settings")
+                  : group === "terminology"
+                    ? i18n("terminology_sync_help")
+                    : "";
+              return (
+                <FormControlLabel
+                  key={group}
+                  sx={{
+                    m: 0,
+                    py: 0.75,
+                    minHeight: 44,
+                    width: "100%",
+                    alignItems: "flex-start",
+                    "& .MuiFormControlLabel-label": {
+                      flex: 1,
+                      minWidth: 0,
+                      pt: 1,
+                      overflowWrap: "anywhere",
+                    },
+                  }}
+                  control={
+                    <Checkbox
+                      name={`sync-${group}`}
+                      checked={selected.includes(group)}
+                      onChange={(_, checked) =>
+                        saveScope(
+                          SYNC_DATA_TYPES.filter((item) =>
+                            item === group ? checked : selected.includes(item)
+                          )
+                        )
+                      }
+                    />
+                  }
+                  label={
+                    <>
+                      {groupLabels[group]}
+                      {counts[group] !== undefined &&
+                        " · " + counts[group].toLocaleString()}
+                      {help && (
+                        <Typography
+                          component="span"
+                          display="block"
+                          variant="caption"
+                          color="text.secondary"
+                        >
+                          {help}
+                        </Typography>
+                      )}
+                      {!!syncAt && (
+                        <Typography
+                          component="span"
+                          display="block"
+                          variant="caption"
+                          color="text.secondary"
+                        >
+                          {i18n("sync_last_success")} ·{" "}
+                          {new Date(syncAt).toLocaleString()}
+                        </Typography>
+                      )}
+                    </>
+                  }
+                />
+              );
+            })}
+          </Box>
+        </Box>
         <Box>
           <FormControlLabel
             label={i18n("auto_sync")}
@@ -511,6 +690,10 @@ export default function SyncSetting() {
             size="small"
             variant="contained"
             disabled={
+              !selected.length ||
+              savingScope ||
+              savingEncryptKey ||
+              (syncType === OPT_SYNCTYPE_WEBDAV && !syncUser) ||
               (!isGistSync && !syncUrl) ||
               !syncKey ||
               !syncEncryptKey ||
@@ -556,6 +739,15 @@ export default function SyncSetting() {
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ width: 360, maxWidth: "100%", pt: 1 }}>
+            {encryptKeyDialogMode === "change" && (
+              <Alert severity="info">
+                {i18n(
+                  syncType === OPT_SYNCTYPE_WORKER
+                    ? "sync_worker_rotation_scope"
+                    : "sync_rotation_scope"
+                )}
+              </Alert>
+            )}
             {encryptKeyDialogMode === "change" && (
               <TextField
                 size="small"

@@ -9,15 +9,29 @@ import { adaptScript } from "../../libs/gm";
 import { logger } from "../../libs/log";
 import { runDataMigration } from "../../libs/storage";
 import { refreshStorageKeys } from "../../libs/storageRefresh";
-import { trySyncRules, trySyncSetting, trySyncWords } from "../../libs/sync";
+import {
+  trySyncRules,
+  trySyncSetting,
+  trySyncWords,
+  trySyncTerminology,
+} from "../../libs/sync";
+import { TERMINOLOGY_INDEX } from "../../config/storage";
 import { sleep } from "../../libs/utils";
 import { normalizeOptionsPath } from "./paths";
 
-export const OPTIONS_SYNC_KEYS = [STOKEY_SETTING, STOKEY_RULES, STOKEY_WORDS];
+export const OPTIONS_SYNC_KEYS = [
+  STOKEY_SETTING,
+  STOKEY_RULES,
+  STOKEY_WORDS,
+  TERMINOLOGY_INDEX,
+];
 
 export function getRequiredOptionsSyncKeys(path) {
   const pathname = normalizeOptionsPath(path);
   if (pathname === "/sync") return OPTIONS_SYNC_KEYS;
+  if (pathname === "/terms" || pathname.startsWith("/terms/")) {
+    return [STOKEY_SETTING, TERMINOLOGY_INDEX];
+  }
   if (
     pathname === "/" ||
     pathname === "/rules" ||
@@ -94,11 +108,13 @@ export function createOptionsStartup() {
   const remaining = [
     [STOKEY_RULES, trySyncRules],
     [STOKEY_WORDS, trySyncWords],
+    [TERMINOLOGY_INDEX, trySyncTerminology],
   ];
   const required = getRequiredOptionsSyncKeys(window.location.hash);
-  if (required.includes(STOKEY_WORDS) && !required.includes(STOKEY_RULES)) {
-    remaining.reverse();
-  }
+  remaining.sort(
+    ([left], [right]) =>
+      Number(required.includes(right)) - Number(required.includes(left))
+  );
   // Complete the entry page first without racing shared sync metadata writes.
   remaining.forEach(([key, sync]) => {
     previous = previous.then(() => syncAndRefresh(key, sync));
