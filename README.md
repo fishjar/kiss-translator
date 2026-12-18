@@ -14,8 +14,6 @@
 
 [简约翻译功能介绍与使用教程（B 站，02:24）](https://www.bilibili.com/video/BV17rUhzxESo)
 
-[kiss-translator.webm](https://github.com/fishjar/kiss-translator/assets/1157624/f7ba8a5c-e4a8-4d5a-823a-5c5c67a0a47f)
-
 ## 感谢以下赞助商对本项目的支持
 
 <table>
