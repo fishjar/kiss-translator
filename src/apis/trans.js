@@ -119,7 +119,7 @@ export function compactUserMsgForHistory(userMsg, docInfo) {
   return userMsg;
 }
 
-const genSystemPrompt = (args) => renderPrompt(args.systemPrompt, args);
+const genSystemPrompt = (args) => renderPrompt(args.systemPrompt, args, true);
 
 // 构建 Hy-MT 官方范式的术语与语气前置约束块
 const buildHyMtGlossaryBlock = (glossary) => {
@@ -161,7 +161,7 @@ const buildContextBlock = (context) => {
   return c ? `Context: ${c}` : "";
 };
 
-// 系统与用户模板共享字段值；用户模板保留独立成行占位符的块级展开。
+// 系统与用户模板共享同一渲染规则：独立成行的占位符做块级展开，行内占位符只替换为字段值。
 const renderPrompt = (
   template,
   {
