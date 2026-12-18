@@ -101,10 +101,14 @@ export function ExtCommands() {
 
   if (commands === null) return null;
 
+  const ua = navigator.userAgent;
   const handleEdit = () => {
     let url = "chrome://extensions/shortcuts";
-    const ua = navigator.userAgent;
-    if (ua.includes("Firefox/") || ua.includes("Thunderbird/")) {
+    if (ua.includes("Thunderbird")) {
+      alert.info(i18n("thunderbird_shortcut_edit_hint"));
+      return;
+    }
+    if (ua.includes("Firefox")) {
       alert.info(i18n("firefox_shortcut_edit_hint"));
       return;
     }
@@ -124,6 +128,11 @@ export function ExtCommands() {
   };
 
   if (commands.length === 0) {
+    // Chromium 的 UA 也包含 Safari，但只有 Chromium 有对应的快捷键页面。
+    const isSafari =
+      /Safari/i.test(ua) &&
+      !/Chrome|Chromium|Edg|OPR|Firefox|Thunderbird/i.test(ua);
+    if (isSafari) return null;
     return (
       <Button onClick={handleEdit} startIcon={<EditIcon />}>
         {i18n("shortcuts_setting")} ({i18n("edit")})

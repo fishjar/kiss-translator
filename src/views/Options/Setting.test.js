@@ -10,6 +10,7 @@ import UploadButton from "./UploadButton";
 import DownloadButton from "./DownloadButton";
 import { OPT_TRANS_GEMINI, SETTINGS_VERSION_V1 } from "../../config";
 import { browser } from "../../libs/browser";
+import { I18N } from "../../config/i18n";
 import { logger } from "../../libs/log";
 import { useAlert } from "../../hooks/Alert";
 import { useSetting } from "../../hooks/Setting";
@@ -390,8 +391,34 @@ describe("ExtCommands", () => {
       const button = container.querySelector("button");
       expect(button.textContent).toContain("shortcuts_setting");
       act(() => button.click());
-      expect(alert.info).toHaveBeenCalledWith("firefox_shortcut_edit_hint");
+      expect(alert.info).toHaveBeenCalledWith("thunderbird_shortcut_edit_hint");
       expect(browser.tabs.create).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("Thunderbird hints cover every Firefox locale without address bar instructions", () => {
+    const hints = I18N.thunderbird_shortcut_edit_hint;
+    expect(Object.keys(hints).sort()).toEqual(
+      Object.keys(I18N.firefox_shortcut_edit_hint).sort()
+    );
+    for (const hint of Object.values(hints)) {
+      expect(hint).toContain("Thunderbird");
+      expect(hint).not.toMatch(
+        /about:addons|address bar|地址栏|網址列|アドレスバー|주소 표시줄|adres çubu|thanh địa chỉ/i
+      );
+    }
+  });
+
+  test("renders nothing when Safari returns no commands", async () => {
+    setUserAgent(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+    );
+    browser.commands.getAll.mockResolvedValueOnce([]);
+    const { container, root } = await renderCommands();
+    try {
+      expect(container.firstChild).toBeNull();
     } finally {
       act(() => root.unmount());
     }
