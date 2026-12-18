@@ -9,6 +9,7 @@ import {
   STOKEY_SETTING,
   STOKEY_WORDS,
   getSettingVersion,
+  migrateSettingToV5,
 } from "../config";
 import { DEFAULT_FAB } from "../config/fab";
 import { projectInstanceConfig } from "../providers/instances";
@@ -53,6 +54,17 @@ function check(valid) {
   if (!valid) throw new Error("Invalid or unsupported backup");
 }
 
+function checkStringFields(value, fields) {
+  for (const key of fields) {
+    if (Object.hasOwn(value, key)) check(typeof value[key] === "string");
+  }
+}
+
+function validateFab(fab) {
+  check(isRecord(fab));
+  checkStringFields(fab, ["hideExceptionList"]);
+}
+
 function validateSetting(setting, partial) {
   check(isRecord(setting));
   check(
@@ -69,8 +81,9 @@ function validateSetting(setting, partial) {
     );
   }
   if (!partial) check(Array.isArray(setting.transApis));
-  if (Object.hasOwn(setting, "uiLang"))
-    check(typeof setting.uiLang === "string");
+  checkStringFields(setting, ["uiLang", "blacklist", "csplist", "orilist"]);
+  if (Object.hasOwn(setting, "darkMode"))
+    check(["boolean", "string"].includes(typeof setting.darkMode));
   for (const [field, id] of Object.entries(SETTING_LISTS)) {
     if (!Object.hasOwn(setting, field)) continue;
     check(records(setting[field]));
@@ -82,6 +95,10 @@ function validateSetting(setting, partial) {
     if (!Object.hasOwn(setting, key)) continue;
     if (Array.isArray(value)) check(Array.isArray(setting[key]));
     if (isRecord(value)) check(isRecord(setting[key]));
+  }
+  // Page startup passes these directly to isInBlacklist, which splits text.
+  for (const key of ["tranboxSetting", "inputRule", "mouseHoverSetting"]) {
+    if (setting[key]) checkStringFields(setting[key], ["blacklist"]);
   }
   for (const api of setting.transApis || []) {
     if (api.termsList !== undefined) check(Array.isArray(api.termsList));
@@ -110,7 +127,9 @@ function validateBackup(data) {
   check(backupGroups(data).length > 0);
   if (Object.hasOwn(data, "setting")) {
     validateSetting(data.setting, false);
-    check(isRecord(data.fab));
+    validateFab(data.fab);
+    if (Object.hasOwn(data, "credentialsOmitted"))
+      check(typeof data.credentialsOmitted === "boolean");
     if (Object.hasOwn(data, "disabledSubRules")) {
       check(
         isRecord(data.disabledSubRules) &&
@@ -122,7 +141,9 @@ function validateBackup(data) {
     }
   } else {
     check(
-      !Object.hasOwn(data, "fab") && !Object.hasOwn(data, "disabledSubRules")
+      !Object.hasOwn(data, "fab") &&
+        !Object.hasOwn(data, "disabledSubRules") &&
+        !Object.hasOwn(data, "credentialsOmitted")
     );
   }
   if (Object.hasOwn(data, "rules")) validateRules(data.rules);
@@ -190,6 +211,44 @@ function omitCredentials(api) {
   return rest;
 }
 
+// A slug identifies a record, but is insufficient to authorize reusing its
+// credentials. Keep them only for the same service, definition and endpoints.
+function restoreCredentials(local, incoming) {
+  if (
+    !local ||
+    [
+      "apiType",
+      "sourceType",
+      "url",
+      "modelListUrl",
+      "region",
+      "reqHook",
+      "resHook",
+      "provider",
+    ].some((key) => !isSameStorageValue(local[key], incoming[key]))
+  )
+    return incoming;
+  const endpoints = local.provider?.permissions?.endpointFields || [];
+  if (
+    endpoints.some(
+      (key) => local.pluginConfig?.[key] !== incoming.pluginConfig?.[key]
+    )
+  )
+    return incoming;
+  const restored = { ...incoming };
+  for (const key of ["key", "customHeader", "customBody"]) {
+    if (Object.hasOwn(local, key) && !Object.hasOwn(incoming, key))
+      restored[key] = local[key];
+  }
+  if (local.provider && local.pluginConfig && incoming.pluginConfig) {
+    restored.pluginConfig = {
+      ...projectInstanceConfig(local).secrets,
+      ...incoming.pluginConfig,
+    };
+  }
+  return restored;
+}
+
 export async function exportOverviewBackup(
   groups = BACKUP_GROUPS,
   { includeKeys = true, password = "" } = {}
@@ -203,6 +262,7 @@ export async function exportOverviewBackup(
     };
     if (groups.includes("setting")) {
       const setting = await readSyncValue(tx, STOKEY_SETTING);
+      if (!includeKeys) snapshot.credentialsOmitted = true;
       snapshot.setting = includeKeys
         ? setting
         : {
@@ -248,7 +308,7 @@ export function parseOverviewBackup(text) {
   }
   const { fab, ...setting } = data;
   validateSetting(setting, true);
-  check(fab === undefined || isRecord(fab));
+  if (fab !== undefined) validateFab(fab);
   return { setting: { ...setting, version: getSettingVersion(setting) }, fab };
 }
 
@@ -260,17 +320,35 @@ export async function unlockOverviewBackup(text, password) {
 
 // Incoming records take precedence. Use stable identifiers, never names or
 // list indexes, so imported service and terminology references still resolve.
-function mergeById(local, incoming, key) {
+function mergeById(local, incoming, key, mergeEntry) {
   const merged = new Map(local.map((item) => [item[key], item]));
-  for (const item of incoming) merged.set(item[key], item);
+  for (const item of incoming) {
+    const id = item[key];
+    merged.set(id, mergeEntry ? mergeEntry(merged.get(id), item) : item);
+  }
   return [...merged.values()];
 }
 
-function mergeSettings(current, patch) {
+function mergeSettings(current, incoming, credentialsOmitted) {
+  // Migrate only the incoming patch. Running migrations on the merged value
+  // would also rewrite current services and inject presets absent from the file.
+  const patch = { ...migrateSettingToV5(incoming) };
+  if (!incoming.transApis) delete patch.transApis;
+  else if (patch.transApis.length > incoming.transApis.length) {
+    const ids = new Set(incoming.transApis.map((api) => api.apiSlug));
+    patch.transApis = patch.transApis.filter((api) => ids.has(api.apiSlug));
+  }
   const result = { ...current, ...patch };
   for (const [field, id] of Object.entries(SETTING_LISTS)) {
     if (patch[field])
-      result[field] = mergeById(current[field], patch[field], id);
+      result[field] = mergeById(
+        current[field],
+        patch[field],
+        id,
+        field === "transApis" && credentialsOmitted
+          ? restoreCredentials
+          : undefined
+      );
   }
   if (patch.subrulesList?.some((source) => source.selected)) {
     const selected = patch.subrulesList.find((source) => source.selected).url;
@@ -290,7 +368,7 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
         Object.keys(data).every((key) => key === "setting" || key === "fab")
     );
     validateSetting(data.setting, true);
-    check(data.fab === undefined || isRecord(data.fab));
+    if (data.fab !== undefined) validateFab(data.fab);
   } else validateBackup(data);
   check(
     ["merge", "replace"].includes(mode) &&
@@ -304,11 +382,9 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
     if (groups.includes("setting")) {
       const current = await readSyncValue(tx, STOKEY_SETTING);
       check(getSettingVersion(current) <= CURRENT_SETTINGS_VERSION);
-      const setting = legacy
-        ? { ...current, ...data.setting }
-        : merge
-          ? mergeSettings(current, data.setting)
-          : data.setting;
+      const setting = merge
+        ? mergeSettings(current, data.setting, data.credentialsOmitted)
+        : data.setting;
       await tx.saveEdit(STOKEY_SETTING, normalizeStoredSetting(setting));
       if (data.fab)
         await tx.saveEdit(STOKEY_FAB, (old) =>
@@ -341,15 +417,15 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
       );
     }
     if (groups.includes("terminology")) {
-      const current = await exportTerminologyDataset(tx);
-      const next = merge
-        ? {
-            ...current,
-            tables: mergeById(current.tables, data.terminology.tables, "id"),
-          }
-        : data.terminology;
-      if (!isSameStorageValue(current, next)) {
-        await applyTerminologyDataset(next, tx);
+      let next = data.terminology;
+      if (merge) {
+        const current = await exportTerminologyDataset(tx);
+        next = {
+          ...current,
+          tables: mergeById(current.tables, next.tables, "id"),
+        };
+      }
+      if (await applyTerminologyDataset(next, tx)) {
         await recordSyncEdit(tx, TERMINOLOGY_SYNC_KEY);
       }
     }

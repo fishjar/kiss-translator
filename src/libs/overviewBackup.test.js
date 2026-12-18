@@ -152,6 +152,11 @@ test.each([
   { format: undefined },
   { setting: { version: CURRENT_SETTINGS_VERSION + 1, transApis: [] } },
   { setting: { transApis: [], subrulesList: [{}] } },
+  { setting: { transApis: [], blacklist: ["example.org"] } },
+  { setting: { transApis: [], mouseHoverSetting: { blacklist: false } } },
+  { setting: { transApis: [], inputRule: { blacklist: null } } },
+  { setting: { transApis: [], tranboxSetting: { blacklist: [] } } },
+  { fab: { hideExceptionList: [] } },
   { rules: [{ pattern: "missing-global" }] },
   { rules: [{ pattern: "*" }, { pattern: "*" }] },
   { rules: [null, { pattern: "*" }] },
@@ -194,6 +199,27 @@ test("does not read terminology bodies for previews or unrelated exports", async
   await expect(restoreOverviewBackup(backup, ["rules"])).rejects.toThrow();
   await expect(restoreOverviewBackup(backup, [])).rejects.toThrow();
   expect(await storage.getObj(STOKEY_SYNC)).toBeNull();
+});
+
+test("a valid replacement repairs a missing table while merge refuses to discard it", async () => {
+  await saveTerminologyTable(table("one"));
+  const backup = parseOverviewBackup(
+    await exportOverviewBackup(["terminology"])
+  );
+  await storage.del("kiss_terminology_table:one");
+  const before = await storage.getObj(STOKEY_SYNC);
+  await expect(
+    restoreOverviewBackup(backup, ["terminology"])
+  ).rejects.toThrow();
+  expect(await storage.getObj(STOKEY_SYNC)).toEqual(before);
+  await restoreOverviewBackup(backup, ["terminology"], "replace");
+  expect(await exportTerminologyDataset()).toEqual(backup.terminology);
+  const repaired = await storage.getObj(STOKEY_SYNC);
+  expect(repaired.syncMeta[TERMINOLOGY_SYNC_KEY].updateAt).toBeGreaterThan(
+    before.syncMeta[TERMINOLOGY_SYNC_KEY].updateAt
+  );
+  await restoreOverviewBackup(backup, ["terminology"], "replace");
+  expect(await storage.getObj(STOKEY_SYNC)).toEqual(repaired);
 });
 
 test("merges by identifiers without dropping word metadata, table references or the global rule", async () => {
@@ -285,6 +311,112 @@ test("reads previous single-table, rule array, and flat settings JSON formats", 
   });
   expect(() => parseOverviewBackup('{"random":1}')).toThrow();
   expect(() => parseOverviewBackup('{"version":1}')).toThrow();
+  expect(() => parseOverviewBackup('{"blacklist":[]}')).toThrow();
+  expect(() =>
+    parseOverviewBackup('{"uiLang":"en","fab":{"hideExceptionList":{}}}')
+  ).toThrow();
+});
+
+test("flat backups merge by ID without injecting presets or dropping local-only records", async () => {
+  const local = {
+    version: CURRENT_SETTINGS_VERSION,
+    uiLang: "zh",
+    transApis: [{ apiSlug: "local" }, { apiSlug: "both", apiName: "old" }],
+    prompts: [{ slug: "prompt" }],
+    customStyles: [{ styleSlug: "style" }],
+    subrulesList: [{ url: "local", selected: true }],
+  };
+  await storage.setObj(STOKEY_SETTING, local);
+  const file = parseOverviewBackup(
+    JSON.stringify({
+      transApis: [{ apiSlug: "other" }, { apiSlug: "both", apiName: "new" }],
+      prompts: [],
+      customStyles: [],
+      subrulesList: [{ url: "imported", selected: true }],
+    })
+  );
+  await restoreOverviewBackup(file, ["setting"]);
+  const result = await storage.getObj(STOKEY_SETTING);
+  expect(result.transApis.map((api) => api.apiSlug)).toEqual([
+    "local",
+    "both",
+    "other",
+  ]);
+  expect(result.transApis[1].apiName).toBe("new");
+  expect(result).toMatchObject({
+    version: CURRENT_SETTINGS_VERSION,
+    uiLang: local.uiLang,
+    prompts: local.prompts,
+    customStyles: local.customStyles,
+    subrulesList: [
+      { url: "local", selected: false },
+      { url: "imported", selected: true },
+    ],
+  });
+  await restoreOverviewBackup(parseOverviewBackup('{"uiLang":"en"}'), [
+    "setting",
+  ]);
+  expect((await storage.getObj(STOKEY_SETTING)).transApis).toEqual(
+    result.transApis
+  );
+});
+
+test("a filtered merge keeps credentials only on unchanged request targets", async () => {
+  const native = {
+    apiSlug: "native",
+    apiType: "OpenAI",
+    url: "https://example.org",
+    key: "fixture",
+    customHeader: "fixture",
+    customBody: "fixture",
+  };
+  const plugin = {
+    apiSlug: "plugin",
+    apiType: "Plugin",
+    pluginConfig: {
+      token: "fixture",
+      baseUrl: "https://example.org",
+      model: "before",
+    },
+    provider: {
+      source: { pluginId: "plugin", serviceId: "service" },
+      permissions: { endpointFields: ["baseUrl"] },
+      settings: [{ key: "token", isSecret: true }],
+    },
+  };
+  const seed = () =>
+    storage.setObj(STOKEY_SETTING, {
+      version: CURRENT_SETTINGS_VERSION,
+      transApis: [native, plugin],
+    });
+  await seed();
+  const json = await exportOverviewBackup(["setting"], { includeKeys: false });
+  expect(json).not.toContain("fixture");
+  const backup = parseOverviewBackup(json);
+  expect(backup.credentialsOmitted).toBe(true);
+  const services = async () => (await storage.getObj(STOKEY_SETTING)).transApis;
+  backup.setting.transApis[1].pluginConfig.model = "after";
+  await restoreOverviewBackup(backup, ["setting"]);
+  expect(await services()).toMatchObject([
+    native,
+    { pluginConfig: { token: "fixture", model: "after" } },
+  ]);
+
+  await restoreOverviewBackup(backup, ["setting"], "replace");
+  expect(JSON.stringify(await services())).not.toContain("fixture");
+  await seed();
+  const changed = parseOverviewBackup(json);
+  changed.setting.transApis[0].url = "https://other.example.org";
+  changed.setting.transApis[1].pluginConfig.baseUrl =
+    "https://other.example.org";
+  await restoreOverviewBackup(changed, ["setting"]);
+  expect(JSON.stringify(await services())).not.toContain("fixture");
+
+  await seed();
+  backup.setting.transApis[0].apiType = "different";
+  backup.setting.transApis[1].provider.source.pluginId = "different";
+  await restoreOverviewBackup(backup, ["setting"]);
+  expect(JSON.stringify(await services())).not.toContain("fixture");
 });
 
 test("can omit credentials from service instances without changing stored settings", async () => {

@@ -1,5 +1,6 @@
 import { TERMINOLOGY_INDEX, TERMINOLOGY_SYNC_KEY } from "../config/storage";
 import { storage } from "./storage";
+import { isSameStorageValue } from "./storageEquality";
 import {
   normalizeTerminologyTable,
   terminologySourceList,
@@ -89,11 +90,23 @@ export async function exportTerminologyDataset(transaction = storage) {
 
 export async function applyTerminologyDataset(value, transaction) {
   const { tables } = validateTerminologyDataset(value);
-  const previous = (await transaction.getObj(TERMINOLOGY_INDEX)) || [];
-  for (const { id } of previous)
-    if (!tables.some((table) => table.id === id))
-      await transaction.del(bodyKey(id));
-  for (const table of tables)
-    await transaction.setObj(bodyKey(table.id), table);
-  await transaction.setObj(TERMINOLOGY_INDEX, tables.map(directoryEntry));
+  // Replacement can repair missing or malformed bodies. Only validate the
+  // incoming dataset, then compare raw values to avoid recording no-op edits.
+  const previous = (await transaction.getObj(TERMINOLOGY_INDEX)) ?? [];
+  const directory = tables.map(directoryEntry);
+  const ids = new Set(tables.map((table) => table.id));
+  let changed = !isSameStorageValue(previous, directory);
+  for (const item of Array.isArray(previous) ? previous : []) {
+    if (typeof item?.id === "string" && !ids.has(item.id))
+      await transaction.del(bodyKey(item.id));
+  }
+  for (const table of tables) {
+    const key = bodyKey(table.id);
+    if (!isSameStorageValue(await transaction.getObj(key), table)) {
+      await transaction.setObj(key, table);
+      changed = true;
+    }
+  }
+  if (changed) await transaction.setObj(TERMINOLOGY_INDEX, directory);
+  return changed;
 }

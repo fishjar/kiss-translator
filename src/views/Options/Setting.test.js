@@ -298,7 +298,9 @@ describe("Settings backup dialogs", () => {
         uiLang: "en",
         customStyles: imported.customStyles,
       });
-      expect(setting.transApis[0]).toMatchObject({
+      expect(
+        setting.transApis.find((api) => api.apiSlug === "legacy-gemini")
+      ).toMatchObject({
         apiSlug: "legacy-gemini",
         key: "fixture",
       });
