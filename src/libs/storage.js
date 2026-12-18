@@ -67,6 +67,10 @@ const DESTINATION_FIELDS = [
   "syncUser",
   "syncKey",
   "syncEncryptKey",
+  "s3Bucket",
+  "s3Region",
+  "s3Prefix",
+  "s3ForcePathStyle",
 ];
 
 /** Update metadata under the same boundary as related business writes. */
@@ -245,8 +249,11 @@ export function withTransaction(operation) {
           : current
         : originals.get(key);
       if (key === STOKEY_SYNC && value && current) {
+        // 用 DEFAULT_SYNC 兜底比较，避免旧版存储缺少新增 S3 字段时误判为切换了同步目标。
         const destinationChanged = DESTINATION_FIELDS.some(
-          (field) => current[field] !== value[field]
+          (field) =>
+            (current[field] ?? DEFAULT_SYNC[field]) !==
+            (value[field] ?? DEFAULT_SYNC[field])
         );
         const revision = current.destinationRevision || 0;
         value = {

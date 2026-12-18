@@ -340,6 +340,8 @@ import { StopIcon as LucideStopIcon } from "./lucide";
 import MuiStop from "@mui/icons-material/Stop";
 import { StopRoundedIcon as LucideStopRoundedIcon } from "./lucide";
 import MuiStopRounded from "@mui/icons-material/StopRounded";
+import { StorageRoundedIcon as LucideStorageRoundedIcon } from "./lucide";
+import MuiStorageRounded from "@mui/icons-material/StorageRounded";
 import { SubjectIcon as LucideSubjectIcon } from "./lucide";
 import MuiSubject from "@mui/icons-material/Subject";
 import { SubtitlesIcon as LucideSubtitlesIcon } from "./lucide";
@@ -1262,6 +1264,11 @@ export const StopIcon = /*#__PURE__*/ React.forwardRef(function StopIcon(props, 
 
 export const StopRoundedIcon = /*#__PURE__*/ React.forwardRef(function StopRoundedIcon(props, ref) {
   const Icon = useIconComponent(MuiStopRounded, LucideStopRoundedIcon);
+  return <Icon {...props} ref={ref} />;
+});
+
+export const StorageRoundedIcon = /*#__PURE__*/ React.forwardRef(function StorageRoundedIcon(props, ref) {
+  const Icon = useIconComponent(MuiStorageRounded, LucideStorageRoundedIcon);
   return <Icon {...props} ref={ref} />;
 });
 

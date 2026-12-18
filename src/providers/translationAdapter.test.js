@@ -118,6 +118,64 @@ test("plugin deltas accumulate for renderers and scene glossary overrides interf
   expect(input.context).toBe("paragraph");
 });
 
+test("plugin adapter falls back to page docInfo when docInfo is omitted", async () => {
+  const originalTitle = document.title;
+  document.title = "Substack Article";
+  const metaDesc = document.createElement("meta");
+  metaDesc.setAttribute("name", "description");
+  metaDesc.setAttribute("content", "Article description");
+  const metaOg = document.createElement("meta");
+  metaOg.setAttribute("property", "og:description");
+  metaOg.setAttribute("content", "OG summary");
+  document.head.append(metaDesc, metaOg);
+
+  try {
+    invokePlugin.mockReturnValue({
+      cancel: jest.fn(),
+      events: [],
+      result: Promise.resolve({ items: [{ id: "0", text: "你好" }] }),
+    });
+    for await (const _ of translatePlugin(["hello"], {
+      apiSetting: { apiSlug: "a", provider },
+      toLang: "zh",
+    })) {
+      void _;
+    }
+    const input = invokePlugin.mock.calls.at(-1)[2];
+    expect(input.document).toEqual({
+      title: "Substack Article",
+      description: "Article description",
+      summary: "OG summary",
+      url: "",
+    });
+    expect(input.context).toBe("OG summary");
+
+    invokePlugin.mockReturnValue({
+      cancel: jest.fn(),
+      events: [],
+      result: Promise.resolve({ items: [{ id: "0", text: "你好" }] }),
+    });
+    for await (const _ of translatePlugin(["hello"], {
+      apiSetting: { apiSlug: "a", provider },
+      toLang: "zh",
+      docInfo: {},
+    })) {
+      void _;
+    }
+    const explicitEmptyInput = invokePlugin.mock.calls.at(-1)[2];
+    expect(explicitEmptyInput.document).toEqual({
+      title: "",
+      description: "",
+      summary: "",
+      url: "",
+    });
+  } finally {
+    document.title = originalTitle;
+    metaDesc.remove();
+    metaOg.remove();
+  }
+});
+
 describe("plugin translation batch validation", () => {
   const first = { id: "0", text: "甲" };
   const second = { id: "1", text: "乙" };

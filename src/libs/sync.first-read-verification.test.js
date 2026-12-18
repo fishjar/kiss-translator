@@ -11,11 +11,13 @@ import {
 import {
   KV_WORDS_KEY,
   OPT_SYNCTYPE_GIST,
+  OPT_SYNCTYPE_S3,
   OPT_SYNCTYPE_WEBDAV,
   OPT_SYNCTYPE_WORKER,
   STOKEY_SYNC,
   STOKEY_WORDS,
 } from "../config";
+import { fetchData } from "./fetch";
 import { getSyncWithDefault, putSync, storage } from "./storage";
 import { syncSelectedData, trySyncWords } from "./sync";
 import { changeSyncEncryptKey } from "./syncKeyRotation";
@@ -35,7 +37,11 @@ jest.mock("./log", () =>
     }))()
   )
 );
-jest.mock("./fetch", () => ({ fetchPatcher: jest.fn(), fetchGM: jest.fn() }));
+jest.mock("./fetch", () => ({
+  fetchData: jest.fn(),
+  fetchPatcher: jest.fn(),
+  fetchGM: jest.fn(),
+}));
 jest.mock("webdav", () => ({
   createClient: jest.fn(),
   getPatcher: () => ({ patch: jest.fn() }),
@@ -83,6 +89,7 @@ const PROVIDERS = [
   ["WebDAV", OPT_SYNCTYPE_WEBDAV],
   ["Gist", OPT_SYNCTYPE_GIST],
   ["Worker", OPT_SYNCTYPE_WORKER],
+  ["S3", OPT_SYNCTYPE_S3],
 ];
 
 function deferred() {
@@ -103,6 +110,12 @@ async function seedConfiguration(syncType, syncEncryptKey = CORRECT_KEY) {
         : "https://review.example.invalid",
     syncUser: "review-user",
     syncKey: "review-token",
+    ...(syncType === OPT_SYNCTYPE_S3 && {
+      s3Bucket: "review-bucket",
+      s3Region: "us-east-1",
+      s3Prefix: "",
+      s3ForcePathStyle: true,
+    }),
     syncEncryptKey,
     syncMeta: {},
   });
@@ -146,6 +159,21 @@ async function createRemote() {
     if (cloud.updateAt >= packet.updateAt) return cloud;
     write(JSON.stringify(packet));
     return packet;
+  });
+  fetchData.mockImplementation(async (url, init = {}) => {
+    if (init.method === "PUT") {
+      write(init.body);
+      return "";
+    }
+    if (!String(url).includes(KV_WORDS_KEY)) {
+      throw new Error(
+        JSON.stringify({
+          status: 404,
+          response: "<Error><Code>NoSuchKey</Code></Error>",
+        })
+      );
+    }
+    return await read();
   });
   return {
     read,
@@ -364,12 +392,16 @@ describe.each(PROVIDERS)(
         try {
           await started.promise;
           if (change === "destination") {
-            await putSync({
-              syncUrl:
-                type === OPT_SYNCTYPE_GIST
-                  ? "new-destination-gist"
-                  : "https://new-destination.example.invalid",
-            });
+            await putSync(
+              type === OPT_SYNCTYPE_S3
+                ? { s3Bucket: "new-destination-bucket" }
+                : {
+                    syncUrl:
+                      type === OPT_SYNCTYPE_GIST
+                        ? "new-destination-gist"
+                        : "https://new-destination.example.invalid",
+                  }
+            );
           } else {
             await putSync(
               { syncEncryptKey: "a-new-passphrase" },

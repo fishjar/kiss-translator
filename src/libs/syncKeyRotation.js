@@ -2,6 +2,7 @@ import {
   CURRENT_SETTINGS_VERSION,
   getSettingVersion,
   OPT_SYNCTYPE_GIST,
+  OPT_SYNCTYPE_S3,
   OPT_SYNCTYPE_WEBDAV,
   OPT_SYNCTYPE_WORKER,
   STOKEY_SETTING,
@@ -10,7 +11,12 @@ import {
 } from "../config";
 import { getSyncWithDefault, putSync, storage } from "./storage";
 import { encryptSyncValue } from "./syncCrypto";
-import { advanceSyncRevision, decryptSyncData, syncByType } from "./sync";
+import {
+  advanceSyncRevision,
+  decryptSyncData,
+  isSyncConfigIncomplete,
+  syncByType,
+} from "./sync";
 import { SYNC_DATA_KEYS, SYNC_DATA_TYPES, canSyncDataset } from "./syncScope";
 import {
   exportTerminologyDataset,
@@ -48,17 +54,21 @@ export const changeSyncEncryptKey = async ({
     syncKey,
     syncUrl,
     syncUser,
+    s3Bucket,
+    s3Region,
+    s3Prefix,
+    s3ForcePathStyle,
     destinationRevision = 0,
   } = config;
   if (
-    ![OPT_SYNCTYPE_GIST, OPT_SYNCTYPE_WEBDAV, OPT_SYNCTYPE_WORKER].includes(
-      syncType
-    ) ||
-    !syncKey ||
-    !oldEncryptKey ||
+    ![
+      OPT_SYNCTYPE_GIST,
+      OPT_SYNCTYPE_S3,
+      OPT_SYNCTYPE_WEBDAV,
+      OPT_SYNCTYPE_WORKER,
+    ].includes(syncType) ||
     !newEncryptKey ||
-    (syncType !== OPT_SYNCTYPE_GIST && !syncUrl) ||
-    (syncType === OPT_SYNCTYPE_WEBDAV && !syncUser)
+    isSyncConfigIncomplete({ ...config, syncEncryptKey: oldEncryptKey })
   ) {
     throw new Error("sync setting is incomplete");
   }
@@ -68,6 +78,10 @@ export const changeSyncEncryptKey = async ({
     syncKey,
     syncUrl,
     syncUser,
+    s3Bucket,
+    s3Region,
+    s3Prefix,
+    s3ForcePathStyle,
     destinationRevision,
     canRequest: async () => {
       const current = await getSyncWithDefault();

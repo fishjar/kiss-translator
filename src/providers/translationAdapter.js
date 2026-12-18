@@ -1,6 +1,7 @@
 import { serviceTimeoutMs } from "./timeout";
 import { invokeScene } from "./sceneInvocation";
 import { parseAITerms } from "../libs/utils";
+import { getDocInfo } from "../libs/docInfo";
 import { translationOptions } from "./defaultPrompts";
 
 /** Compatibility with BatchQueue's item generator, preserving stable dispatched indexes. */
@@ -22,6 +23,7 @@ export async function* translatePlugin(
   const items = texts.map((text, index) => ({ id: String(index), text }));
   // Provider IDs are opaque strings. Only the exact dispatched ID maps to a queue index.
   const indexById = new Map(items.map(({ id }, index) => [id, index]));
+  const effectiveDocInfo = docInfo || getDocInfo();
   const invocation = invoke(
     apiSetting,
     "translate",
@@ -32,12 +34,12 @@ export async function* translatePlugin(
       sourceLanguage: fromLang,
       targetLanguage: toLang,
       glossary: { ...parseAITerms(apiSetting.aiTerms), ...glossary },
-      context: docInfo?.context || docInfo?.summary || "",
+      context: effectiveDocInfo?.context || effectiveDocInfo?.summary || "",
       document: {
-        title: docInfo?.title || "",
-        description: docInfo?.description || "",
-        summary: docInfo?.summary || "",
-        url: docInfo?.url || "",
+        title: effectiveDocInfo?.title || "",
+        description: effectiveDocInfo?.description || "",
+        summary: effectiveDocInfo?.summary || "",
+        url: effectiveDocInfo?.url || "",
       },
       tone: apiSetting.tone || "",
       textFormat,

@@ -7,6 +7,7 @@ import {
   KV_SALT_SHARE,
   OPT_SYNCTYPE_WEBDAV,
   OPT_SYNCTYPE_GIST,
+  OPT_SYNCTYPE_S3,
   STOKEY_SETTING,
   STOKEY_RULES,
   STOKEY_WORDS,
@@ -29,6 +30,7 @@ import {
 } from "../apis";
 import { sha256, removeEndchar } from "./utils";
 import { fetchPatcher } from "./fetch";
+import { getS3Object, putS3Object } from "./s3";
 import { logger } from "./log";
 import { encryptSyncValue, decryptSyncValue } from "./syncCrypto";
 import {
@@ -285,6 +287,53 @@ const syncByGist = async (
 };
 
 /**
+ * 通过 S3 兼容对象存储同步数据。
+ * 对象键由 s3Prefix（留空默认 kiss-translator）与 data.key 组成，无需预先创建目录。
+ */
+const syncByS3 = async (
+  data,
+  {
+    syncUrl,
+    syncUser,
+    syncKey,
+    s3Bucket,
+    s3Region,
+    s3Prefix,
+    s3ForcePathStyle,
+    canRequest = allowRequest,
+  },
+  { readOnly = false, expected, prepareUpload } = {}
+) => {
+  const config = {
+    endpoint: syncUrl,
+    accessKeyId: syncUser,
+    secretAccessKey: syncKey,
+    bucket: s3Bucket,
+    region: s3Region,
+    prefix: s3Prefix,
+    forcePathStyle: s3ForcePathStyle,
+  };
+
+  if (!(await canRequest())) return;
+  const content = await getS3Object(config, data.key);
+  if (content === null && readOnly) return null;
+  if (content === null && expected) ensureUnchanged(null, expected);
+  if (content !== null) {
+    const remoteData = JSON.parse(content);
+    if (expected) ensureUnchanged(remoteData, expected);
+    else {
+      if (readOnly) return remoteData;
+      data = await prepareUpload(remoteData);
+      if (!data) return remoteData;
+    }
+  }
+
+  if (!(await canRequest())) return;
+  await putS3Object(config, data.key, JSON.stringify(data, null, 2));
+  return data;
+};
+
+/**
  * 将同步包的业务 value 加密，保留 key/updateAt 用于远端文件定位与冲突判断。
  * @param {Object} data 同步包
  * @param {string} syncEncryptKey 同步加密口令
@@ -337,15 +386,35 @@ export async function advanceSyncRevision(data, previousRevision, passphrase) {
   };
 }
 
+export const isSyncConfigIncomplete = ({
+  syncType,
+  syncUrl,
+  syncUser,
+  syncKey,
+  syncEncryptKey,
+  s3Bucket,
+}) =>
+  !syncKey ||
+  !syncEncryptKey ||
+  (syncType !== OPT_SYNCTYPE_GIST && !syncUrl) ||
+  (syncType === OPT_SYNCTYPE_WEBDAV && !syncUser) ||
+  (syncType === OPT_SYNCTYPE_S3 &&
+    (!String(syncUrl || "").trim() ||
+      !String(syncUser || "").trim() ||
+      !String(syncKey || "").trim() ||
+      !String(s3Bucket || "").trim()));
+
 /**
- * 按同步类型分发到 Worker / WebDAV / Gist。
+ * 按同步类型分发到 Worker / WebDAV / Gist / S3。
  */
 export const syncByType = async (syncType, data, args, options) =>
   syncType === OPT_SYNCTYPE_WEBDAV
     ? await syncByWebdav(data, args, options)
     : syncType === OPT_SYNCTYPE_GIST
       ? await syncByGist(data, args, options)
-      : await syncByWorker(data, args, options);
+      : syncType === OPT_SYNCTYPE_S3
+        ? await syncByS3(data, args, options)
+        : await syncByWorker(data, args, options);
 
 /**
  * 将已经读取成功的旧版明文远端数据，用当前同步加密口令回写成密文。
@@ -381,6 +450,10 @@ export const syncData = async (
     syncUrl,
     syncUser,
     syncKey,
+    s3Bucket,
+    s3Region,
+    s3Prefix,
+    s3ForcePathStyle,
     syncEncryptKey,
     syncMeta = {},
     destinationRevision = 0,
@@ -411,10 +484,14 @@ export const syncData = async (
 
   // 若未填写必要的同步参数，则直接退出不报错
   if (
-    !syncKey ||
-    !syncEncryptKey ||
-    (syncType !== OPT_SYNCTYPE_GIST && !syncUrl) ||
-    (syncType === OPT_SYNCTYPE_WEBDAV && !syncUser)
+    isSyncConfigIncomplete({
+      syncType,
+      syncUrl,
+      syncUser,
+      syncKey,
+      syncEncryptKey,
+      s3Bucket,
+    })
   ) {
     return;
   }
@@ -435,6 +512,10 @@ export const syncData = async (
     syncUrl,
     syncUser,
     syncKey,
+    s3Bucket,
+    s3Region,
+    s3Prefix,
+    s3ForcePathStyle,
     destinationRevision,
     canRequest: canSync,
   };

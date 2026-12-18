@@ -140,6 +140,17 @@ export const AR_I18N = {
   sync_method_webdav_description: `خدمات WebDAV مثل Nextcloud أو Nutstore`,
   sync_method_gist_description: `Gist خاص على GitHub`,
   sync_method_worker_description: `Cloudflare Worker مستضاف ذاتيًا`,
+  sync_method_s3_description: `تخزين متوافق مع S3 مثل AWS S3 أو R2 أو MinIO`,
+  s3_endpoint: `عنوان نقطة النهاية`,
+  s3_bucket: `الحاوية`,
+  s3_region: `المنطقة`,
+  s3_region_helper: `اختياري. يُستخدم us-east-1 افتراضيًا عند تركه فارغًا، ويقبل Cloudflare R2 القيمة auto أو us-east-1.`,
+  s3_prefix: `بادئة المسار`,
+  s3_prefix_helper: `اختياري. يُحفظ افتراضيًا داخل المجلد kiss-translator/.`,
+  s3_access_key_id: `Access Key ID`,
+  s3_secret_access_key: `Secret Access Key`,
+  s3_force_path_style: `الوصول بنمط المسار`,
+  s3_force_path_style_description: `استخدام عنوان بصيغة endpoint/bucket/key لخدمات MinIO وCloudflare R2 وغيرها من الخدمات المتوافقة أو المستضافة ذاتيًا.`,
 
   // --- 通用、导航与设置分组（i18n.js）---
   general: `عام`,
