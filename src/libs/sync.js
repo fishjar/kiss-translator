@@ -37,7 +37,7 @@ import {
   findStorageState,
 } from "./storageState";
 
-import { canSyncDataset, getSyncDataTypes } from "./syncScope";
+import { canSyncDataset, getSyncDataTypes, SYNC_DATA_TYPES } from "./syncScope";
 import { syncTerminology } from "./terminologySync";
 
 let webdavRequestPatched = false;
@@ -766,10 +766,33 @@ export const trySyncTerminology = async () => {
   }
 };
 
-let terminologyTimer;
+const automaticSync = {
+  setting: trySyncSetting,
+  rules: trySyncRules,
+  words: trySyncWords,
+  terminology: trySyncTerminology,
+};
+export const trySyncSelectedData = async (types = SYNC_DATA_TYPES) => {
+  for (const type of types) await automaticSync[type]();
+};
+
+// Transactional restores and table edits can outlive the view that initiated
+// them. Coalesce their categories and use the same ordered startup operations.
+const pendingTypes = new Set();
+let syncTimer;
+export function scheduleDataSync(types) {
+  if (!types.length) return;
+  for (const type of types) pendingTypes.add(type);
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    const pending = SYNC_DATA_TYPES.filter((type) => pendingTypes.has(type));
+    pendingTypes.clear();
+    void trySyncSelectedData(pending);
+  }, 3000);
+}
+
 export function scheduleTerminologySync() {
-  clearTimeout(terminologyTimer);
-  terminologyTimer = setTimeout(trySyncTerminology, 3000);
+  scheduleDataSync(["terminology"]);
 }
 
 // Process selected datasets in order so Gist discovery finishes before the
@@ -780,22 +803,13 @@ export const syncSelectedData = async () => {
     setting: syncSetting,
     rules: syncRules,
     words: syncWords,
-    terminology: () => {
-      clearTimeout(terminologyTimer);
-      return syncTerminology(syncData);
-    },
+    terminology: () => syncTerminology(syncData),
   };
   const result = {};
   for (const type of selected) {
+    pendingTypes.delete(type);
     result[type] = await operations[type]();
     if (!result[type]) throw new Error("Sync interrupted by a local change");
   }
   return result;
-};
-
-export const trySyncSelectedData = async () => {
-  await trySyncSetting();
-  await trySyncRules();
-  await trySyncWords();
-  await trySyncTerminology();
 };

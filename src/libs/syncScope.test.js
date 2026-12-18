@@ -4,6 +4,8 @@ import {
   KV_SETTING_KEY,
   KV_WORDS_KEY,
   STOKEY_SYNC,
+  STOKEY_RULES,
+  STOKEY_SETTING,
   STOKEY_WORDS,
   TERMINOLOGY_INDEX,
   TERMINOLOGY_SYNC_KEY,
@@ -18,6 +20,11 @@ import {
   trySyncWords,
 } from "./sync";
 import { getSyncDataTypes } from "./syncScope";
+import {
+  restoreOverviewBackup,
+  parseOverviewBackup,
+  exportOverviewBackup,
+} from "./overviewBackup";
 import {
   exportTerminologyDataset,
   saveTerminologyTable,
@@ -118,6 +125,88 @@ test("a pending terminology save uses the latest selection and coalesces edits",
   await waitForStorageOperations([TERMINOLOGY_INDEX]);
   expect(sentKeys()).toEqual([TERMINOLOGY_SYNC_KEY]);
   expect(apiSyncData.mock.calls[0][2].value).toContain("a,c");
+});
+
+async function flushRestores() {
+  jest.advanceTimersByTime(3000);
+  // Datasets run serially. Drain each queue after the preceding one settles.
+  for (const key of [
+    STOKEY_SETTING,
+    STOKEY_RULES,
+    STOKEY_WORDS,
+    TERMINOLOGY_INDEX,
+  ]) {
+    await waitForStorageOperations([key]);
+  }
+}
+
+test("restore queues changed selected datasets and rechecks the scope before upload", async () => {
+  jest.useFakeTimers();
+  const types = ["rules", "words", "terminology"];
+  await putSync({ syncDataTypes: types });
+  const backup = parseOverviewBackup(await exportOverviewBackup(types));
+  backup.rules.unshift({ pattern: "example.org" });
+  backup.words = { saved: {} };
+  backup.terminology.tables[0].terms = "a,edited";
+  await restoreOverviewBackup(backup, types);
+  await putSync({ syncDataTypes: ["rules", "terminology"] });
+  expect(sentKeys()).toEqual([]);
+  await flushRestores();
+  expect(sentKeys()).toEqual([KV_RULES_KEY, TERMINOLOGY_SYNC_KEY]);
+  expect(apiSyncData.mock.calls[1][2].value).toContain("a,edited");
+  await restoreOverviewBackup(backup, types);
+  await flushRestores();
+  expect(sentKeys()).toEqual([KV_RULES_KEY, TERMINOLOGY_SYNC_KEY]);
+});
+
+test("restores while disabled, excluded or only changing local preferences never queue uploads", async () => {
+  jest.useFakeTimers();
+  const backup = parseOverviewBackup(
+    await exportOverviewBackup(["setting", "words"])
+  );
+  backup.fab.isHide = true;
+  backup.words = { saved: {} };
+  await putSync({ syncDataTypes: ["setting"] });
+  await restoreOverviewBackup(backup, ["setting", "words"]);
+  await putSync({ autoSync: false, syncDataTypes: ["setting", "words"] });
+  backup.words = { another: {} };
+  await restoreOverviewBackup(backup, ["words"]);
+  await putSync({ autoSync: true });
+  await flushRestores();
+  expect(sentKeys()).toEqual([]);
+});
+
+test("a failed multi-group restore cannot schedule partial uploads", async () => {
+  jest.useFakeTimers();
+  const backup = parseOverviewBackup(
+    await exportOverviewBackup(["rules", "words"])
+  );
+  backup.rules.unshift({ pattern: "example.org" });
+  backup.words = { saved: {} };
+  const original = Storage.prototype.setItem;
+  jest
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(function (key, value) {
+      if (key === STOKEY_WORDS) throw new Error("quota");
+      original.call(this, key, value);
+    });
+  await expect(
+    restoreOverviewBackup(backup, ["rules", "words"])
+  ).rejects.toThrow("quota");
+  await flushRestores();
+  expect(sentKeys()).toEqual([]);
+});
+
+test("manual sync consumes the scheduled vocabulary restore", async () => {
+  jest.useFakeTimers();
+  await putSync({ syncDataTypes: ["words"] });
+  const backup = parseOverviewBackup(await exportOverviewBackup(["words"]));
+  backup.words = { saved: {} };
+  await restoreOverviewBackup(backup, ["words"]);
+  await syncSelectedData();
+  await flushRestores();
+  expect(sentKeys()).toEqual([KV_WORDS_KEY]);
+  expect(apiSyncData.mock.calls[0][2].value).toContain("saved");
 });
 
 test("manual sync reports an interrupted download after another tab deselects the category", async () => {

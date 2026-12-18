@@ -64,6 +64,7 @@ jest.mock("../../hooks/Shortcut", () => ({ useShortcut: jest.fn() }));
 jest.mock("./ShortcutInput", () => () => null);
 jest.mock("../../hooks/Fab", () => ({ useFab: jest.fn() }));
 jest.mock("../../libs/msg", () => ({ sendBgMsg: jest.fn() }));
+jest.mock("../../libs/sync", () => ({ scheduleDataSync: jest.fn() }));
 jest.mock("../../libs/cache", () => ({ tryClearCaches: jest.fn() }));
 jest.mock("../../libs/log", () =>
   jest.requireActual("../../testUtils/scopedLogMock").withScopedLogMock(

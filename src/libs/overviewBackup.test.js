@@ -31,6 +31,7 @@ import {
 
 jest.mock("./client", () => ({ isExt: false, isGm: false }));
 jest.mock("./browser", () => ({}));
+jest.mock("./sync", () => ({ scheduleDataSync: jest.fn() }));
 
 const all = ["setting", "rules", "words", "terminology"];
 const rules = [

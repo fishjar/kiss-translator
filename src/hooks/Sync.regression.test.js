@@ -19,6 +19,10 @@ import {
 } from "../libs/sync";
 import { findStorageState } from "../libs/storageState";
 import {
+  parseOverviewBackup,
+  restoreOverviewBackup,
+} from "../libs/overviewBackup";
+import {
   STOKEY_SETTING,
   STOKEY_RULES,
   STOKEY_WORDS,
@@ -207,6 +211,21 @@ describe("synchronization regression scenarios", () => {
     await flush();
     container.remove();
     jest.useRealTimers();
+  });
+
+  test("a restored setting refreshes subscribers and syncs after commit", async () => {
+    const backup = parseOverviewBackup('{"darkMode":"dark"}');
+    await act(async () => restoreOverviewBackup(backup, ["setting"]));
+    await flush();
+    expect(settingHook.setting.darkMode).toBe("dark");
+    expect(createClient).not.toHaveBeenCalled();
+    await advance(3000);
+    await flush();
+    expect(remote.putFileContents).toHaveBeenCalledTimes(1);
+    expect(packetValue(packets[KV_SETTING_KEY]).darkMode).toBe("dark");
+    await act(async () => restoreOverviewBackup(backup, ["setting"]));
+    await advance(6000);
+    expect(createClient).toHaveBeenCalledTimes(1);
   });
 
   test("uploads a saved word after leaving and returning to its route", async () => {

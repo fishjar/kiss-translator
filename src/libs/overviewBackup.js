@@ -7,6 +7,7 @@ import {
   STOKEY_FAB,
   STOKEY_RULES,
   STOKEY_SETTING,
+  STOKEY_SYNC,
   STOKEY_WORDS,
   getSettingVersion,
   migrateSettingToV5,
@@ -21,6 +22,8 @@ import {
 } from "./storage";
 import { isSameStorageValue } from "./storageEquality";
 import { waitForStorageOperations } from "./storageState";
+import { scheduleDataSync } from "./sync";
+import { canSyncDataset, SYNC_DATA_KEYS } from "./syncScope";
 import { decryptSyncValue, encryptSyncValue } from "./syncCrypto";
 import { parseTableFile } from "./terminology";
 import {
@@ -376,16 +379,21 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
   );
   await waitForGroups(groups);
   const merge = mode === "merge";
+  const changed = [];
   // Commit all groups and their local edit timestamps together. The backup
   // cannot choose storage keys, sync destinations or other clients' revisions.
-  await withTransaction(async (tx) => {
+  const sync = await withTransaction(async (tx) => {
     if (groups.includes("setting")) {
       const current = await readSyncValue(tx, STOKEY_SETTING);
       check(getSettingVersion(current) <= CURRENT_SETTINGS_VERSION);
       const setting = merge
         ? mergeSettings(current, data.setting, data.credentialsOmitted)
         : data.setting;
-      await tx.saveEdit(STOKEY_SETTING, normalizeStoredSetting(setting));
+      const normalized = normalizeStoredSetting(setting);
+      if (!isSameStorageValue(current, normalized)) {
+        const receipt = await tx.saveEdit(STOKEY_SETTING, normalized);
+        if (receipt.changed) changed.push("setting");
+      }
       if (data.fab)
         await tx.saveEdit(STOKEY_FAB, (old) =>
           merge ? { ...old, ...data.fab } : data.fab
@@ -402,7 +410,7 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
       }
     }
     if (groups.includes("rules")) {
-      await tx.saveEdit(STOKEY_RULES, (old) => {
+      const receipt = await tx.saveEdit(STOKEY_RULES, (old) => {
         if (!merge) return data.rules;
         const rules = mergeById(old, data.rules, "pattern");
         return [
@@ -410,11 +418,13 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
           data.rules.find((rule) => rule.pattern === GLOBAL_KEY),
         ];
       });
+      if (receipt.changed) changed.push("rules");
     }
     if (groups.includes("words")) {
-      await tx.saveEdit(STOKEY_WORDS, (old) =>
+      const receipt = await tx.saveEdit(STOKEY_WORDS, (old) =>
         merge ? { ...old, ...data.words } : data.words
       );
+      if (receipt.changed) changed.push("words");
     }
     if (groups.includes("terminology")) {
       let next = data.terminology;
@@ -427,10 +437,19 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
       }
       if (await applyTerminologyDataset(next, tx)) {
         await recordSyncEdit(tx, TERMINOLOGY_SYNC_KEY);
+        changed.push("terminology");
       }
     }
+    if (changed.length) return tx.getObj(STOKEY_SYNC);
   });
-  if (groups.includes("terminology")) {
+  // Storage notifications refresh subscribers, but only controller edits
+  // normally schedule uploads. Queue these edits after the entire commit.
+  if (sync?.syncKey && sync.syncEncryptKey) {
+    scheduleDataSync(
+      changed.filter((type) => canSyncDataset(sync, SYNC_DATA_KEYS[type], true))
+    );
+  }
+  if (changed.includes("terminology")) {
     globalThis.window?.dispatchEvent(new Event("kiss-terminology-changed"));
   }
 }
