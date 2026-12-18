@@ -36,6 +36,7 @@ import {
 
 const FORMAT = "kiss-translator-backup";
 const VERSION = 1;
+const CREDENTIAL_FIELDS = ["key", "customHeader", "customBody"];
 const GROUP_KEYS = {
   setting: [STOKEY_SETTING, STOKEY_FAB, STOKEY_DISABLED_SUB_RULES],
   rules: [STOKEY_RULES],
@@ -214,6 +215,18 @@ function omitCredentials(api) {
   return rest;
 }
 
+function omittedCredentials(backup) {
+  if (!backup.format) return false;
+  if (backup.credentialsOmitted !== undefined) return backup.credentialsOmitted;
+  // Early v1 exports removed all three fields across every service without
+  // recording the checkbox. An explicit empty field still means "clear".
+  return backup.setting.transApis.every(
+    (api) =>
+      !CREDENTIAL_FIELDS.some((field) => Object.hasOwn(api, field)) &&
+      !hasCredentials(api)
+  );
+}
+
 // A slug identifies a record, but is insufficient to authorize reusing its
 // credentials. Keep them only for the same service, definition and endpoints.
 function restoreCredentials(local, incoming) {
@@ -239,7 +252,7 @@ function restoreCredentials(local, incoming) {
   )
     return incoming;
   const restored = { ...incoming };
-  for (const key of ["key", "customHeader", "customBody"]) {
+  for (const key of CREDENTIAL_FIELDS) {
     if (Object.hasOwn(local, key) && !Object.hasOwn(incoming, key))
       restored[key] = local[key];
   }
@@ -265,7 +278,7 @@ export async function exportOverviewBackup(
     };
     if (groups.includes("setting")) {
       const setting = await readSyncValue(tx, STOKEY_SETTING);
-      if (!includeKeys) snapshot.credentialsOmitted = true;
+      snapshot.credentialsOmitted = !includeKeys;
       snapshot.setting = includeKeys
         ? setting
         : {
@@ -387,7 +400,7 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
       const current = await readSyncValue(tx, STOKEY_SETTING);
       check(getSettingVersion(current) <= CURRENT_SETTINGS_VERSION);
       const setting = merge
-        ? mergeSettings(current, data.setting, data.credentialsOmitted)
+        ? mergeSettings(current, data.setting, omittedCredentials(data))
         : data.setting;
       const normalized = normalizeStoredSetting(setting);
       if (!isSameStorageValue(current, normalized)) {

@@ -76,6 +76,7 @@ test("exports four groups plus local preferences without sync credentials", asyn
     format: "kiss-translator-backup",
     formatVersion: 1,
     createdAt: expect.any(Number),
+    credentialsOmitted: false,
     disabledSubRules: {},
     terminology: { formatVersion: 1, tables: [] },
     setting: (await storage.readSyncSnapshot(STOKEY_SETTING)).value,
@@ -403,6 +404,15 @@ test("a filtered merge keeps credentials only on unchanged request targets", asy
     { pluginConfig: { token: "fixture", model: "after" } },
   ]);
 
+  const early = parseOverviewBackup(json);
+  delete early.credentialsOmitted;
+  await restoreOverviewBackup(early, ["setting"]);
+  expect(await services()).toMatchObject([native, plugin]);
+  early.setting.transApis[0].key = "";
+  await restoreOverviewBackup(early, ["setting"]);
+  expect((await services())[0].key).toBe("");
+
+  await seed();
   await restoreOverviewBackup(backup, ["setting"], "replace");
   expect(JSON.stringify(await services())).not.toContain("fixture");
   await seed();
