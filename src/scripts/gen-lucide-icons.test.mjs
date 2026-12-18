@@ -23,9 +23,9 @@ import {
 import * as genNamespace from "./gen-lucide-icons.mjs";
 
 // 上游图标集规模单一锚点：MAPPING 收录数变化时只改这一处。
-const EXPECTED_MAPPING_COUNT = 205;
+const EXPECTED_MAPPING_COUNT = 206;
 
-test("MAPPING has 205 keys with kebab-case values (GitHub moved to BRAND_PATHS)", () => {
+test("MAPPING has 206 keys with kebab-case values (GitHub moved to BRAND_PATHS)", () => {
   assert.equal(Object.keys(MAPPING).length, EXPECTED_MAPPING_COUNT);
   for (const [name, kebab] of Object.entries(MAPPING)) {
     assert.match(kebab, /^[a-z0-9]+(-[a-z0-9]+)*$/, `${name}: ${kebab}`);

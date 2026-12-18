@@ -20,7 +20,7 @@ KISS Translator is an open-source browser extension and web application released
 ## 3. Local Storage & Optional Cross-Device Sync
 
 - Your settings, translation rules, vocabulary/favorites, and translation caches are stored locally in your browser (`chrome.storage`, `IndexedDB`, and Cache Storage).
-- Cross-device synchronization is **disabled by default**. If you choose to enable sync (via WebDAV, GitHub Gist, or a self-hosted KISS-Worker sync server), your configuration and vocabulary data are transmitted solely to the sync endpoint you configure. Before syncing, you are **required** to configure an encryption passphrase so synced payloads are encrypted end-to-end before leaving your browser.
+- Cross-device synchronization is **disabled by default**. If you choose to enable sync (via WebDAV, GitHub Gist, S3-compatible object storage, or a self-hosted KISS-Worker sync server), your configuration and vocabulary data are transmitted solely to the sync endpoint you configure. Before syncing, you are **required** to configure an encryption passphrase so synced payloads are encrypted end-to-end before leaving your browser.
 
 ## 4. External Rules & Declarative Service Configurations
 
