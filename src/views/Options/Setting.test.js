@@ -382,6 +382,21 @@ describe("ExtCommands", () => {
     }
   });
 
+  test("shows the add-ons hint when Thunderbird returns no commands", async () => {
+    setUserAgent("Mozilla/5.0 Gecko/20100101 Thunderbird/140.0");
+    browser.commands.getAll.mockResolvedValueOnce([]);
+    const { container, root } = await renderCommands();
+    try {
+      const button = container.querySelector("button");
+      expect(button.textContent).toContain("shortcuts_setting");
+      act(() => button.click());
+      expect(alert.info).toHaveBeenCalledWith("firefox_shortcut_edit_hint");
+      expect(browser.tabs.create).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   test("offers Firefox instructions when every description is missing or empty", async () => {
     setUserAgent("Mozilla/5.0 Firefox/141.0");
     browser.commands.getAll.mockResolvedValueOnce([

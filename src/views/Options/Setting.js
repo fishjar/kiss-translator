@@ -104,7 +104,7 @@ export function ExtCommands() {
   const handleEdit = () => {
     let url = "chrome://extensions/shortcuts";
     const ua = navigator.userAgent;
-    if (ua.includes("Firefox/")) {
+    if (ua.includes("Firefox/") || ua.includes("Thunderbird/")) {
       alert.info(i18n("firefox_shortcut_edit_hint"));
       return;
     }
