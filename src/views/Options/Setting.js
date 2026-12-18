@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import { EditIcon } from "../../components/icons";
 import Stack from "@mui/material/Stack";
@@ -75,26 +76,30 @@ function ShortcutItem({ action, label }) {
  * 展示扩展版快捷键的组件 (仅 Extension 模式)
  */
 export function ExtCommands() {
-  const [commands, setCommands] = useState([]);
+  // 查询完成前先隐藏入口，避免管理按钮在命令列表出现前闪现。
+  const [commands, setCommands] = useState(null);
   const i18n = useI18n();
   const alert = useAlert();
 
   useEffect(() => {
-    if (browser?.commands?.getAll) {
-      browser.commands
-        .getAll()
-        .then((cmds) => {
-          if (cmds) {
-            setCommands(cmds.filter((c) => c.description));
-          }
-        })
-        .catch((err) => {
-          logger.child("options").error("fetch commands error:", err);
-        });
+    let active = true;
+    async function loadCommands() {
+      let rows = [];
+      try {
+        const cmds = await browser?.commands?.getAll?.();
+        rows = cmds?.filter((cmd) => cmd.description) ?? [];
+      } catch (err) {
+        logger.child("options").error("fetch commands error:", err);
+      }
+      if (active) setCommands(rows);
     }
+    loadCommands();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  if (!commands || commands.length === 0) return null;
+  if (commands === null) return null;
 
   const handleEdit = () => {
     let url = "chrome://extensions/shortcuts";
@@ -117,6 +122,14 @@ export function ExtCommands() {
       window.open(url, "_blank");
     }
   };
+
+  if (commands.length === 0) {
+    return (
+      <Button onClick={handleEdit} startIcon={<EditIcon />}>
+        {i18n("shortcuts_setting")} ({i18n("edit")})
+      </Button>
+    );
+  }
 
   return (
     <Box>

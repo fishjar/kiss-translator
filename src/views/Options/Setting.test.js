@@ -10,6 +10,7 @@ import UploadButton from "./UploadButton";
 import DownloadButton from "./DownloadButton";
 import { OPT_TRANS_GEMINI, SETTINGS_VERSION_V1 } from "../../config";
 import { browser } from "../../libs/browser";
+import { logger } from "../../libs/log";
 import { useAlert } from "../../hooks/Alert";
 import { useSetting } from "../../hooks/Setting";
 import { useFab } from "../../hooks/Fab";
@@ -360,6 +361,87 @@ describe("ExtCommands", () => {
     expect(commandGridItem.classList.contains("MuiGrid-grid-lg-6")).toBe(true);
     expect(commandGridItem.classList.contains("MuiGrid-grid-lg-3")).toBe(false);
     act(() => root.unmount());
+  });
+
+  test("opens shortcut settings when Chromium returns no commands", async () => {
+    setUserAgent("Mozilla/5.0 Chrome/139.0.0.0 Safari/537.36");
+    browser.commands.getAll.mockResolvedValueOnce([]);
+    const { container, root } = await renderCommands();
+    try {
+      const buttons = container.querySelectorAll("button");
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0].textContent).toContain("shortcuts_setting");
+      expect(buttons[0].textContent).toContain("edit");
+      act(() => buttons[0].click());
+      expect(browser.tabs.create).toHaveBeenCalledTimes(1);
+      expect(browser.tabs.create).toHaveBeenCalledWith({
+        url: "chrome://extensions/shortcuts",
+      });
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("offers Firefox instructions when every description is missing or empty", async () => {
+    setUserAgent("Mozilla/5.0 Firefox/141.0");
+    browser.commands.getAll.mockResolvedValueOnce([
+      { name: "first", description: "" },
+      { name: "second" },
+    ]);
+    const { container, root } = await renderCommands();
+    try {
+      expect(container.querySelectorAll("button")).toHaveLength(1);
+      act(() => container.querySelector("button").click());
+      expect(alert.info).toHaveBeenCalledWith("firefox_shortcut_edit_hint");
+      expect(browser.tabs.create).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("logs lookup failures and keeps shortcut settings accessible", async () => {
+    const error = new Error("lookup failed");
+    browser.commands.getAll.mockRejectedValueOnce(error);
+    const { container, root } = await renderCommands();
+    try {
+      expect(logger.error).toHaveBeenCalledWith("fetch commands error:", error);
+      expect(container.querySelector("button").textContent).toContain(
+        "shortcuts_setting"
+      );
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("waits for lookup before showing bound and unbound command rows", async () => {
+    let resolveCommands;
+    browser.commands.getAll.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCommands = resolve;
+      })
+    );
+    const { container, root } = await renderCommands();
+    try {
+      expect(container.firstChild).toBeNull();
+      await act(async () => {
+        resolveCommands([
+          ...commands,
+          { name: "unbound", description: "Unbound", shortcut: "" },
+        ]);
+      });
+      expect(container.querySelectorAll("button")).toHaveLength(2);
+      const inputs = [...container.querySelectorAll("input")];
+      expect(inputs.map((input) => input.value)).toEqual(["Alt+Q", ""]);
+      for (const input of inputs) {
+        expect(
+          input
+            .closest(".MuiGrid-item")
+            .querySelector('button[aria-label="edit"]')
+        ).not.toBeNull();
+      }
+    } finally {
+      act(() => root.unmount());
+    }
   });
 });
 
