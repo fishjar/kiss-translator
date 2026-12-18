@@ -7,7 +7,6 @@ import {
   STOKEY_FAB,
   STOKEY_RULES,
   STOKEY_SETTING,
-  STOKEY_SYNC,
   STOKEY_WORDS,
   getSettingVersion,
   migrateSettingToV5,
@@ -453,7 +452,22 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
         changed.push("terminology");
       }
     }
-    if (changed.length) return tx.getObj(STOKEY_SYNC);
+    if (changed.length) {
+      // 显式恢复且尚未首次同步的类别需标记 pendingUpload，避免首次自动同步将 updateAt 置 0 后被云端旧副本覆盖
+      return tx.updateSyncState((current) => {
+        const nextMeta = { ...current.syncMeta };
+        let updated = false;
+        for (const type of changed) {
+          const syncKey = SYNC_DATA_KEYS[type];
+          const meta = nextMeta[syncKey];
+          if (meta && !meta.syncAt && !meta.pendingUpload) {
+            nextMeta[syncKey] = { ...meta, pendingUpload: true };
+            updated = true;
+          }
+        }
+        return updated ? { ...current, syncMeta: nextMeta } : undefined;
+      });
+    }
   });
   // Storage notifications refresh subscribers, but only controller edits
   // normally schedule uploads. Queue these edits after the entire commit.

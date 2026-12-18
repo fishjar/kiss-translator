@@ -21,6 +21,7 @@ import {
 } from "./terminologyStorage";
 import { exportTableFile } from "./terminology";
 import { enqueueStorageSync, enqueueStorageWrite } from "./storageState";
+import { scheduleDataSync } from "./sync";
 import {
   exportOverviewBackup,
   parseOverviewBackup,
@@ -127,9 +128,9 @@ test("replaces selected datasets intact and keeps local sync state separate", as
   const sync = await storage.getObj(STOKEY_SYNC);
   expect(sync.syncUser).toBe("destination");
   expect(sync.syncMeta).toEqual({
-    [KV_SETTING_KEY]: { updateAt: expect.any(Number) },
+    [KV_SETTING_KEY]: { updateAt: expect.any(Number), pendingUpload: true },
     [KV_RULES_KEY]: { syncAt: 1, updateAt: expect.any(Number) },
-    [KV_WORDS_KEY]: { updateAt: expect.any(Number) },
+    [KV_WORDS_KEY]: { updateAt: expect.any(Number), pendingUpload: true },
   });
   expect(sync.syncMeta[KV_RULES_KEY].updateAt).toBeGreaterThan(5);
   await restoreOverviewBackup(backup, all, "replace");
@@ -498,4 +499,24 @@ test("rolls back earlier writes and metadata if the last dataset cannot be saved
     });
   await expect(restoreOverviewBackup(backup, all)).rejects.toThrow("quota");
   expect(localStorage.length).toBe(0);
+});
+
+test("marks restored unsynced datasets as pendingUpload so first sync does not overwrite them with older cloud data", async () => {
+  const backup = await createBackup();
+  localStorage.clear();
+  await storage.setObj(STOKEY_SYNC, {
+    syncKey: "k",
+    syncEncryptKey: "p",
+    autoSync: true,
+    syncMeta: {},
+  });
+
+  await restoreOverviewBackup(backup, ["words"], "replace");
+
+  const sync = await storage.getObj(STOKEY_SYNC);
+  expect(sync.syncMeta[KV_WORDS_KEY]).toMatchObject({
+    pendingUpload: true,
+  });
+  expect(sync.syncMeta[KV_WORDS_KEY].updateAt).toBeGreaterThan(0);
+  expect(scheduleDataSync).toHaveBeenCalledWith(["words"]);
 });
