@@ -1,11 +1,11 @@
 {
   "files": {
-    "main.js": "/assets/homepage/main.ea715436.js",
+    "main.js": "/assets/homepage/main.d83c2c7e.js",
     "options.js": "/options.js",
     "kiss-translator.user.js": "/kiss-translator.user.js",
     "options.html": "/options.html",
     "index.html": "/index.html",
-    "fileTranslate.js": "/assets/homepage/fileTranslate.56c72854.js",
+    "fileTranslate.js": "/assets/homepage/fileTranslate.9a80c2b0.js",
     "assets/homepage/158.be17c1b2.chunk.js": "/assets/homepage/158.be17c1b2.chunk.js",
     "assets/homepage/194.e250397a.chunk.css": "/assets/homepage/194.e250397a.chunk.css",
     "assets/homepage/194.6497388a.chunk.js": "/assets/homepage/194.6497388a.chunk.js",
@@ -303,6 +303,6 @@
     "assets/pdf/cmaps/CNS2-V.bcmap": "/assets/pdf/cmaps/CNS2-V.bcmap"
   },
   "entrypoints": [
-    "assets/homepage/main.ea715436.js"
+    "assets/homepage/main.d83c2c7e.js"
   ]
 }
