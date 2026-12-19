@@ -28,7 +28,7 @@ import {
   OPT_SYNCTYPE_S3,
   OPT_SYNCTOKEN_PERFIX,
 } from "../../config";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   getSyncDataTypes,
   SYNC_DATA_KEYS,
@@ -36,6 +36,7 @@ import {
 } from "../../libs/syncScope";
 import { readBackupSummary } from "../../libs/overviewBackup";
 import { syncSelectedData } from "../../libs/sync";
+import { getSyncProfile, selectSyncProfile } from "../../libs/syncProfiles";
 import { changeSyncEncryptKey } from "../../libs/syncKeyRotation";
 import { useAlert } from "../../hooks/Alert";
 import { useConfirm } from "../../hooks/Confirm";
@@ -86,6 +87,7 @@ export default function SyncSetting() {
   const [loading, setLoading] = useState(false);
   const [savingScope, setSavingScope] = useState(false);
   const [counts, setCounts] = useState({});
+  const syncType = sync?.syncType ?? OPT_SYNCTYPE_WORKER;
   const meta = sync?.syncMeta;
   const rulesSyncAt = meta?.[SYNC_DATA_KEYS.rules]?.syncAt;
   const wordsSyncAt = meta?.[SYNC_DATA_KEYS.words]?.syncAt;
@@ -119,6 +121,13 @@ export default function SyncSetting() {
   const syncMethodRefs = useRef([]);
   const { reloadSetting } = useSetting();
 
+  // A switch in another tab must also hide the new credentials before paint.
+  useLayoutEffect(() => {
+    setShowSyncKey(false);
+    setShowSyncEncryptKey(false);
+    setEncryptKeyDialogMode(null);
+  }, [syncType]);
+
   const getSyncErrorMessage = (err, fallback = i18n("sync_failed")) => {
     const rawMessage = err?.message || String(err || "");
     if (!rawMessage) return fallback;
@@ -135,18 +144,23 @@ export default function SyncSetting() {
     }
   };
 
-  // 同步配置选项字段更改处理
+  // A different settings tab may have switched services before this edit commits.
+  const updateConnection = (patch) =>
+    updateSync((current) =>
+      (current.syncType ?? OPT_SYNCTYPE_WORKER) === syncType ? patch : {}
+    );
+
   const handleChange = async (e) => {
     e.preventDefault();
     const { name, value } = e.target;
-    await updateSync({
-      [name]: value,
-    });
+    await updateConnection({ [name]: value });
   };
 
-  const handleSyncTypeChange = async (syncTypeValue) => {
-    if (syncTypeValue === syncType) return;
-    await updateSync({ syncType: syncTypeValue });
+  const handleSyncTypeChange = async (syncTypeValue, imported) => {
+    if (syncTypeValue === syncType && !imported) return;
+    await updateSync((current) =>
+      selectSyncProfile(current, syncTypeValue, imported)
+    );
   };
 
   const handleSyncTypeKeyDown = (event, currentIndex) => {
@@ -197,19 +211,7 @@ export default function SyncSetting() {
   const handleGenerateShareString = async () => {
     try {
       // 将非 ASCII 字符转义为 \uXXXX，避免含中文路径前缀时 btoa 抛错，同时保持纯 ASCII 分享码与旧版完全兼容。
-      const jsonString = JSON.stringify({
-        syncType: syncType,
-        syncUrl: syncUrl,
-        syncUser: syncUser,
-        syncKey: syncKey,
-        syncEncryptKey: syncEncryptKey,
-        ...(isS3Sync && {
-          s3Bucket,
-          s3Region,
-          s3Prefix,
-          s3ForcePathStyle,
-        }),
-      }).replace(
+      const jsonString = JSON.stringify(getSyncProfile(syncType, sync)).replace(
         /[\u0080-\uffff]/g,
         (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`
       );
@@ -243,31 +245,14 @@ export default function SyncSetting() {
         }
 
         if (
-          updatedConfig.syncUrl ||
+          (typeof updatedConfig.syncUrl === "string" &&
+            updatedConfig.syncUrl) ||
           updatedConfig.syncType === OPT_SYNCTYPE_GIST
         ) {
-          updateSync({
-            syncType: updatedConfig.syncType,
-            syncUrl: updatedConfig.syncUrl,
-            syncUser: updatedConfig.syncUser,
-            syncKey: updatedConfig.syncKey,
-            syncEncryptKey: updatedConfig.syncEncryptKey || "",
-            ...(updatedConfig.syncType === OPT_SYNCTYPE_S3 && {
-              s3Bucket:
-                typeof updatedConfig.s3Bucket === "string"
-                  ? updatedConfig.s3Bucket
-                  : "",
-              s3Region:
-                typeof updatedConfig.s3Region === "string"
-                  ? updatedConfig.s3Region
-                  : "",
-              s3Prefix:
-                typeof updatedConfig.s3Prefix === "string"
-                  ? updatedConfig.s3Prefix
-                  : "",
-              s3ForcePathStyle: Boolean(updatedConfig.s3ForcePathStyle),
-            }),
-          });
+          // An import can replace credentials without changing the service.
+          setShowSyncKey(false);
+          setShowSyncEncryptKey(false);
+          await handleSyncTypeChange(updatedConfig.syncType, updatedConfig);
         } else {
           logger.child("options").warn("Invalid config structure");
         }
@@ -322,7 +307,7 @@ export default function SyncSetting() {
         // Rotation already saved the password for its verified destination.
         await reloadSync();
       } else {
-        await updateSync({ syncEncryptKey: newEncryptKey });
+        await updateConnection({ syncEncryptKey: newEncryptKey });
       }
       setEncryptKeyDialogMode(null);
       alert.success(i18n("sync_success"));
@@ -351,7 +336,7 @@ export default function SyncSetting() {
     });
     if (!confirmed) return;
 
-    await updateSync({ syncEncryptKey: "" });
+    await updateConnection({ syncEncryptKey: "" });
     alert.success(i18n("clear_sync_encrypt_key_success"));
   };
 
@@ -361,7 +346,6 @@ export default function SyncSetting() {
 
   const {
     autoSync = true,
-    syncType = OPT_SYNCTYPE_WORKER,
     syncUrl = "",
     syncUser = "",
     syncKey = "",
@@ -569,7 +553,7 @@ export default function SyncSetting() {
                   name="s3ForcePathStyle"
                   checked={Boolean(s3ForcePathStyle)}
                   onChange={(_, checked) =>
-                    updateSync({ s3ForcePathStyle: checked })
+                    updateConnection({ s3ForcePathStyle: checked })
                   }
                   inputProps={{
                     "aria-describedby": "s3-force-path-style-description",
