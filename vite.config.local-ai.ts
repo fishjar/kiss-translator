@@ -27,6 +27,28 @@ function stripWllamaCdnCompat(): Plugin {
   };
 }
 
+// 剥离 @huggingface/transformers 内置的 ONNX Runtime jsDelivr CDN 回退，确保 MV3 扩展包仅从本地加载 WASM/MJS
+function stripTransformersCdnFallback(): Plugin {
+  return {
+    name: "kiss-strip-transformers-cdn-fallback",
+    transform(code, id) {
+      if (!id.replace(/\\/g, "/").includes("@huggingface/transformers/"))
+        return null;
+      if (!code.includes("cdn.jsdelivr.net")) return null;
+      const next = code.replace(
+        /if\s*\(\s*(?:\/\/[^\n]*\n\s*)?!\(typeof ServiceWorkerGlobalScope[\s\S]*?!ONNX_ENV\.wasm\.wasmPaths\s*\)\s*\{[\s\S]*?const wasmPathPrefix\s*=\s*`https:\/\/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@\$\{ONNX_ENV\.versions\.web\}\/dist\/`;[\s\S]*?ONNX_ENV\.wasm\.wasmPaths\s*=\s*[\s\S]*?;\s*\}/,
+        ""
+      );
+      if (next.includes("cdn.jsdelivr.net")) {
+        throw new Error(
+          `stripTransformersCdnFallback: unexpected cdn.jsdelivr.net reference left in ${id}`
+        );
+      }
+      return { code: next, map: null };
+    },
+  };
+}
+
 export default defineConfig({
   publicDir: resolve(__dirname, "src/localAi/assets"),
   resolve: {
@@ -36,6 +58,7 @@ export default defineConfig({
     paddleBuild(),
     patchOpencvCsp(),
     stripWllamaCdnCompat(),
+    stripTransformersCdnFallback(),
     {
       name: "kiss-module-report",
       writeBundle(options, bundle) {

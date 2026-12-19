@@ -24,6 +24,10 @@ export async function walkFiles(root) {
 const OPTIONAL_ORT_PROBES =
   /^ort-wasm-simd-threaded\.(?:asyncify|jspi)(?:-[\w-]+)?\.(?:wasm|mjs)$/;
 
+// MV3 禁止在扩展包中保留远程脚本/WASM CDN 引用（含休眠回退分支）
+const REMOTE_CDN_HOST_RE =
+  /https?:\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|esm\.sh|cdn\.skypack\.dev)(?:\/[^\s"'`<>)]*)?/gi;
+
 export async function inspectBundle(root, { runtime = false } = {}) {
   root = path.resolve(root);
   const entries = await walkFiles(root);
@@ -48,6 +52,9 @@ export async function inspectBundle(root, { runtime = false } = {}) {
     }
     if (!/\.(?:m?js|html)$/.test(name)) continue;
     const code = bytes.toString();
+    for (const m of code.matchAll(REMOTE_CDN_HOST_RE)) {
+      errors.push(`Remote CDN reference in bundle: ${name} -> ${m[0]}`);
+    }
     const refs = [];
     if (name.endsWith(".html")) {
       for (const m of code.matchAll(
