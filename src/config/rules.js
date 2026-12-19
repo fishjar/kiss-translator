@@ -228,6 +228,13 @@ const RULES_MAP = {
     parentStyle: `-webkit-line-clamp: unset; max-height: none; height: auto;`,
     grandStyle: `-webkit-line-clamp: unset; max-height: none; height: auto;`,
   },
+  // 手机版：整页翻译时避开播放器与字幕浮层，避免干扰双语字幕渲染。
+  "://m.youtube.com/": {
+    ignoreSelector: `button, header, nav, #player, ytm-player, .caption-window, .kiss-caption-container, .kiss-subtitle-controls`,
+    selectStyle: `-webkit-line-clamp: unset; max-height: none; height: auto;`,
+    parentStyle: `-webkit-line-clamp: unset; max-height: none; height: auto;`,
+    grandStyle: `-webkit-line-clamp: unset; max-height: none; height: auto;`,
+  },
   "://web.telegram.org/k": {
     autoScan: `false`,
     selector:

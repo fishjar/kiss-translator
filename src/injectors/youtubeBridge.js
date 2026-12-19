@@ -179,12 +179,31 @@ export function installYoutubeBridge(createAudioBridge) {
       throw error;
     }
   };
-  const player = () =>
-    window.location.pathname.startsWith("/shorts/")
-      ? document.querySelector(
+  const player = () => {
+    if (window.location.pathname.startsWith("/shorts/"))
+      return (
+        document.querySelector(
           "ytd-reel-video-renderer[is-active] .html5-video-player, ytd-reel-video-renderer[active] .html5-video-player"
         ) || document.querySelector("#shorts-player.html5-video-player")
-      : document.querySelector("#movie_player");
+      );
+    const desktop = document.querySelector("#movie_player");
+    if (desktop || window.location.hostname !== "m.youtube.com") return desktop;
+    // 手机版没有 #movie_player：逐个尝试 ytm-* 播放器容器并要求内含 video，
+    // 找不到时 snapshot 仍可从 ytInitialPlayerResponse 脚本提取字幕轨。
+    const selectors = [
+      "ytm-watch .html5-video-player",
+      "#player .html5-video-player",
+      ".html5-video-player",
+      "ytm-player",
+      "#player",
+      ".player-container",
+    ];
+    for (const selector of selectors) {
+      const candidate = document.querySelector(selector);
+      if (candidate?.querySelector("video")) return candidate;
+    }
+    return document.querySelector("video")?.parentElement || null;
+  };
   const extract = (text) => {
     const marker = text.indexOf("ytInitialPlayerResponse"),
       start = marker < 0 ? -1 : text.indexOf("{", marker);

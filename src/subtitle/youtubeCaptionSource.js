@@ -8,6 +8,27 @@ export function youtubeVideoId(href = window.location.href) {
       : null;
 }
 
+/** 是否为手机版 YouTube（m.youtube.com），其播放器 DOM 与桌面版不同。 */
+export function isMobileYoutube(href = window.location.href) {
+  try {
+    return new URL(href).hostname === "m.youtube.com";
+  } catch {
+    return false;
+  }
+}
+
+// 手机版播放器容器候选（按可靠性排序）：m.youtube.com 没有 #movie_player
+// 与 .ytp-* 控制栏，播放器挂在 ytm-* 组件下；逐个尝试并要求内含 video，
+// 避免误绑推荐流里的预览播放器。
+const MOBILE_PLAYER_SELECTORS = [
+  "ytm-watch .html5-video-player",
+  "#player .html5-video-player",
+  ".html5-video-player",
+  "ytm-player",
+  "#player",
+  ".player-container",
+];
+
 export function activeYoutubePlayer(
   root = document,
   href = window.location.href
@@ -18,10 +39,16 @@ export function activeYoutubePlayer(
         "ytd-reel-video-renderer[is-active] .html5-video-player, ytd-reel-video-renderer[active] .html5-video-player"
       ) || root.querySelector("#shorts-player.html5-video-player")
     );
-  return (
+  const desktop =
     root.querySelector("#movie_player") ||
-    root.querySelector("#container .html5-video-player")
-  );
+    root.querySelector("#container .html5-video-player");
+  if (desktop || !isMobileYoutube(href)) return desktop;
+  for (const selector of MOBILE_PLAYER_SELECTORS) {
+    const candidate = root.querySelector(selector);
+    if (candidate?.querySelector("video")) return candidate;
+  }
+  // 兜底：直接以 video 的父级作为播放器容器，保证字幕浮层有挂载点。
+  return root.querySelector("video")?.parentElement || null;
 }
 
 export function captionUrl(value, videoId, base = window.location.href) {
