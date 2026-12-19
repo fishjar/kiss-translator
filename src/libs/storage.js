@@ -18,6 +18,7 @@ import {
   DEFAULT_RULES,
   GLOBLA_RULE,
   DEFAULT_SYNC,
+  DEFAULT_SYNC_CONNECTION,
   BUILTIN_RULES,
   getSettingVersion,
   migrateSettingPromptsToV2,
@@ -61,17 +62,7 @@ const EDIT_DEFAULTS = {
   [STOKEY_FAB]: {},
   [STOKEY_TRANBOX]: {},
 };
-const DESTINATION_FIELDS = [
-  "syncType",
-  "syncUrl",
-  "syncUser",
-  "syncKey",
-  "syncEncryptKey",
-  "s3Bucket",
-  "s3Region",
-  "s3Prefix",
-  "s3ForcePathStyle",
-];
+const DESTINATION_FIELDS = Object.keys(DEFAULT_SYNC_CONNECTION);
 
 /** Update metadata under the same boundary as related business writes. */
 export function updateSyncState(updater, options) {

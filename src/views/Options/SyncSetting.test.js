@@ -19,6 +19,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 let mockInitialSyncType = OPT_SYNCTYPE_WORKER;
 let mockInitialSyncConfig = {};
+let mockReceiveSync;
 const mockUpdateSync = jest.fn();
 const mockReloadSync = jest.fn();
 const mockConfirm = jest.fn();
@@ -42,9 +43,13 @@ jest.mock("../../hooks/Sync", () => {
         syncEncryptKey: "",
         ...mockInitialSyncConfig,
       }));
-      const updateSync = async (patch) => {
-        mockUpdateSync(patch);
-        setSync((current) => ({ ...current, ...patch }));
+      mockReceiveSync = setSync;
+      const updateSync = async (change) => {
+        mockUpdateSync(change);
+        setSync((current) => ({
+          ...current,
+          ...(typeof change === "function" ? change(current) : change),
+        }));
       };
 
       return { sync, updateSync, reloadSync: mockReloadSync };
@@ -298,9 +303,6 @@ describe("SyncSetting method selection", () => {
       expect(expectedRadio.tabIndex).toBe(0);
       expect(initialRadio.tabIndex).toBe(-1);
       expect(mockUpdateSync).toHaveBeenCalledTimes(1);
-      expect(mockUpdateSync).toHaveBeenCalledWith({
-        syncType: expectedSyncType,
-      });
 
       view.unmount();
     }
@@ -313,6 +315,89 @@ describe("SyncSetting method selection", () => {
 
     expect(mockUpdateSync).not.toHaveBeenCalled();
     view.unmount();
+  });
+
+  test("keeps typed credentials per service and hides them again when switching", async () => {
+    const view = renderSyncSetting(OPT_SYNCTYPE_WEBDAV, "", {
+      syncEncryptKey: "webdav-passphrase",
+      autoSync: false,
+      syncDataTypes: ["words"],
+    });
+    const field = (name) => view.container.querySelector(`[name="${name}"]`);
+    const change = (name, value) =>
+      act(() => Simulate.change(field(name), { target: { name, value } }));
+    try {
+      change("syncUrl", "https://dav.example.invalid");
+      change("syncUser", "dav-user");
+      change("syncKey", "dav-password");
+      for (const label of ["data_sync_key", "data_sync_encrypt_key"]) {
+        await act(async () =>
+          view.container
+            .querySelector(`button[aria-label="show ${label}"]`)
+            .click()
+        );
+      }
+      expect(field("syncKey").type).toBe("text");
+      expect(field("syncEncryptKey").type).toBe("text");
+
+      await act(async () => view.radioFor(OPT_SYNCTYPE_S3).click());
+      for (const name of ["syncUrl", "syncUser", "syncKey", "syncEncryptKey"]) {
+        expect(field(name).value).toBe("");
+      }
+      expect(field("syncKey").type).toBe("password");
+      expect(field("syncEncryptKey").type).toBe("password");
+      expect(field("autoSync").checked).toBe(false);
+      expect(field("sync-words").checked).toBe(true);
+      expect(field("sync-rules").checked).toBe(false);
+      change("syncUrl", "https://s3.example.invalid");
+      change("syncKey", "s3-secret");
+      change("s3Bucket", "backups");
+      await act(async () => field("s3ForcePathStyle").click());
+
+      pressKey(view.radioFor(OPT_SYNCTYPE_S3), "ArrowLeft");
+      expect(field("syncUrl")).toBeNull();
+      expect(field("syncKey").value).toBe("");
+      change("syncKey", "gist-token");
+      pressKey(view.radioFor(OPT_SYNCTYPE_GIST), "ArrowLeft");
+      expect(field("syncUrl").value).toBe("https://dav.example.invalid");
+      expect(field("syncUser").value).toBe("dav-user");
+      expect(field("syncKey").value).toBe("dav-password");
+      expect(field("syncEncryptKey").value).toBe("webdav-passphrase");
+
+      await act(async () => view.radioFor(OPT_SYNCTYPE_S3).click());
+      expect(field("syncUrl").value).toBe("https://s3.example.invalid");
+      expect(field("syncKey").value).toBe("s3-secret");
+      expect(field("s3Bucket").value).toBe("backups");
+      expect(field("s3ForcePathStyle").checked).toBe(true);
+      await act(async () => view.radioFor(OPT_SYNCTYPE_GIST).click());
+      expect(field("syncKey").value).toBe("gist-token");
+    } finally {
+      view.unmount();
+    }
+  });
+
+  test("a switch in another tab hides the new key and rejects a stale field edit", async () => {
+    const view = renderSyncSetting(OPT_SYNCTYPE_WORKER);
+    const key = () => view.container.querySelector('[name="syncKey"]');
+    try {
+      await act(async () =>
+        view.container
+          .querySelector('button[aria-label="show data_sync_key"]')
+          .click()
+      );
+      expect(key().type).toBe("text");
+      act(() => {
+        // The storage controller rebases pending edits on the latest snapshot.
+        mockReceiveSync({ syncType: OPT_SYNCTYPE_GIST, syncKey: "gist-token" });
+        Simulate.change(key(), {
+          target: { name: "syncKey", value: "worker-key" },
+        });
+      });
+      expect(key().type).toBe("password");
+      expect(key().value).toBe("gist-token");
+    } finally {
+      view.unmount();
+    }
   });
 
   test("keeps the encryption dialog named and width-safe", async () => {
@@ -449,7 +534,7 @@ describe("SyncSetting S3 configuration", () => {
     );
     expect(pathStyleSwitch.checked).toBe(false);
     await act(async () => pathStyleSwitch.click());
-    expect(mockUpdateSync).toHaveBeenLastCalledWith({ s3ForcePathStyle: true });
+    expect(mockUpdateSync).toHaveBeenCalledTimes(1);
     expect(pathStyleSwitch.checked).toBe(true);
 
     view.unmount();
@@ -508,12 +593,21 @@ describe("SyncSetting S3 configuration", () => {
     expect(clipboardText.startsWith("kt_")).toBe(true);
     s3View.unmount();
 
-    const targetView = renderSyncSetting(OPT_SYNCTYPE_WORKER);
+    const targetView = renderSyncSetting(OPT_SYNCTYPE_WORKER, "", {
+      syncUrl: "https://worker.example.invalid",
+      syncKey: "worker-key",
+      syncUser: "hidden-legacy-user",
+      syncEncryptKey: "worker-passphrase",
+    });
     const importButton = [
       ...targetView.container.querySelectorAll("button"),
     ].find((element) => element.textContent.trim() === "import");
     await act(async () => importButton.click());
-    expect(mockUpdateSync).toHaveBeenLastCalledWith({
+    const targetCopy = [
+      ...targetView.container.querySelectorAll("button"),
+    ].find((element) => element.textContent.trim() === "copy");
+    await act(async () => targetCopy.click());
+    expect(JSON.parse(atob(clipboardText.slice(3)))).toEqual({
       syncType: OPT_SYNCTYPE_S3,
       syncUrl: "https://s3.us-east-1.amazonaws.com",
       syncUser: "AKIA_TEST",
@@ -525,22 +619,18 @@ describe("SyncSetting S3 configuration", () => {
       syncEncryptKey: "passphrase",
     });
 
-    const workerView = renderSyncSetting(OPT_SYNCTYPE_WORKER, "", {
-      syncUrl: "https://worker.example.invalid",
-      syncKey: "worker-key",
-      s3Bucket: "stale-bucket",
-      syncEncryptKey: "passphrase",
-    });
-    const workerCopy = [
-      ...workerView.container.querySelectorAll("button"),
-    ].find((element) => element.textContent.trim() === "copy");
-    await act(async () => workerCopy.click());
+    await act(async () => targetView.radioFor(OPT_SYNCTYPE_WORKER).click());
+    await act(async () => targetCopy.click());
     const decodedWorker = JSON.parse(atob(clipboardText.slice(3)));
-    expect(decodedWorker).not.toHaveProperty("s3Bucket");
-    expect(decodedWorker).not.toHaveProperty("s3ForcePathStyle");
+    expect(decodedWorker).toEqual({
+      syncType: OPT_SYNCTYPE_WORKER,
+      syncUrl: "https://worker.example.invalid",
+      syncUser: "",
+      syncKey: "worker-key",
+      syncEncryptKey: "worker-passphrase",
+    });
 
     targetView.unmount();
-    workerView.unmount();
   });
 
   test("does not log raw share strings or clipboard text when copying or importing", async () => {
