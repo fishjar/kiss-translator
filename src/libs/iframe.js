@@ -13,9 +13,16 @@ export const isIframe = window.self !== window.top;
  * @param {Object} args 指令参数
  */
 export const sendIframeMsg = (action, args) => {
-  document.querySelectorAll("iframe").forEach((iframe) => {
-    iframe.contentWindow.postMessage({ action, args }, "*");
-  });
+  // 遍历 window.frames 而非 document.querySelectorAll("iframe")，
+  // 以便穿透 open/closed Shadow DOM（如 foliate-js 阅读器）并兼容 <frame>。
+  const frames = window.frames;
+  for (let i = 0; i < frames.length; i += 1) {
+    try {
+      frames[i]?.postMessage({ action, args }, "*");
+    } catch (_error) {
+      // 忽略已卸载或受限的子 frame，避免阻塞其余子 frame 接收广播。
+    }
+  }
 };
 
 /**
