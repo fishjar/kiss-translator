@@ -39,7 +39,21 @@ export function paddleBuild(): Plugin {
       if (!id.replaceAll("\\", "/").endsWith("/@paddleocr/paddleocr-js/dist/index.mjs")) return;
       const original = 'new URL("./assets/worker-entry-C9UNuyOJ.js", import.meta.url)';
       if (code.split(original).length !== 2) throw new Error("PaddleOCR default worker entry changed");
-      return { code: code.replace(original, 'new URL("./local-ai/ocr-worker.js", globalThis.location.href)'), map: null };
+      // 剥离 PaddleOCR Worker 模式未传 wasmPaths 时的休眠 jsDelivr CDN 回退，避免触发 MV3 远程托管代码审核拦截
+      const next = code
+        .replace(original, 'new URL("./local-ai/ocr-worker.js", globalThis.location.href)')
+        .replace(
+          /if\s*\(ortOpts\["wasmPaths"\]\s*===\s*void 0\s*&&\s*true\)\s*\{\s*console\.warn\([\s\S]*?\);\s*\}/,
+          ""
+        )
+        .replace(
+          /const wasmCdnFallback\s*=\s*ortOpts\["wasmPaths"\]\s*===\s*void 0\s*&&\s*true\s*\?\s*\{\s*wasmPaths:\s*"https:\/\/cdn\.jsdelivr\.net\/[^"]+"\s*\}\s*:\s*\{\};/,
+          "const wasmCdnFallback = {};"
+        );
+      if (next.includes("cdn.jsdelivr.net")) {
+        throw new Error(`paddleBuild: unexpected cdn.jsdelivr.net reference left in ${id}`);
+      }
+      return { code: next, map: null };
     },
     generateBundle() {
       this.emitFile({ type: "asset", fileName: "local-ai/PADDLE-NOTICE.txt", source: readFileSync(resolve(paddleDirectory, "NOTICE.txt")) });

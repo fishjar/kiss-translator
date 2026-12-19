@@ -55,6 +55,24 @@ test("audit catches missing imports, workers, weights and duplicate binaries", a
   }
 });
 
+test("audit catches dormant remote CDN script/WASM references in bundle", async () => {
+  const root = await fixture();
+  try {
+    await fs.writeFile(
+      path.join(root, "offscreen.js"),
+      'const fallback = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.3/dist/";'
+    );
+    const report = await inspectBundle(root, { runtime: true });
+    assert.equal(report.errors.length, 1);
+    assert.match(
+      report.errors[0],
+      /Remote CDN reference in bundle: offscreen\.js -> https:\/\/cdn\.jsdelivr\.net\//
+    );
+  } finally {
+    await fs.rm(root, { recursive: true });
+  }
+});
+
 test("audit resolves relative resources and counts all initial page scripts", async () => {
   const root = await fixture();
   try {
