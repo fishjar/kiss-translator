@@ -59,8 +59,10 @@ export const OPT_HIGHLIGHT_WORDS_ALL = [
 export const DEFAULT_SELECTOR =
   "h1, h2, h3, h4, h5, h6, li, p, dd, blockquote, figcaption, label, legend";
 // 可由站点规则增删的默认忽略项；插件自身界面与非正文内容另行固定排除。
+// span.display:has(> .formula) 仅匹配 ScienceDirect 等站点的独立公式外层（避免误伤同用 .display 的图形摘要），
+// 同时连带跳过公式编号 .label；display MathJax/MathML 容器与 .MathJax_Display 同理作为块级公式忽略。
 export const DEFAULT_IGNORE_SELECTOR =
-  "button, footer, pre, mark, nav, svg, img[src*='.svg'], address, select, option, .notranslate, [translate='no'], .MathJax_Display";
+  "button, footer, pre, mark, nav, svg, img[src*='.svg'], address, select, option, .notranslate, [translate='no'], .MathJax_Display, span.display:has(> .formula), mjx-container[display='true'], math[display='block']";
 // 默认保留原样、不破坏内部结构的特殊行内元素选择器（如行内代码、公式等）
 // 不使用 a:has(code)，避免把包含行内 code 的整条链接标题（如 GitHub Issue 列表）整段跳过翻译
 export const DEFAULT_KEEP_SELECTOR = `code, cite, math, .math, .MathJax`;

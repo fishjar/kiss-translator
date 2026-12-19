@@ -35,6 +35,7 @@ const {
   OPT_DICT_YOUDAO,
 } = require("../config");
 const {
+  DEFAULT_IGNORE_SELECTOR,
   DEFAULT_KEEP_SELECTOR,
   OPT_HIGHLIGHT_WORDS_AFTERTRANS,
   OPT_HIGHLIGHT_WORDS_BEFORETRANS,
@@ -5110,6 +5111,83 @@ describe("Translator rule styles", () => {
       expect(inner.textContent).toBe(
         "竞态问题发生在 PSSnapInHelpers.AnalyzePSSnapInAssembly 加载模块时"
       );
+    });
+
+    test("skips ScienceDirect display formulas and display MathJax/MathML blocks under default selectors", async () => {
+      document.body.innerHTML =
+        '<main id="root">' +
+        '<p id="before">Before the matrix equation.</p>' +
+        '<span class="display" style="display:block">' +
+        '<span id="eqn0012" class="formula" style="display:block">' +
+        '<span class="label">(12)</span>' +
+        '<span class="math"><mjx-container class="MathJax" display="true" style="display:block">' +
+        "<mjx-math><mjx-mtable><mjx-mtr><mjx-mtd>MatrixCellA</mjx-mtd><mjx-mtd>MatrixCellB</mjx-mtd></mjx-mtr></mjx-mtable></mjx-math>" +
+        "</mjx-container></span>" +
+        "</span>" +
+        "</span>" +
+        '<p id="around">Before embedded formula.' +
+        '<span class="display" style="display:block">' +
+        '<span id="eqn0013" class="formula" style="display:block">' +
+        '<span class="label">(13)</span>' +
+        '<span class="math"><mjx-container class="MathJax" display="true" style="display:block">' +
+        "<mjx-mtd>InnerCell</mjx-mtd></mjx-container></span></span></span>" +
+        "After embedded formula.</p>" +
+        '<mjx-container id="standalone-mjx" class="MathJax" display="true" style="display:block">' +
+        "<mjx-math><mjx-mtable><mjx-mtr><mjx-mtd>StandaloneCell</mjx-mtd></mjx-mtr></mjx-mtable></mjx-math>" +
+        "</mjx-container>" +
+        '<span class="display" style="display:block"><figcaption id="abstract">Graphical abstract caption.</figcaption></span>' +
+        '<p id="inline">In the equation <span class="math"><mjx-container class="MathJax">x+y</mjx-container></span> variables remain intact.</p>' +
+        "</main>";
+
+      const translator = createTranslator({
+        autoScan: "true",
+        hasRichText: "true",
+        ignoreSelector: DEFAULT_IGNORE_SELECTOR,
+        keepSelector: DEFAULT_KEEP_SELECTOR,
+      });
+      await flushAsync();
+
+      const targets = translator.previewRule().targets;
+      expect(targets).toContain(document.getElementById("before"));
+      expect(targets).toContain(document.getElementById("abstract"));
+      expect(targets).toContain(document.getElementById("inline"));
+      expect(
+        targets.some((node) =>
+          node.closest("#eqn0012, #eqn0013, #standalone-mjx")
+        )
+      ).toBe(false);
+
+      const requested = apiTranslate.mock.calls.map(([args]) => args.text);
+      expect(requested.join("\n")).toContain("Before the matrix equation.");
+      expect(requested.join("\n")).toContain("Before embedded formula.");
+      expect(requested.join("\n")).toContain("After embedded formula.");
+      expect(requested.join("\n")).toContain("Graphical abstract caption.");
+      expect(requested.join("\n")).toMatch(
+        /In the equation .+ variables remain intact\./
+      );
+      for (const forbidden of [
+        "(12)",
+        "(13)",
+        "MatrixCellA",
+        "MatrixCellB",
+        "InnerCell",
+        "StandaloneCell",
+      ]) {
+        expect(requested.join("\n")).not.toContain(forbidden);
+      }
+      expect(
+        document.querySelector(
+          "#eqn0012 kiss-translator, #eqn0013 kiss-translator, #standalone-mjx kiss-translator"
+        )
+      ).toBeNull();
+
+      // jsdom 16 的 MathML 元素缺少 style 属性，getComputedStyle 会抛错；单独验证选择器本身。
+      const mathNS = "http://www.w3.org/1998/Math/MathML";
+      const blockMath = document.createElementNS(mathNS, "math");
+      blockMath.setAttribute("display", "block");
+      const inlineMath = document.createElementNS(mathNS, "math");
+      expect(blockMath.matches(DEFAULT_IGNORE_SELECTOR)).toBe(true);
+      expect(inlineMath.matches(DEFAULT_IGNORE_SELECTOR)).toBe(false);
     });
 
     test.each(["true", "false"])(
