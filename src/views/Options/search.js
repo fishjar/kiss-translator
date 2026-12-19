@@ -5,6 +5,8 @@ import { ICON_COLOR_PRESETS } from "../../styles/m3";
 export const SETTINGS_SEARCH_KEYS = {
   diagnostics: ["diagnostics_title", "diagnostics_query", "diagnostics_export"],
   overview: [
+    "backup_import",
+    "backup_export",
     "ui_lang",
     "popup_default_view",
     "if_pre_init",
@@ -238,10 +240,10 @@ export const SETTINGS_SEARCH_KEYS = {
     "terminology_match_mode",
     "terminology_import_file",
     "terminology_import_url",
-    "terminology_sync",
   ],
   prompts: ["prompt_name", "system_prompt", "user_prompt"],
   sync: [
+    "sync_scope",
     "auto_sync",
     "data_sync_type",
     "data_sync_url",

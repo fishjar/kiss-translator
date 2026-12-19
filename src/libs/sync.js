@@ -39,9 +39,19 @@ import {
   findStorageState,
 } from "./storageState";
 
+import { canSyncDataset, getSyncDataTypes, SYNC_DATA_TYPES } from "./syncScope";
+import { syncTerminology } from "./terminologySync";
+
 let webdavRequestPatched = false;
-const canSyncAutomatically = async (automatic) =>
-  !automatic || (await getSyncWithDefault()).autoSync !== false;
+const allowRequest = () => true;
+const ensureUnchanged = (current, expected) => {
+  if (
+    !current ||
+    current.updateAt !== expected.updateAt ||
+    current.value !== expected.value
+  )
+    throw new Error("Cloud data changed during passphrase rotation");
+};
 const GIST_SYNC_DESCRIPTION = "kiss translator sync files";
 
 let webdavModulePromise = null;
@@ -88,8 +98,8 @@ const ensureWebdavRequestPatched = (webdav) => {
  */
 const syncByWebdav = async (
   data,
-  { syncUrl, syncUser, syncKey, automatic },
-  { forceWrite = false } = {}
+  { syncUrl, syncUser, syncKey, canRequest = allowRequest },
+  { readOnly = false, expected, prepareUpload } = {}
 ) => {
   const webdav = await loadWebdav();
   ensureWebdavRequestPatched(webdav);
@@ -102,28 +112,34 @@ const syncByWebdav = async (
   const filename = `/${APP_LCNAME}/${data.key}`;
 
   // 1. 若云端应用根目录不存在，则创建对应文件夹
-  if (!(await canSyncAutomatically(automatic))) return;
+  if (!(await canRequest())) return;
   if ((await client.exists(pathname)) === false) {
-    if (!(await canSyncAutomatically(automatic))) return;
+    if (readOnly) return null;
+    if (expected) ensureUnchanged(null, expected);
+    if (!(await canRequest())) return;
     await client.createDirectory(pathname);
   }
 
   // 2. 若云端文件已存在，则读取云端内容，对比 updateAt 时间戳以决定“谁覆盖谁”
-  if (!(await canSyncAutomatically(automatic))) return;
+  if (!(await canRequest())) return;
   const isExist = await client.exists(filename);
-  if (isExist && !forceWrite) {
-    if (!(await canSyncAutomatically(automatic))) return;
+  if (!isExist && readOnly) return null;
+  if (!isExist && expected) ensureUnchanged(null, expected);
+  if (isExist) {
+    if (!(await canRequest())) return;
     const cont = await client.getFileContents(filename, { format: "text" });
     const webData = JSON.parse(cont);
 
-    // REVIEW: 纯时间戳机制。若云端数据版本更新或与本地一致，则放弃本地上传，返回云端数据以更新本地
-    if (webData.updateAt >= data.updateAt) {
-      return webData;
+    if (expected) ensureUnchanged(webData, expected);
+    else {
+      if (readOnly) return webData;
+      data = await prepareUpload(webData);
+      if (!data) return webData;
     }
   }
 
   // 3. 若云端没有该文件或本地数据更新，则把本地最新数据上传覆盖云端文件
-  if (!(await canSyncAutomatically(automatic))) return;
+  if (!(await canRequest())) return;
   await client.putFileContents(filename, JSON.stringify(data, null, 2));
   return data;
 };
@@ -136,9 +152,31 @@ const syncByWebdav = async (
  * @param {string} params.syncKey 访问 Worker 的校验密钥
  * @returns {Promise<Object>} 同步后的最新数据
  */
-const syncByWorker = async (data, { syncUrl, syncKey, automatic }) => {
-  if (!(await canSyncAutomatically(automatic))) return;
+const syncByWorker = async (
+  data,
+  { syncUrl, syncKey, canRequest = allowRequest },
+  { expected, prepareUpload } = {}
+) => {
+  if (!(await canRequest())) return;
   syncUrl = removeEndchar(syncUrl, "/");
+  // Worker keeps the stored value on equal or newer revisions. Advancing
+  // by just one lets any intervening edit win, so rotation sees a conflict
+  // in the write receipt even when this client's clock is ahead.
+  if (expected && data.updateAt > expected.updateAt) {
+    data = { ...data, updateAt: expected.updateAt + 1 };
+  }
+  // A zero revision reads or creates the file. Never submit a newer revision
+  // until the current passphrase has actually opened the existing backup.
+  if (prepareUpload && data.updateAt > 0) {
+    const remote = await apiSyncData(`${syncUrl}/sync`, syncKey, {
+      ...data,
+      updateAt: 0,
+    });
+    if (!remote) return;
+    data = await prepareUpload(remote);
+    if (!data) return remote;
+    if (!(await canRequest())) return;
+  }
   return await apiSyncData(`${syncUrl}/sync`, syncKey, data);
 };
 
@@ -174,15 +212,14 @@ const getGistFilename = (key) => {
 
 const syncByGist = async (
   data,
-  { syncUrl, syncKey, destinationRevision = 0, automatic },
-  { forceWrite = false } = {}
+  { syncUrl, syncKey, destinationRevision = 0, canRequest = allowRequest },
+  { readOnly = false, expected, prepareUpload } = {}
 ) => {
   let gistId = getGistId(syncUrl);
   const filename = getGistFilename(data.key);
-  const content = JSON.stringify(data, null, 2);
 
   if (!gistId) {
-    if (!(await canSyncAutomatically(automatic))) return;
+    if (!(await canRequest())) return;
     const existingGist = await findGistByDescription(syncKey);
     if (existingGist?.id) {
       gistId = existingGist.id;
@@ -197,12 +234,14 @@ const syncByGist = async (
   }
 
   if (!gistId) {
-    if (!(await canSyncAutomatically(automatic))) return;
+    if (!(await canRequest())) return;
+    if (readOnly) return null;
+    if (expected) ensureUnchanged(null, expected);
     const gist = await apiCreateGist(
       syncKey,
       {
         key: filename,
-        content,
+        content: JSON.stringify(data, null, 2),
       },
       GIST_SYNC_DESCRIPTION
     );
@@ -216,20 +255,34 @@ const syncByGist = async (
     return data;
   }
 
-  if (!(await canSyncAutomatically(automatic))) return;
+  if (!(await canRequest())) return;
   const gist = await apiGetGist(gistId, syncKey);
   const file = gist.files?.[filename] || gist.files?.[data.key];
-  if (file && !forceWrite) {
-    if (!(await canSyncAutomatically(automatic))) return;
-    const fileContent = file.content || (await apiFetchText(file.raw_url));
+  if (!file && readOnly) return null;
+  if (!file && expected) ensureUnchanged(null, expected);
+  if (file) {
+    if (!(await canRequest())) return;
+    const fileContent =
+      file.truncated || !file.content
+        ? await apiFetchText(file.raw_url)
+        : file.content;
     const gistData = JSON.parse(fileContent);
-    if (gistData.updateAt >= data.updateAt) {
-      return gistData;
+    if (expected) ensureUnchanged(gistData, expected);
+    else {
+      if (readOnly) return gistData;
+      data = await prepareUpload(gistData);
+      if (!data) return gistData;
     }
   }
 
-  if (!(await canSyncAutomatically(automatic))) return;
-  await apiUpdateGistFile(gistId, syncKey, filename, content);
+  if (!(await canRequest())) return;
+  const target = expected && !gist.files[filename] ? data.key : filename;
+  await apiUpdateGistFile(
+    gistId,
+    syncKey,
+    target,
+    JSON.stringify(data, null, 2)
+  );
   return data;
 };
 
@@ -247,9 +300,9 @@ const syncByS3 = async (
     s3Region,
     s3Prefix,
     s3ForcePathStyle,
-    automatic,
+    canRequest = allowRequest,
   },
-  { forceWrite = false } = {}
+  { readOnly = false, expected, prepareUpload } = {}
 ) => {
   const config = {
     endpoint: syncUrl,
@@ -261,18 +314,21 @@ const syncByS3 = async (
     forcePathStyle: s3ForcePathStyle,
   };
 
-  if (!forceWrite) {
-    if (!(await canSyncAutomatically(automatic))) return;
-    const content = await getS3Object(config, data.key);
-    if (content !== null) {
-      const remoteData = JSON.parse(content);
-      if (remoteData.updateAt >= data.updateAt) {
-        return remoteData;
-      }
+  if (!(await canRequest())) return;
+  const content = await getS3Object(config, data.key);
+  if (content === null && readOnly) return null;
+  if (content === null && expected) ensureUnchanged(null, expected);
+  if (content !== null) {
+    const remoteData = JSON.parse(content);
+    if (expected) ensureUnchanged(remoteData, expected);
+    else {
+      if (readOnly) return remoteData;
+      data = await prepareUpload(remoteData);
+      if (!data) return remoteData;
     }
   }
 
-  if (!(await canSyncAutomatically(automatic))) return;
+  if (!(await canRequest())) return;
   await putS3Object(config, data.key, JSON.stringify(data, null, 2));
   return data;
 };
@@ -294,21 +350,43 @@ const encryptSyncData = async (data, syncEncryptKey) => ({
  * @param {string} syncEncryptKey 同步加密口令
  * @returns {Promise<{data: Object, encrypted: boolean}>}
  */
-const decryptSyncData = async (data, syncEncryptKey) => {
-  const { value, encrypted } = await decryptSyncValue(
-    data.value,
-    syncEncryptKey
-  );
+export const decryptSyncData = async (data, syncEncryptKey) => {
+  const {
+    value,
+    encrypted,
+    contentUpdatedAt = data.updateAt,
+  } = await decryptSyncValue(data.value, syncEncryptKey);
+  if (
+    !Number.isSafeInteger(data.updateAt) ||
+    !Number.isSafeInteger(contentUpdatedAt) ||
+    contentUpdatedAt < 0 ||
+    contentUpdatedAt > data.updateAt
+  )
+    throw new Error("Invalid sync revision");
   return {
     data: {
       ...data,
+      updateAt: contentUpdatedAt,
       value,
     },
     encrypted,
   };
 };
 
-const isSyncConfigIncomplete = ({
+// Give re-encrypted files a newer transport revision without pretending the
+// underlying content was edited at rotation time. Pending edits can then win
+// the normal comparison once another client has the new passphrase.
+export async function advanceSyncRevision(data, previousRevision, passphrase) {
+  const updateAt = Math.max(Date.now(), previousRevision + 1);
+  if (!Number.isSafeInteger(updateAt)) throw new Error("Invalid sync revision");
+  return {
+    key: data.key,
+    updateAt,
+    value: await encryptSyncValue(data.value, passphrase, data.updateAt),
+  };
+}
+
+export const isSyncConfigIncomplete = ({
   syncType,
   syncUrl,
   syncUser,
@@ -328,96 +406,23 @@ const isSyncConfigIncomplete = ({
 
 /**
  * 按同步类型分发到 Worker / WebDAV / Gist / S3。
- * options.forceWrite 只用于 WebDAV/Gist/S3 客户端侧跳过远端时间戳比较；
- * Worker 协议不额外透传该字段，重加密时通过提升 updateAt 表达新密文版本。
  */
-const syncByType = async (syncType, data, args, options) =>
+export const syncByType = async (syncType, data, args, options) =>
   syncType === OPT_SYNCTYPE_WEBDAV
     ? await syncByWebdav(data, args, options)
     : syncType === OPT_SYNCTYPE_GIST
       ? await syncByGist(data, args, options)
       : syncType === OPT_SYNCTYPE_S3
         ? await syncByS3(data, args, options)
-        : await syncByWorker(data, args);
+        : await syncByWorker(data, args, options);
 
 /**
  * 将已经读取成功的旧版明文远端数据，用当前同步加密口令回写成密文。
  */
 const migratePlainSyncData = async (syncType, data, args, syncEncryptKey) => {
   const encryptedData = await encryptSyncData(data, syncEncryptKey);
-  await syncByType(syncType, encryptedData, args, { forceWrite: true });
-};
-
-/**
- * 修改同步加密口令时强制用指定口令回写某一类个人同步数据。
- *
- * @param {string} key 同步文件键名
- * @param {*} value 当前本地业务数据
- * @param {string} syncEncryptKey 新同步加密口令
- * @returns {Promise<void>}
- */
-export const forceSyncDataWithEncryptKey = async (
-  key,
-  value,
-  syncEncryptKey
-) => {
-  const {
-    syncType,
-    syncUrl,
-    syncUser,
-    syncKey,
-    s3Bucket,
-    s3Region,
-    s3Prefix,
-    s3ForcePathStyle,
-    syncMeta = {},
-    destinationRevision = 0,
-  } = await getSyncWithDefault();
-
-  if (
-    isSyncConfigIncomplete({
-      syncType,
-      syncUrl,
-      syncUser,
-      syncKey,
-      syncEncryptKey,
-      s3Bucket,
-    })
-  ) {
-    throw new Error("sync setting is incomplete");
-  }
-
-  // 口令轮换会改变密文内容，必须提升 updateAt 让其他设备感知新版本。
-  const updateAt = Date.now();
-  const args = {
-    syncUrl,
-    syncUser,
-    syncKey,
-    s3Bucket,
-    s3Region,
-    s3Prefix,
-    s3ForcePathStyle,
-    destinationRevision,
-  };
-  const data = await encryptSyncData(
-    {
-      key,
-      value: JSON.stringify(value),
-      updateAt,
-    },
-    syncEncryptKey
-  );
-
-  const res = await syncByType(syncType, data, args, { forceWrite: true });
-  if (!res) {
-    throw new Error("sync data got err", key);
-  }
-
-  syncMeta[key] = {
-    updateAt,
-    syncAt: Date.now(),
-  };
-  await putSync({ syncMeta });
+  // A rotation may have completed since the plaintext was downloaded.
+  await syncByType(syncType, encryptedData, args, { expected: data });
 };
 
 /**
@@ -432,8 +437,6 @@ export const syncData = async (
   key,
   value,
   {
-    syncEncryptKey: syncEncryptKeyOverride,
-    forceRemoteRead = false,
     persistMeta = true,
     deferCommit = false,
     isRequestCurrent = () => true,
@@ -441,7 +444,7 @@ export const syncData = async (
     automatic = false,
   } = {}
 ) => {
-  // 获取同步服务配置
+  const config = syncConfig || (await getSyncWithDefault());
   const {
     syncType,
     syncUrl,
@@ -451,13 +454,24 @@ export const syncData = async (
     s3Region,
     s3Prefix,
     s3ForcePathStyle,
-    syncEncryptKey: savedSyncEncryptKey,
+    syncEncryptKey,
     syncMeta = {},
     destinationRevision = 0,
-  } = syncConfig || (await getSyncWithDefault());
+  } = config;
 
-  const canSync = async () => canSyncAutomatically(automatic);
-  if (!isRequestCurrent() || !(await canSync())) return;
+  // Recheck at each network boundary and inside the final storage transaction.
+  // A selection change must also cancel delayed edits and in-flight downloads.
+  const allowed = (current) =>
+    canSyncDataset(current, key, automatic) &&
+    (current.destinationRevision || 0) === destinationRevision &&
+    current.syncEncryptKey === syncEncryptKey;
+  const canSync = async () => allowed(await getSyncWithDefault());
+  if (
+    !isRequestCurrent() ||
+    !canSyncDataset(config, key, automatic) ||
+    !(await canSync())
+  )
+    return;
 
   if (
     key === KV_SETTING_KEY &&
@@ -467,8 +481,6 @@ export const syncData = async (
       "Local settings were written by a newer client; update before syncing"
     );
   }
-
-  const syncEncryptKey = syncEncryptKeyOverride ?? savedSyncEncryptKey;
 
   // 若未填写必要的同步参数，则直接退出不报错
   if (
@@ -494,8 +506,7 @@ export const syncData = async (
   const data = {
     key,
     value: JSON.stringify(value),
-    // 修改口令时必须先读取远端密文，不能因为本地元数据较新而覆盖它。
-    updateAt: forceRemoteRead ? 0 : updateAt,
+    updateAt,
   };
   const args = {
     syncUrl,
@@ -506,17 +517,17 @@ export const syncData = async (
     s3Prefix,
     s3ForcePathStyle,
     destinationRevision,
-    ...(automatic && { automatic }),
+    canRequest: canSync,
   };
 
   const encryptedData = await encryptSyncData(data, syncEncryptKey);
 
   if (!isRequestCurrent()) return;
 
-  if (isFirstSync && persistMeta && !forceRemoteRead) {
+  if (isFirstSync && persistMeta) {
     let currentDestination = false;
     await updateSyncState((current) => {
-      if ((current.destinationRevision || 0) !== destinationRevision) return;
+      if (!allowed(current)) return;
       currentDestination = true;
       const meta = current.syncMeta?.[key] || {};
       if (meta.firstAttemptAt || meta.syncAt) return;
@@ -537,47 +548,47 @@ export const syncData = async (
     [KV_RULES_KEY]: STOKEY_RULES,
     [KV_WORDS_KEY]: STOKEY_WORDS,
   }[key];
-  if (isFirstSync && originalMeta.pendingUpload && !forceRemoteRead) {
-    // A failed first attempt preserves edits, but does not prove that this
-    // passphrase can read the existing backup. Validate before replacing it.
-    if (!(await canSync())) return;
-    const backup = await syncByType(
-      syncType,
-      { ...encryptedData, updateAt: 0 },
-      args
-    );
-    if (!backup) {
-      if (!(await canSync())) return;
-      throw new Error("Unable to verify the existing sync backup");
+  // A prior successful sync does not prove the key is still current. Verify
+  // the actual remote file before replacing it, including after offline edits.
+  let inspected;
+  const prepareUpload = async (remote) => {
+    const decoded = await decryptSyncData(remote, syncEncryptKey);
+    if (decoded.data.updateAt >= updateAt) {
+      inspected = { remote, decoded };
+      return null;
     }
-    const verified = await decryptSyncData(backup, syncEncryptKey);
-    JSON.parse(verified.data.value);
-
-    const currentConfig = await getSyncWithDefault();
+    const previous = JSON.parse(decoded.data.value);
     if (
-      !isRequestCurrent() ||
-      (currentConfig.destinationRevision || 0) !== destinationRevision ||
-      currentConfig.syncEncryptKey !== savedSyncEncryptKey
-    ) {
-      return;
-    }
-    // Gist discovery may have filled the URL during the validation request.
-    if (syncType === OPT_SYNCTYPE_GIST && !args.syncUrl) {
-      args.syncUrl = currentConfig.syncUrl;
-    }
-  }
+      key === KV_SETTING_KEY &&
+      getSettingVersion(previous) > CURRENT_SETTINGS_VERSION
+    )
+      throw new Error(
+        "Settings were written by a newer client; update before syncing"
+      );
+    if (remote.updateAt >= updateAt)
+      return advanceSyncRevision(data, remote.updateAt, syncEncryptKey);
+    return encryptedData;
+  };
   if (!(await canSync())) return;
-  const encryptedOrLegacyRes = await syncByType(syncType, encryptedData, args);
+  const encryptedOrLegacyRes = await syncByType(
+    syncType,
+    encryptedData,
+    {
+      ...args,
+      canRequest: async () => (await canSync()) && isRequestCurrent(),
+    },
+    { prepareUpload }
+  );
 
   if (!encryptedOrLegacyRes) {
-    if (!(await canSync())) return;
+    if (!isRequestCurrent() || !(await canSync())) return;
     throw new Error("sync data got err", key);
   }
 
-  const { data: res, encrypted } = await decryptSyncData(
-    encryptedOrLegacyRes,
-    syncEncryptKey
-  );
+  const { data: res, encrypted } =
+    inspected?.remote === encryptedOrLegacyRes
+      ? inspected.decoded
+      : await decryptSyncData(encryptedOrLegacyRes, syncEncryptKey);
   const newVal = JSON.parse(res.value);
   if (
     key === KV_SETTING_KEY &&
@@ -619,8 +630,7 @@ export const syncData = async (
           }
         : undefined;
     await updateSyncState(async (current, transaction) => {
-      if ((current.destinationRevision || 0) !== destinationRevision)
-        return undefined;
+      if (!allowed(current)) return undefined;
       const currentMeta = current.syncMeta?.[key] || {};
       if (
         !isCurrent() ||
@@ -648,7 +658,7 @@ export const syncData = async (
     return accepted;
   };
   const migrateLegacy = async () => {
-    if (encrypted || forceRemoteRead) return;
+    if (encrypted) return;
     try {
       if (!(await canSync())) return;
       await migratePlainSyncData(syncType, res, args, syncEncryptKey);
@@ -668,6 +678,8 @@ export const syncData = async (
 
 function syncStoredValue(key, storageKey, options = {}) {
   return enqueueStorageSync(storageKey, async () => {
+    if (!canSyncDataset(await getSyncWithDefault(), key, options.automatic))
+      return;
     let originalState;
     let originalEditVersion;
     let originalCommittedVersion;
@@ -716,10 +728,6 @@ function syncStoredValue(key, storageKey, options = {}) {
       if (result || !hasNewEdit()) break;
     } while (true);
     if (!result) return result;
-    // Key rotation intentionally validates every remote file before applying any.
-    if (options.applyRemote === false && options.persistMeta === false) {
-      return { value: result.value, isNew: result.isNew };
-    }
     const commitState = findStorageState(storageKey);
     const enqueueCommit = commitState
       ? commitState.enqueueWrite
@@ -727,7 +735,7 @@ function syncStoredValue(key, storageKey, options = {}) {
     const accepted = await enqueueCommit(async () => {
       const committed = await result.commit({
         applyValue: async (transaction) => {
-          if (result.isNew && options.applyRemote !== false) {
+          if (result.isNew) {
             await transaction.setObj(storageKey, result.value);
           }
         },
@@ -741,16 +749,14 @@ function syncStoredValue(key, storageKey, options = {}) {
       });
       const currentState = findStorageState(storageKey);
       if (committed && currentState && isCurrent()) {
-        if (result.isNew && options.applyRemote !== false)
-          currentState.acceptValue(result.value);
+        if (result.isNew) currentState.acceptValue(result.value);
         else currentState.markSynced(currentState.revision);
       }
       return committed;
     });
-    if (accepted) await result.migrateLegacy();
-    return accepted
-      ? { value: result.value, isNew: result.isNew }
-      : { value, isNew: false };
+    if (!accepted) return;
+    await result.migrateLegacy();
+    return { value: result.value, isNew: result.isNew };
   });
 }
 
@@ -839,21 +845,58 @@ export const syncShareRules = async ({ rules, syncUrl, syncKey }) => {
   return shareUrl;
 };
 
-/**
- * 顺序同步个人设置、自定义规则以及生词本。
- */
-export const syncSettingAndRules = async (options) => {
-  const setting = await syncSetting(options);
-  const rules = await syncRules(options);
-  const words = await syncWords(options);
-  return { setting, rules, words };
+export const trySyncTerminology = async () => {
+  try {
+    await syncTerminology(syncData, { automatic: true });
+  } catch (err) {
+    logger.child("sync").error("sync terminology", err.message);
+  }
 };
 
-/**
- * 包装错误捕获的完整同步链入口。
- */
-export const trySyncSettingAndRules = async () => {
-  await trySyncSetting();
-  await trySyncRules();
-  await trySyncWords();
+const automaticSync = {
+  setting: trySyncSetting,
+  rules: trySyncRules,
+  words: trySyncWords,
+  terminology: trySyncTerminology,
+};
+export const trySyncSelectedData = async (types = SYNC_DATA_TYPES) => {
+  for (const type of types) await automaticSync[type]();
+};
+
+// Transactional restores and table edits can outlive the view that initiated
+// them. Coalesce their categories and use the same ordered startup operations.
+const pendingTypes = new Set();
+let syncTimer;
+export function scheduleDataSync(types) {
+  if (!types.length) return;
+  for (const type of types) pendingTypes.add(type);
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    const pending = SYNC_DATA_TYPES.filter((type) => pendingTypes.has(type));
+    pendingTypes.clear();
+    void trySyncSelectedData(pending);
+  }, 3000);
+}
+
+export function scheduleTerminologySync() {
+  scheduleDataSync(["terminology"]);
+}
+
+// Process selected datasets in order so Gist discovery finishes before the
+// next file is requested. Each operation still rechecks the current selection.
+export const syncSelectedData = async () => {
+  const selected = getSyncDataTypes(await getSyncWithDefault());
+  const operations = {
+    setting: syncSetting,
+    rules: syncRules,
+    words: syncWords,
+    terminology: () => syncTerminology(syncData),
+  };
+  const result = {};
+  for (const type of selected) {
+    pendingTypes.delete(type);
+    result[type] = await operations[type]();
+    if (!result[type]) throw new Error("Sync interrupted by a local change");
+  }
+  return result;
 };

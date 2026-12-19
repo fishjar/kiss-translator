@@ -7,7 +7,12 @@ import {
   STOKEY_SYNC,
   STOKEY_WORDS,
 } from "../../config";
-import { trySyncRules, trySyncSetting, trySyncWords } from "../../libs/sync";
+import {
+  trySyncRules,
+  trySyncSetting,
+  trySyncWords,
+  trySyncTerminology,
+} from "../../libs/sync";
 import { refreshStorageKeys } from "../../libs/storageRefresh";
 import { kissLog } from "../../libs/log";
 import { adaptScript } from "../../libs/gm";
@@ -29,6 +34,7 @@ jest.mock("../../libs/sync", () => ({
   trySyncRules: jest.fn(),
   trySyncSetting: jest.fn(),
   trySyncWords: jest.fn(),
+  trySyncTerminology: jest.fn(),
 }));
 jest.mock("../../libs/storageRefresh", () => ({
   refreshStorageKeys: jest.fn(),
@@ -222,6 +228,7 @@ describe("Options startup sync", () => {
     trySyncRules.mockResolvedValue(undefined);
     trySyncSetting.mockResolvedValue(undefined);
     trySyncWords.mockResolvedValue(undefined);
+    trySyncTerminology.mockResolvedValue(undefined);
     refreshStorageKeys.mockResolvedValue(undefined);
     runDataMigration.mockResolvedValue(undefined);
     sleep.mockResolvedValue(undefined);
@@ -435,7 +442,8 @@ describe("Options startup sync", () => {
     await resolveDeferred(settingSync);
     expect(trySyncRules).toHaveBeenCalledTimes(1);
     expect(trySyncWords).toHaveBeenCalledTimes(1);
-    expect(refreshStorageKeys).toHaveBeenCalledTimes(3);
+    expect(trySyncTerminology).toHaveBeenCalledTimes(1);
+    expect(refreshStorageKeys).toHaveBeenCalledTimes(4);
     expectLocked(view, false);
   });
 
@@ -449,7 +457,8 @@ describe("Options startup sync", () => {
 
     await resolveDeferred(settingSync);
     expect(mockSettingProvider).toHaveBeenCalledTimes(renderCount);
-    expect(refreshStorageKeys).toHaveBeenCalledTimes(3);
+    expect(trySyncTerminology).toHaveBeenCalledTimes(1);
+    expect(refreshStorageKeys).toHaveBeenCalledTimes(4);
   });
 
   test("waits for an older compatible GM bridge and migration, then renders during network sync", async () => {

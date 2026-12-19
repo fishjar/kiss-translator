@@ -5,7 +5,6 @@ import {
   FileUploadIcon,
   LinkIcon,
   SaveIcon,
-  SyncIcon,
   TextSnippetIcon,
 } from "../../components/icons";
 import CopyBtn from "../Selection/CopyBtn";
@@ -46,17 +45,13 @@ import {
   parseTableFile,
   parseNormalSource,
 } from "../../libs/terminology";
-import { syncTerminology } from "../../libs/terminologySync";
+import { scheduleTerminologySync } from "../../libs/sync";
 
 const errorKeys = {
   "Invalid terminology table": "terminology_error_table",
   "Unsupported terminology format version": "terminology_error_version",
   "Invalid terminology dataset": "terminology_error_dataset",
   "Duplicate terminology table ID": "terminology_error_duplicate_id",
-  "Configure cloud sync and encryption before syncing terminology":
-    "terminology_error_sync_config",
-  "Terminology changed during synchronization; sync again":
-    "terminology_error_sync_changed",
   "HTTP/HTTPS URL required": "terminology_error_url",
   "Fix invalid ordinary terms before saving.": "terminology_invalid",
 };
@@ -149,7 +144,6 @@ export default function TerminologyTables() {
   const [table, setTable] = useState(null);
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [imported, setImported] = useState(null);
   const [importType, setImportType] = useState("terms");
@@ -204,10 +198,31 @@ export default function TerminologyTables() {
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [dirty]);
+  // A background pull can finish while the editor is open. Only refresh the
+  // displayed saved copy, leaving an active draft untouched.
+  const activeId = table?.id;
+  const previousDirectory = useRef(tables);
+  useEffect(() => {
+    const changed = previousDirectory.current !== tables;
+    previousDirectory.current = tables;
+    if (!changed || !activeId || busy || dirty) return;
+    let active = true;
+    readTerminologyTable(activeId)
+      .then((next) => {
+        if (!active || JSON.stringify(next) === saved) return;
+        setTable(next || null);
+        setSaved(next ? JSON.stringify(next) : "");
+      })
+      .catch((reason) => {
+        if (active) setError(String(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [tables, activeId, busy, dirty, saved]);
   const run = async (operation) => {
     setBusy(true);
     setError("");
-    setStatus("");
     try {
       await operation();
     } catch (reason) {
@@ -279,6 +294,7 @@ export default function TerminologyTables() {
       if (check.hasErrors)
         throw new Error("Fix invalid ordinary terms before saving.");
       const result = await saveTerminologyTable(next);
+      scheduleTerminologySync();
       setTable(result);
       setSaved(JSON.stringify(result));
       setImported(null);
@@ -324,35 +340,6 @@ export default function TerminologyTables() {
         >
           {i18n("terminology_import_url", "Import URL")}
         </Button>
-        <Button
-          size="small"
-          variant="outlined"
-          startIcon={<SyncIcon />}
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              if (!(await canLeave())) return;
-              if (
-                !(await confirm({
-                  message: i18n(
-                    "terminology_sync_help",
-                    "Sync all saved tables. The newer dataset replaces the older dataset; tables are not merged individually."
-                  ),
-                }))
-              )
-                return;
-              await syncTerminology();
-              if (table) {
-                const next = await readTerminologyTable(table.id);
-                setTable(next);
-                setSaved(JSON.stringify(next));
-              }
-              setStatus(i18n("terminology_synced", "Terminology synchronized"));
-            })
-          }
-        >
-          {i18n("terminology_sync", "Sync terminology")}
-        </Button>
         <input
           ref={fileRef}
           type="file"
@@ -371,7 +358,6 @@ export default function TerminologyTables() {
       {(error || directoryError) && (
         <Alert severity="error">{error || directoryError}</Alert>
       )}
-      {status && <Alert severity="success">{status}</Alert>}
       <Box
         sx={{
           display: "flex",
@@ -519,6 +505,7 @@ export default function TerminologyTables() {
                   onClick={() =>
                     run(async () => {
                       const next = await saveTerminologyTable(table);
+                      scheduleTerminologySync();
                       setTable(next);
                       setSaved(JSON.stringify(next));
                     })
@@ -571,6 +558,7 @@ export default function TerminologyTables() {
                         })
                       ) {
                         await deleteTerminologyTable(table.id);
+                        scheduleTerminologySync();
                         setTable(null);
                         setSaved("");
                       }

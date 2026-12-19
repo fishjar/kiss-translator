@@ -7,8 +7,14 @@ import Settings, {
   ExtCommands,
 } from "./Setting";
 import UploadButton from "./UploadButton";
-import DownloadButton from "./DownloadButton";
-import { OPT_TRANS_GEMINI, SETTINGS_VERSION_V1 } from "../../config";
+import {
+  OPT_TRANS_GEMINI,
+  STOKEY_FAB,
+  STOKEY_SETTING,
+  STOKEY_WORDS,
+} from "../../config";
+import { storage } from "../../libs/storage";
+import { downloadBlobFile } from "../../libs/utils";
 import { browser } from "../../libs/browser";
 import { useAlert } from "../../hooks/Alert";
 import { useSetting } from "../../hooks/Setting";
@@ -58,6 +64,7 @@ jest.mock("../../hooks/Shortcut", () => ({ useShortcut: jest.fn() }));
 jest.mock("./ShortcutInput", () => () => null);
 jest.mock("../../hooks/Fab", () => ({ useFab: jest.fn() }));
 jest.mock("../../libs/msg", () => ({ sendBgMsg: jest.fn() }));
+jest.mock("../../libs/sync", () => ({ scheduleDataSync: jest.fn() }));
 jest.mock("../../libs/cache", () => ({ tryClearCaches: jest.fn() }));
 jest.mock("../../libs/log", () =>
   jest.requireActual("../../testUtils/scopedLogMock").withScopedLogMock(
@@ -68,7 +75,10 @@ jest.mock("../../libs/log", () =>
   )
 );
 jest.mock("./UploadButton", () => jest.fn(() => null));
-jest.mock("./DownloadButton", () => jest.fn(() => null));
+jest.mock("../../libs/utils", () => ({
+  ...jest.requireActual("../../libs/utils"),
+  downloadBlobFile: jest.fn(),
+}));
 jest.mock("../../hooks/ValidationInput", () => () => null);
 jest.mock("./OverviewHero", () => () => null);
 
@@ -229,18 +239,37 @@ describe("Settings cache feedback", () => {
   );
 });
 
-describe("Settings backup import", () => {
-  test("identifies a versionless JSON backup as V1 while preserving its fields", async () => {
+describe("Settings backup dialogs", () => {
+  beforeEach(() => {
+    mockIsExt = false;
+    useShortcut.mockReturnValue({ shortcut: [], setShortcut: jest.fn() });
+    localStorage.clear();
     browser.commands.getAll.mockResolvedValue([]);
     useAlert.mockReturnValue(alert);
-    const updateSetting = jest.fn();
     useSetting.mockReturnValue({
-      setting: { version: 3, uiLang: "zh", logLevel: 3, clearCache: false },
-      updateSetting,
+      setting: { uiLang: "zh", logLevel: 3, clearCache: false },
+      updateSetting: jest.fn(),
     });
-    const updateFab = jest.fn();
-    useFab.mockReturnValue({ fab: {}, updateFab });
+    useFab.mockReturnValue({ fab: {}, updateFab: jest.fn() });
     UploadButton.mockClear();
+    downloadBlobFile.mockClear();
+  });
+  afterEach(() => {
+    mockIsExt = true;
+    localStorage.clear();
+  });
+
+  const modal = () => document.querySelector('[role="dialog"]');
+  const action = (label, node = modal()) =>
+    Array.from(node.querySelectorAll("button")).find(
+      (el) => el.textContent === label
+    );
+  const upload = (text) =>
+    act(async () =>
+      UploadButton.mock.calls.at(-1)[0].handleImport(text, "backup.json")
+    );
+
+  test("previews a versionless file and migrates the legacy API only after confirmation", async () => {
     const imported = {
       darkMode: true,
       uiLang: "en",
@@ -248,39 +277,44 @@ describe("Settings backup import", () => {
         {
           apiSlug: "legacy-gemini",
           apiType: OPT_TRANS_GEMINI,
-          url: "https://generativelanguage.googleapis.com/v1beta2/interactions",
           systemPrompt: "Preserve the imported custom batch prompt.",
-          key: "imported-api-key",
+          key: "fixture",
         },
       ],
       customStyles: [{ styleSlug: "custom", styleCode: "color: blue;" }],
     };
     const { root } = await renderSettings();
-
     try {
-      const { handleImport } = UploadButton.mock.calls.at(-1)[0];
-      await handleImport(JSON.stringify(imported));
-
-      expect(updateSetting).toHaveBeenCalledTimes(1);
-      expect(updateSetting).toHaveBeenCalledWith({
-        ...imported,
-        version: SETTINGS_VERSION_V1,
+      await upload(JSON.stringify(imported));
+      expect(modal().textContent).toContain("backup_settings_group");
+      expect(modal().textContent).not.toContain("vocabulary_book");
+      expect(modal().querySelector('[value="replace"]')).toBeNull();
+      expect(localStorage.length).toBe(0);
+      await act(async () => action("cancel").click());
+      expect(localStorage.length).toBe(0);
+      await upload(JSON.stringify(imported));
+      await act(async () => action("import").click());
+      const setting = await storage.getObj(STOKEY_SETTING);
+      expect(setting).toMatchObject({
+        uiLang: "en",
+        customStyles: imported.customStyles,
       });
-      expect(updateFab).not.toHaveBeenCalled();
+      expect(
+        setting.transApis.find((api) => api.apiSlug === "legacy-gemini")
+      ).toMatchObject({
+        apiSlug: "legacy-gemini",
+        key: "fixture",
+      });
+      expect(JSON.stringify(setting.prompts)).toContain(
+        imported.transApis[0].systemPrompt
+      );
+      expect(await storage.getObj(STOKEY_FAB)).toBeNull();
     } finally {
       act(() => root.unmount());
     }
   });
 
-  test("round-trips floating button preferences through export and import", async () => {
-    browser.commands.getAll.mockResolvedValue([]);
-    useAlert.mockReturnValue(alert);
-    const setting = {
-      version: 3,
-      uiLang: "en",
-      logLevel: 3,
-      clearCache: false,
-    };
+  test("exports checked groups and restores just settings including floating button preferences", async () => {
     const fab = {
       isHide: true,
       halfHide: false,
@@ -289,24 +323,37 @@ describe("Settings backup import", () => {
       fabClickAction: 1,
       hideExceptionList: "example.com",
     };
-    const updateSetting = jest.fn();
-    const updateFab = jest.fn();
-    useSetting.mockReturnValue({ setting, updateSetting });
-    useFab.mockReturnValue({ fab, updateFab });
-    UploadButton.mockClear();
-    DownloadButton.mockClear();
-    const { root } = await renderSettings();
-
+    await storage.setObj(STOKEY_FAB, fab);
+    await storage.setObj(STOKEY_WORDS, { old: { definition: "old" } });
+    const { root, container } = await renderSettings();
     try {
-      const { handleData } = DownloadButton.mock.calls.at(-1)[0];
-      const exported = handleData();
-      expect(JSON.parse(exported)).toEqual({ ...setting, fab });
-
-      const { handleImport } = UploadButton.mock.calls.at(-1)[0];
-      await handleImport(exported);
-
-      expect(updateSetting).toHaveBeenCalledWith(setting);
-      expect(updateFab).toHaveBeenCalledWith(fab);
+      await act(async () => action("backup_export", container).click());
+      const all = modal().querySelector('input[type="checkbox"]');
+      expect(all.checked).toBe(true);
+      act(() => all.click());
+      expect(action("export").disabled).toBe(true);
+      act(() => modal().querySelector('[name="setting"]').click());
+      act(() => modal().querySelector('[name="words"]').click());
+      expect(action("export").disabled).toBe(false);
+      await act(async () => action("export").click());
+      expect(modal()?.textContent).toBeUndefined();
+      const text = downloadBlobFile.mock.calls[0][0];
+      expect(JSON.parse(text)).toMatchObject({
+        fab,
+        words: { old: { definition: "old" } },
+      });
+      expect(JSON.parse(text).rules).toBeUndefined();
+      expect(JSON.parse(text).terminology).toBeUndefined();
+      localStorage.clear();
+      await upload(text);
+      expect(modal().querySelector('[name="rules"]')).toBeNull();
+      act(() => modal().querySelector('[name="words"]').click());
+      act(() => modal().querySelector('[value="replace"]').click());
+      expect(modal().textContent).toContain("backup_replace_selected");
+      await act(async () => action("import").click());
+      expect(await storage.getObj(STOKEY_FAB)).toEqual(fab);
+      expect(await storage.getObj(STOKEY_WORDS)).toBeNull();
+      expect(alert.success).toHaveBeenCalledWith("backup_import_success");
     } finally {
       act(() => root.unmount());
     }

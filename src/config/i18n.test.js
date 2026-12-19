@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { parseSync } from "@babel/core";
 import { LOCAL_AI_I18N } from "./locales/localAi";
+import { LITE_I18N } from "./locales/lite";
 import { FILE_TRANSLATE_I18N } from "./locales/fileTranslate";
 import { RULE_EDITOR_I18N } from "./i18n.ruleEditor";
 import { SUBTITLE_PLAYGROUND_I18N } from "./locales/subtitlePlayground";
@@ -128,6 +129,7 @@ test("registers image recognition labels without loading file translation locale
 test("all static UI translation keys are registered, including calls with a fallback", () => {
   const dictionary = {
     ...I18N,
+    ...LITE_I18N,
     ...LOCAL_AI_I18N,
     ...FILE_TRANSLATE_I18N,
     ...RULE_EDITOR_I18N,

@@ -1,3 +1,29 @@
+import { syncData, syncSelectedData } from "./sync";
+import { changeSyncEncryptKey } from "./syncKeyRotation";
+import {
+  apiCreateGist,
+  apiSyncData,
+  apiGetGist,
+  apiListGists,
+  apiUpdateGistFile,
+} from "../apis";
+import {
+  getSettingWithDefault,
+  getRulesWithDefault,
+  getSyncWithDefault,
+  getWordsWithDefault,
+  putSync,
+  setSetting,
+  setRules,
+  setWords,
+  updateSyncState,
+  storage,
+} from "./storage";
+import { decryptSyncValue, encryptSyncValue } from "./syncCrypto";
+import { TERMINOLOGY_SYNC_KEY } from "./terminologyStorage";
+import { getS3Object, putS3Object } from "./s3";
+import { createClient, getPatcher } from "webdav";
+
 jest.mock("../config", () => ({
   ...jest.requireActual("../config/client"),
   ...jest.requireActual("../config/prompt"),
@@ -12,6 +38,7 @@ jest.mock("../config", () => ({
   KV_RULES_SHARE_KEY: "kiss-rules-share_v2.json",
   KV_SALT_SHARE: "share-salt",
   OPT_SYNCTYPE_WEBDAV: "WebDAV",
+  OPT_SYNCTYPE_WORKER: "KISS-Worker",
   OPT_SYNCTYPE_GIST: "GitHub Gist",
   OPT_SYNCTYPE_S3: "S3",
 }));
@@ -78,31 +105,6 @@ jest.mock("./syncCrypto", () => ({
   encryptSyncValue: jest.fn(),
   decryptSyncValue: jest.fn(),
 }));
-
-import { syncData, syncSettingAndRules } from "./sync";
-import { changeSyncEncryptKey } from "./syncKeyRotation";
-import {
-  apiCreateGist,
-  apiGetGist,
-  apiListGists,
-  apiUpdateGistFile,
-} from "../apis";
-import {
-  getSettingWithDefault,
-  getRulesWithDefault,
-  getSyncWithDefault,
-  getWordsWithDefault,
-  putSync,
-  setSetting,
-  setRules,
-  setWords,
-  updateSyncState,
-  storage,
-} from "./storage";
-import { decryptSyncValue, encryptSyncValue } from "./syncCrypto";
-import { TERMINOLOGY_SYNC_KEY } from "./terminologyStorage";
-import { getS3Object, putS3Object } from "./s3";
-import { createClient, getPatcher } from "webdav";
 
 const SYNC_DESCRIPTION = "kiss translator sync files";
 const SYNC_KEY = "github-token";
@@ -655,7 +657,7 @@ describe("GitHub Gist sync", () => {
       },
     });
 
-    await expect(syncSettingAndRules()).rejects.toThrow("decrypt failed");
+    await expect(syncSelectedData()).rejects.toThrow("decrypt failed");
 
     expect(setSetting).not.toHaveBeenCalled();
     expect(apiUpdateGistFile).not.toHaveBeenCalled();
@@ -710,188 +712,190 @@ describe("GitHub Gist sync", () => {
     }
   );
 
-  test("changes encryption passphrase after re-encrypting personal sync data", async () => {
-    getSyncWithDefault.mockResolvedValue({
-      autoSync: false,
-      syncType: "GitHub Gist",
-      syncUrl: "existing-gist",
-      syncKey: SYNC_KEY,
-      syncEncryptKey: SYNC_ENCRYPT_KEY,
-      syncMeta: {
-        [SETTING_KEY]: {
-          updateAt: 200,
-          syncAt: 1,
-        },
-        [RULES_KEY]: {
-          updateAt: 201,
-          syncAt: 1,
-        },
-        [WORDS_KEY]: {
-          updateAt: 202,
-          syncAt: 1,
-        },
-      },
-    });
-    getSettingWithDefault.mockResolvedValue({ setting: true });
-    getRulesWithDefault.mockResolvedValue([{ pattern: "*" }]);
-    getWordsWithDefault.mockResolvedValue({ hello: true });
-    apiGetGist.mockResolvedValue({ files: {} });
-
-    Date.now.mockReturnValue(9999);
-
-    await changeSyncEncryptKey({
-      oldEncryptKey: SYNC_ENCRYPT_KEY,
-      newEncryptKey: NEW_SYNC_ENCRYPT_KEY,
-    });
-
-    expect(encryptSyncValue).toHaveBeenNthCalledWith(
-      1,
-      JSON.stringify({ setting: true }),
-      SYNC_ENCRYPT_KEY
-    );
-    expect(encryptSyncValue).toHaveBeenNthCalledWith(
-      2,
-      JSON.stringify([{ pattern: "*" }]),
-      SYNC_ENCRYPT_KEY
-    );
-    expect(encryptSyncValue).toHaveBeenNthCalledWith(
-      3,
-      JSON.stringify({ hello: true }),
-      SYNC_ENCRYPT_KEY
-    );
-    expect(encryptSyncValue).toHaveBeenNthCalledWith(
-      5,
-      JSON.stringify({ setting: true }),
-      NEW_SYNC_ENCRYPT_KEY
-    );
-    expect(encryptSyncValue).toHaveBeenNthCalledWith(
-      6,
-      JSON.stringify([{ pattern: "*" }]),
-      NEW_SYNC_ENCRYPT_KEY
-    );
-    expect(encryptSyncValue).toHaveBeenNthCalledWith(
-      7,
-      JSON.stringify({ hello: true }),
-      NEW_SYNC_ENCRYPT_KEY
-    );
-    expect(encryptSyncValue).toHaveBeenNthCalledWith(
-      4,
-      JSON.stringify({ formatVersion: 1, tables: [] }),
-      SYNC_ENCRYPT_KEY
-    );
-    expect(encryptSyncValue).toHaveBeenNthCalledWith(
-      8,
-      JSON.stringify({ formatVersion: 1, tables: [] }),
-      NEW_SYNC_ENCRYPT_KEY
-    );
-    const uploads = apiUpdateGistFile.mock.calls
-      .slice(4)
-      .map(([, , , content]) => JSON.parse(content));
-    expect(uploads.map(({ key }) => key)).toEqual([
-      SETTING_KEY,
-      RULES_KEY,
-      WORDS_KEY,
-      TERMINOLOGY_SYNC_KEY,
-    ]);
-    for (const upload of uploads) expect(upload.updateAt).toBe(9999);
-    expect(putSync).toHaveBeenCalledWith({
-      syncMeta: expect.objectContaining({
-        [SETTING_KEY]: {
-          updateAt: 9999,
-          syncAt: 9999,
-        },
-      }),
-    });
-    expect(putSync).toHaveBeenCalledWith({
-      syncMeta: expect.objectContaining({
-        [RULES_KEY]: {
-          updateAt: 9999,
-          syncAt: 9999,
-        },
-      }),
-    });
-    expect(putSync).toHaveBeenCalledWith({
-      syncMeta: expect.objectContaining({
-        [WORDS_KEY]: {
-          updateAt: 9999,
-          syncAt: 9999,
-        },
-      }),
-    });
-    expect(putSync).toHaveBeenLastCalledWith(
-      {
-        syncEncryptKey: NEW_SYNC_ENCRYPT_KEY,
-      },
-      { preserveDestination: true }
-    );
-  });
-
-  test("keeps the old passphrase when the final terminology upload fails", async () => {
-    getSyncWithDefault.mockResolvedValue({
-      syncType: "GitHub Gist",
-      syncUrl: "existing-gist",
-      syncKey: SYNC_KEY,
-      syncEncryptKey: SYNC_ENCRYPT_KEY,
-      syncMeta: {
-        [SETTING_KEY]: {
-          updateAt: 200,
-          syncAt: 1,
-        },
-      },
-    });
-    getSettingWithDefault.mockResolvedValue({ setting: true });
-    getRulesWithDefault.mockResolvedValue([]);
-    getWordsWithDefault.mockResolvedValue({});
-    apiGetGist.mockResolvedValue({ files: {} });
-    apiUpdateGistFile.mockImplementation(
-      async (_id, _token, filename, content) => {
-        if (
-          filename === TERMINOLOGY_SYNC_KEY &&
-          JSON.parse(content).updateAt > 0
-        )
-          throw new Error("upload failed");
-      }
-    );
-
-    await expect(
-      changeSyncEncryptKey({
-        oldEncryptKey: SYNC_ENCRYPT_KEY,
-        newEncryptKey: NEW_SYNC_ENCRYPT_KEY,
-      })
-    ).rejects.toThrow("upload failed");
-
-    expect(
-      putSync.mock.calls.some(([patch]) => "syncEncryptKey" in patch)
-    ).toBe(false);
-  });
-
-  test("uses the supplied old passphrase instead of a stale local passphrase", async () => {
-    getSyncWithDefault.mockResolvedValue({
-      syncType: "GitHub Gist",
-      syncUrl: "existing-gist",
-      syncKey: SYNC_KEY,
-      syncEncryptKey: "stale-local-passphrase",
-      syncMeta: {},
-    });
-    getSettingWithDefault.mockResolvedValue({ setting: true });
-    getRulesWithDefault.mockResolvedValue([]);
-    getWordsWithDefault.mockResolvedValue({});
-    apiGetGist.mockResolvedValue({ files: {} });
-
-    await changeSyncEncryptKey({
+  const rotate = () =>
+    changeSyncEncryptKey({
       oldEncryptKey: RECOVERY_OLD_ENCRYPT_KEY,
       newEncryptKey: NEW_SYNC_ENCRYPT_KEY,
     });
+  const rotationConfig = {
+    syncType: "GitHub Gist",
+    syncUrl: "existing-gist",
+    syncKey: SYNC_KEY,
+    syncEncryptKey: SYNC_ENCRYPT_KEY,
+    autoSync: false,
+    syncDataTypes: ["words"],
+    syncMeta: { [WORDS_KEY]: { updateAt: 100, syncAt: 1 } },
+  };
+  const remoteTables = { formatVersion: 1, tables: [] };
 
-    expect(encryptSyncValue).toHaveBeenNthCalledWith(
-      1,
-      JSON.stringify({ setting: true }),
-      RECOVERY_OLD_ENCRYPT_KEY
+  test("rewraps only existing Gist data with the supplied old passphrase, without applying or exporting local data", async () => {
+    getSyncWithDefault.mockResolvedValue(rotationConfig);
+    const files = {
+      [SETTING_KEY]: {
+        content: encryptedGistFileContent({ remote: true }, 50),
+      },
+      [TERMINOLOGY_SYNC_KEY]: {
+        content: encryptedGistFileContent(
+          remoteTables,
+          75,
+          TERMINOLOGY_SYNC_KEY
+        ),
+      },
+    };
+    apiGetGist.mockResolvedValue({ files });
+    await rotate();
+    expect(decryptSyncValue).toHaveBeenCalledTimes(2);
+    for (const [, key] of decryptSyncValue.mock.calls)
+      expect(key).toBe(RECOVERY_OLD_ENCRYPT_KEY);
+    expect(encryptSyncValue.mock.calls).toEqual([
+      [JSON.stringify({ remote: true }), NEW_SYNC_ENCRYPT_KEY, 50],
+      [JSON.stringify(remoteTables), NEW_SYNC_ENCRYPT_KEY, 75],
+    ]);
+    expect(storage.readSyncSnapshot).not.toHaveBeenCalled();
+    expect(storage.withTransaction).not.toHaveBeenCalled();
+    expect(
+      apiUpdateGistFile.mock.calls.map(([, , file, content]) => [
+        file,
+        JSON.parse(content).updateAt,
+      ])
+    ).toEqual([
+      [SETTING_KEY, 1000],
+      [TERMINOLOGY_SYNC_KEY, 1000],
+    ]);
+    expect(putSync).toHaveBeenCalledTimes(1);
+    expect(putSync).toHaveBeenCalledWith(
+      { syncEncryptKey: NEW_SYNC_ENCRYPT_KEY },
+      { preserveDestination: true, expectedDestinationRevision: 0 }
     );
-    expect(encryptSyncValue).not.toHaveBeenCalledWith(
-      JSON.stringify({ setting: true }),
-      "stale-local-passphrase"
+  });
+
+  test("keeps the old passphrase if re-encrypting an existing terminology file fails", async () => {
+    getSyncWithDefault.mockResolvedValue(rotationConfig);
+    apiGetGist.mockResolvedValue({
+      files: {
+        [TERMINOLOGY_SYNC_KEY]: {
+          content: encryptedGistFileContent(
+            remoteTables,
+            1,
+            TERMINOLOGY_SYNC_KEY
+          ),
+        },
+      },
+    });
+    apiUpdateGistFile.mockRejectedValueOnce(new Error("upload failed"));
+    await expect(rotate()).rejects.toThrow("upload failed");
+    expect(putSync).not.toHaveBeenCalled();
+  });
+
+  test("resumes a partially completed rotation without rewriting files already using the new key", async () => {
+    getSyncWithDefault.mockResolvedValue(rotationConfig);
+    apiGetGist.mockResolvedValue({
+      files: {
+        [SETTING_KEY]: {
+          content: encryptedGistFileContent({ remote: true }, 50),
+        },
+        [TERMINOLOGY_SYNC_KEY]: {
+          content: encryptedGistFileContent(
+            remoteTables,
+            75,
+            TERMINOLOGY_SYNC_KEY
+          ),
+        },
+      },
+    });
+    decryptSyncValue.mockRejectedValueOnce(new Error("old key rejected"));
+    await rotate();
+    expect(decryptSyncValue.mock.calls.map(([, key]) => key)).toEqual([
+      RECOVERY_OLD_ENCRYPT_KEY,
+      NEW_SYNC_ENCRYPT_KEY,
+      RECOVERY_OLD_ENCRYPT_KEY,
+    ]);
+    expect(apiUpdateGistFile).toHaveBeenCalledTimes(1);
+    expect(apiUpdateGistFile.mock.calls[0][2]).toEqual(TERMINOLOGY_SYNC_KEY);
+    expect(putSync).toHaveBeenCalledTimes(1);
+  });
+
+  test("changing the passphrase never creates missing files or directories", async () => {
+    getSyncWithDefault.mockResolvedValue(rotationConfig);
+    apiGetGist.mockResolvedValue({ files: {} });
+    await rotate();
+    expect(apiUpdateGistFile).not.toHaveBeenCalled();
+    expect(apiCreateGist).not.toHaveBeenCalled();
+    const dav = {
+      exists: jest.fn(async () => false),
+      createDirectory: jest.fn(),
+      putFileContents: jest.fn(),
+    };
+    createClient.mockReturnValue(dav);
+    getSyncWithDefault.mockResolvedValue({
+      ...rotationConfig,
+      syncType: "WebDAV",
+      syncUser: "user",
+    });
+    await rotate();
+    expect(dav.createDirectory).not.toHaveBeenCalled();
+    expect(dav.putFileContents).not.toHaveBeenCalled();
+    expect(encryptSyncValue).not.toHaveBeenCalled();
+  });
+
+  test("aborts if the cloud revision changed between inspection and re-encryption", async () => {
+    getSyncWithDefault.mockResolvedValue(rotationConfig);
+    apiGetGist
+      .mockResolvedValueOnce({
+        files: {
+          [SETTING_KEY]: { content: encryptedGistFileContent({ v: 1 }, 1) },
+        },
+      })
+      .mockResolvedValue({
+        files: {
+          [SETTING_KEY]: { content: encryptedGistFileContent({ v: 2 }, 2) },
+        },
+      });
+    await expect(rotate()).rejects.toThrow("changed");
+    expect(apiUpdateGistFile).not.toHaveBeenCalled();
+    expect(putSync).not.toHaveBeenCalled();
+  });
+
+  test("Worker uses only selected keys with successful sync history and checks the write receipt", async () => {
+    getSyncWithDefault.mockResolvedValue({
+      ...rotationConfig,
+      syncType: "KISS-Worker",
+      syncDataTypes: ["words", "setting"],
+    });
+    getWordsWithDefault.mockResolvedValue({ local: {} });
+    apiSyncData.mockImplementation(async (_url, _key, packet) =>
+      packet.updateAt === 0
+        ? JSON.parse(encryptedGistFileContent({ remote: {} }, 50, WORDS_KEY))
+        : packet
     );
+    await rotate();
+    expect(
+      apiSyncData.mock.calls.map(([, , packet]) => [
+        packet.key,
+        packet.updateAt,
+      ])
+    ).toEqual([
+      [WORDS_KEY, 0],
+      [WORDS_KEY, 51],
+    ]);
+    expect(encryptSyncValue).toHaveBeenLastCalledWith(
+      JSON.stringify({ remote: {} }),
+      NEW_SYNC_ENCRYPT_KEY,
+      50
+    );
+    expect(setWords).not.toHaveBeenCalled();
+    expect(putSync).toHaveBeenCalledTimes(1);
+  });
+
+  test("Worker does not probe or change the password when a previously synced dataset is excluded", async () => {
+    getSyncWithDefault.mockResolvedValue({
+      ...rotationConfig,
+      syncType: "KISS-Worker",
+      syncDataTypes: [],
+    });
+    await expect(rotate()).rejects.toThrow("sync_worker_rotation_scope");
+    expect(apiSyncData).not.toHaveBeenCalled();
+    expect(putSync).not.toHaveBeenCalled();
   });
 });
 
@@ -991,14 +995,14 @@ describe("S3 sync", () => {
     expect(result).toEqual({ value: { fromLocal: true }, isNew: false });
   });
 
-  test("migrates legacy plaintext S3 object via forceWrite without a second GET", async () => {
+  test("migrates legacy plaintext S3 object via expected check", async () => {
     getSyncWithDefault.mockResolvedValue({ ...s3Config });
     getS3Object.mockResolvedValue(gistFileContent({ legacy: true }, 50));
 
     const result = await syncData(SETTING_KEY, { legacy: false });
 
     expect(result).toEqual({ value: { legacy: true }, isNew: true });
-    expect(getS3Object).toHaveBeenCalledTimes(1);
+    expect(getS3Object).toHaveBeenCalledTimes(2);
     expect(putS3Object).toHaveBeenCalledTimes(1);
     expect(JSON.parse(putS3Object.mock.calls[0][2]).value).toMatch(/^cipher:/);
   });
@@ -1044,14 +1048,17 @@ describe("S3 sync", () => {
     expect(putS3Object).not.toHaveBeenCalled();
   });
 
-  test("rotates encryption passphrase for all four S3 datasets using forceWrite", async () => {
+  test("rotates encryption passphrase for existing S3 datasets", async () => {
     const nowSpy = jest.spyOn(Date, "now").mockReturnValue(9999);
     try {
       getSyncWithDefault.mockResolvedValue({ ...s3Config });
-      getSettingWithDefault.mockResolvedValue({ setting: true });
-      getRulesWithDefault.mockResolvedValue([]);
-      getWordsWithDefault.mockResolvedValue({});
-      getS3Object.mockResolvedValue(null);
+      getS3Object.mockImplementation(async (_config, key) =>
+        encryptedGistFileContent(
+          key === TERMINOLOGY_SYNC_KEY ? { formatVersion: 1, tables: [] } : {},
+          100,
+          key
+        )
+      );
       putS3Object.mockResolvedValue();
 
       await changeSyncEncryptKey({
@@ -1059,17 +1066,17 @@ describe("S3 sync", () => {
         newEncryptKey: NEW_SYNC_ENCRYPT_KEY,
       });
 
-      // 4 次预读校验 + 4 次 forceWrite 回写（回写阶段不再额外 GET）。
-      expect(getS3Object).toHaveBeenCalledTimes(4);
-      expect(putS3Object).toHaveBeenCalledTimes(8);
-      const lastConfig = putS3Object.mock.calls[7][0];
+      // 4 次预读校验 + 4 次 expected 校验（读+写）。
+      expect(getS3Object).toHaveBeenCalledTimes(8);
+      expect(putS3Object).toHaveBeenCalledTimes(4);
+      const lastConfig = putS3Object.mock.calls[3][0];
       expect(lastConfig.bucket).toBe("my-bucket");
       expect(lastConfig.prefix).toBe("backups/kiss");
       expect(lastConfig.forcePathStyle).toBe(true);
-      expect(putS3Object.mock.calls[7][1]).toBe("kiss-terminology_v1.json");
+      expect(putS3Object.mock.calls[3][1]).toBe("kiss-terminology_v1.json");
       expect(putSync).toHaveBeenLastCalledWith(
         { syncEncryptKey: NEW_SYNC_ENCRYPT_KEY },
-        { preserveDestination: true }
+        { preserveDestination: true, expectedDestinationRevision: 0 }
       );
     } finally {
       nowSpy.mockRestore();

@@ -1,69 +1,171 @@
-import { KV_SETTING_KEY, KV_RULES_KEY, KV_WORDS_KEY } from "../config";
 import {
-  getSettingWithDefault,
-  getRulesWithDefault,
-  getWordsWithDefault,
-  setSetting,
-  setRules,
-  setWords,
-  putSync,
-  storage,
-} from "./storage";
-import { forceSyncDataWithEncryptKey, syncSettingAndRules } from "./sync";
-import { syncTerminology } from "./terminologySync";
+  CURRENT_SETTINGS_VERSION,
+  getSettingVersion,
+  OPT_SYNCTYPE_GIST,
+  OPT_SYNCTYPE_S3,
+  OPT_SYNCTYPE_WEBDAV,
+  OPT_SYNCTYPE_WORKER,
+  STOKEY_SETTING,
+  STOKEY_RULES,
+  STOKEY_WORDS,
+} from "../config";
+import { getSyncWithDefault, putSync, storage } from "./storage";
+import { encryptSyncValue } from "./syncCrypto";
 import {
-  TERMINOLOGY_SYNC_KEY,
+  advanceSyncRevision,
+  decryptSyncData,
+  isSyncConfigIncomplete,
+  syncByType,
+} from "./sync";
+import { SYNC_DATA_KEYS, SYNC_DATA_TYPES, canSyncDataset } from "./syncScope";
+import {
   exportTerminologyDataset,
-  applyTerminologyDataset,
+  validateTerminologyDataset,
 } from "./terminologyStorage";
+
+const localKeys = {
+  setting: STOKEY_SETTING,
+  rules: STOKEY_RULES,
+  words: STOKEY_WORDS,
+};
+
+// Worker only exposes a read-or-create POST. Never probe an unselected or
+// previously unsynced dataset: even an empty placeholder would create a backup.
+function workerTypes(config) {
+  const known = SYNC_DATA_TYPES.filter(
+    (type) => config.syncMeta?.[SYNC_DATA_KEYS[type]]?.syncAt
+  );
+  if (
+    !known.length ||
+    known.some((type) => !canSyncDataset(config, SYNC_DATA_KEYS[type]))
+  ) {
+    throw new Error("sync_worker_rotation_scope");
+  }
+  return known;
+}
 
 export const changeSyncEncryptKey = async ({
   oldEncryptKey,
   newEncryptKey,
 }) => {
-  // Validate all four datasets before applying any remote changes locally.
-  const readOptions = {
-    syncEncryptKey: oldEncryptKey,
-    forceRemoteRead: true,
-    persistMeta: false,
-    applyRemote: false,
+  const config = await getSyncWithDefault();
+  const {
+    syncType,
+    syncKey,
+    syncUrl,
+    syncUser,
+    s3Bucket,
+    s3Region,
+    s3Prefix,
+    s3ForcePathStyle,
+    destinationRevision = 0,
+  } = config;
+  if (
+    ![
+      OPT_SYNCTYPE_GIST,
+      OPT_SYNCTYPE_S3,
+      OPT_SYNCTYPE_WEBDAV,
+      OPT_SYNCTYPE_WORKER,
+    ].includes(syncType) ||
+    !newEncryptKey ||
+    isSyncConfigIncomplete({ ...config, syncEncryptKey: oldEncryptKey })
+  ) {
+    throw new Error("sync setting is incomplete");
+  }
+  const worker = syncType === OPT_SYNCTYPE_WORKER;
+  const types = worker ? workerTypes(config) : SYNC_DATA_TYPES;
+  const args = {
+    syncKey,
+    syncUrl,
+    syncUser,
+    s3Bucket,
+    s3Region,
+    s3Prefix,
+    s3ForcePathStyle,
+    destinationRevision,
+    canRequest: async () => {
+      const current = await getSyncWithDefault();
+      if (
+        (current.destinationRevision || 0) !== destinationRevision ||
+        current.syncEncryptKey !== config.syncEncryptKey ||
+        (worker &&
+          types.some((type) => !canSyncDataset(current, SYNC_DATA_KEYS[type])))
+      ) {
+        throw new Error(
+          "Sync configuration changed during passphrase rotation"
+        );
+      }
+      // Discovery may have resolved a previously unspecified Gist ID.
+      if (syncType === OPT_SYNCTYPE_GIST && !args.syncUrl)
+        args.syncUrl = current.syncUrl;
+      return true;
+    },
   };
-  const synced = await syncSettingAndRules(readOptions);
-  const terminology = await syncTerminology(readOptions);
-
-  if (terminology?.isNew)
-    await storage.withTransaction((transaction) =>
-      applyTerminologyDataset(terminology.value, transaction)
-    );
-  if (synced.setting?.isNew) await setSetting(synced.setting.value);
-  if (synced.rules?.isNew) await setRules(synced.rules.value);
-  if (synced.words?.isNew) await setWords(synced.words.value);
-
-  await forceSyncDataWithEncryptKey(
-    KV_SETTING_KEY,
-    await getSettingWithDefault(),
-    newEncryptKey
-  );
-  await forceSyncDataWithEncryptKey(
-    KV_RULES_KEY,
-    await getRulesWithDefault(),
-    newEncryptKey
-  );
-  await forceSyncDataWithEncryptKey(
-    KV_WORDS_KEY,
-    await getWordsWithDefault(),
-    newEncryptKey
-  );
-
-  await forceSyncDataWithEncryptKey(
-    TERMINOLOGY_SYNC_KEY,
-    await exportTerminologyDataset(),
-    newEncryptKey
-  );
-
-  // Keep the current destination and only switch keys after the last upload.
+  const pending = [];
+  // Validate every existing file before writing any. File transports only
+  // rewrap the remote bytes, preserving the original content edit time.
+  for (const type of types) {
+    const key = SYNC_DATA_KEYS[type];
+    const request = { key, updateAt: 0 };
+    if (worker) {
+      const local =
+        type === "terminology"
+          ? await storage.withTransaction(exportTerminologyDataset)
+          : (await storage.readSyncSnapshot(localKeys[type])).value;
+      request.value = await encryptSyncValue(
+        JSON.stringify(local),
+        oldEncryptKey
+      );
+    }
+    const remote = await syncByType(syncType, request, args, {
+      readOnly: !worker,
+    });
+    if (remote === null && !worker) continue;
+    if (
+      remote?.key !== key ||
+      !Number.isSafeInteger(remote.updateAt) ||
+      remote.updateAt < 0
+    ) {
+      throw new Error("Invalid sync data");
+    }
+    // A previous attempt may have written some files before the connection
+    // failed. A retry using the same two passwords can finish the remaining files.
+    let data;
+    let alreadyRotated = false;
+    try {
+      ({ data } = await decryptSyncData(remote, oldEncryptKey));
+    } catch {
+      ({ data } = await decryptSyncData(remote, newEncryptKey));
+      alreadyRotated = true;
+    }
+    const parsed = JSON.parse(data.value);
+    if (type === "terminology") validateTerminologyDataset(parsed);
+    if (
+      type === "setting" &&
+      getSettingVersion(parsed) > CURRENT_SETTINGS_VERSION
+    )
+      throw new Error(
+        "Settings were written by a newer client; update before syncing"
+      );
+    if (alreadyRotated) continue;
+    pending.push({
+      remote,
+      data: await advanceSyncRevision(data, remote.updateAt, newEncryptKey),
+    });
+  }
+  for (const { remote, data } of pending) {
+    const written = await syncByType(syncType, data, args, {
+      expected: remote,
+    });
+    if (written?.value !== data.value)
+      throw new Error("Cloud data changed during passphrase rotation");
+  }
+  await args.canRequest();
   await putSync(
     { syncEncryptKey: newEncryptKey },
-    { preserveDestination: true }
+    {
+      preserveDestination: true,
+      expectedDestinationRevision: destinationRevision,
+    }
   );
 };

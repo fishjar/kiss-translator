@@ -445,22 +445,33 @@ async function stageEdit(
       updateAt: meta.updateAt || 0,
     };
   value = await stage(key, value, false, { userEdit: true });
-  let updateAt = meta.updateAt || 0;
-  if (syncKey) {
-    updateAt = Math.max(timestamp, updateAt + 1);
-    await transaction.updateSyncState(() => ({
+  const updateAt = syncKey
+    ? await recordSyncEdit(transaction, syncKey, timestamp)
+    : 0;
+  return { value: cloneStorageValue(value), changed: true, updateAt };
+}
+
+/** Multi-key datasets such as terminology share one revision per local edit. */
+export async function recordSyncEdit(
+  transaction,
+  syncKey,
+  timestamp = Date.now()
+) {
+  const sync = await transaction.updateSyncState((current) => {
+    const meta = current.syncMeta?.[syncKey] || {};
+    return {
       ...current,
       syncMeta: {
         ...current.syncMeta,
         [syncKey]: {
           ...meta,
-          updateAt,
+          updateAt: Math.max(timestamp, (meta.updateAt || 0) + 1),
           ...(meta.firstAttemptAt ? { pendingUpload: true } : {}),
         },
       },
-    }));
-  }
-  return { value: cloneStorageValue(value), changed: true, updateAt };
+    };
+  });
+  return sync.syncMeta[syncKey].updateAt;
 }
 
 /** Keep an edit and its timestamp in the same ordered write operation. */
@@ -484,19 +495,20 @@ export function saveEdit(
   );
 }
 
+/** Local backups and cloud sync must use the same defaults and migrations. */
+export async function readSyncValue(transaction, storageKey) {
+  const rawValue = await transaction.getObj(storageKey);
+  if (storageKey === STOKEY_SETTING) return normalizeStoredSetting(rawValue);
+  if (storageKey === STOKEY_RULES) return rawValue || DEFAULT_RULES;
+  if (storageKey === STOKEY_WORDS) return rawValue || {};
+  return rawValue;
+}
+
 /** Read business data and sync settings within the page's write boundary. */
 export function readSyncSnapshot(storageKey) {
   return withTransaction(async (transaction) => {
-    const rawValue = await transaction.getObj(storageKey);
+    const value = await readSyncValue(transaction, storageKey);
     const syncConfig = (await transaction.getObj(STOKEY_SYNC)) || DEFAULT_SYNC;
-    const value =
-      storageKey === STOKEY_SETTING
-        ? normalizeStoredSetting(rawValue)
-        : storageKey === STOKEY_RULES
-          ? rawValue || DEFAULT_RULES
-          : storageKey === STOKEY_WORDS
-            ? rawValue || {}
-            : rawValue;
     return { value, syncConfig };
   });
 }

@@ -7,6 +7,8 @@ import { APP_NAME, APP_VERSION } from "./app";
 
 // --- 云端同步时的 JSON 数据文件名 (包含主版本号做兼容性隔离) ---
 export const KV_RULES_KEY = `kiss-rules_v${APP_VERSION[0]}.json`; // 同步的自定义规则文件名
+export const TERMINOLOGY_SYNC_KEY = "kiss-terminology_v1.json";
+export const TERMINOLOGY_INDEX = "kiss_terminology_index_v1";
 export const KV_WORDS_KEY = "kiss-words.json"; // 同步的生词本文件名
 export const KV_RULES_SHARE_KEY = `kiss-rules-share_v${APP_VERSION[0]}.json`; // 共享/订阅规则文件名
 export const KV_SETTING_KEY = `kiss-setting_v${APP_VERSION[0]}.json`; // 同步的全局设置文件名

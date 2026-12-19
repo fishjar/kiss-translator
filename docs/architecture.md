@@ -182,6 +182,8 @@ YouTube 字幕模块横跨页面上下文与扩展隔离环境，支持原生字
   - `src/libs/ruleEditor*.js`：可视化元素选择器，所有编辑在草稿态完成，保存后才落盘并触发同步。
 - **存储协调与多端同步**：
   - `src/libs/storage.js` / `storageCoordination.js` / `storageSyncController.js`：统一封装扩展存储与状态一致性协调。
-  - `src/libs/sync.js` & `src/libs/syncCrypto.js`：支持通过 `KISS-Worker` 或 WebDAV 进行全量配置同步与可选端到端加密。
+  - `src/libs/syncScope.js` 管理本机同步范围。自动同步和「立即同步」共用选择，默认包含设置、规则和生词本，术语表需主动勾选。取消勾选后保留本地和云端数据。
+  - `src/libs/sync.js` 和 `src/libs/syncCrypto.js` 负责通过 KISS-Worker、WebDAV 或 GitHub Gist 分类别加密同步。每类独立记录时间戳，首次同步优先采用已有云端数据，后续按修改时间整类覆盖。
+  - 修改口令时提升云端文件的 `updateAt`，并在加密封装中用可选的 `contentUpdatedAt` 保留原始内容修改时间。覆盖已有文件前先验证当前口令，其他设备换用新口令后仍按内容修改时间处理离线编辑。
 - **诊断与隐私保护**：
   - `src/libs/diagnostics/`：统一日志采集与导出，`privacy.js` 负责对敏感凭据与令牌进行脱敏处理。

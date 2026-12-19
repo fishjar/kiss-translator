@@ -10,7 +10,7 @@ import {
 } from "../../config";
 import SyncSetting from "./SyncSetting";
 import { kissLog } from "../../libs/log";
-import { syncSettingAndRules } from "../../libs/sync";
+import { syncSelectedData } from "../../libs/sync";
 import { changeSyncEncryptKey } from "../../libs/syncKeyRotation";
 import SettingsSearchTarget from "./SettingsSearchTarget";
 import { getSettingsSearchPrerequisite } from "./search";
@@ -20,6 +20,8 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let mockInitialSyncType = OPT_SYNCTYPE_WORKER;
 let mockInitialSyncConfig = {};
 const mockUpdateSync = jest.fn();
+const mockReloadSync = jest.fn();
+const mockConfirm = jest.fn();
 const mockAlertSuccess = jest.fn();
 const mockAlertError = jest.fn();
 
@@ -45,7 +47,7 @@ jest.mock("../../hooks/Sync", () => {
         setSync((current) => ({ ...current, ...patch }));
       };
 
-      return { sync, updateSync };
+      return { sync, updateSync, reloadSync: mockReloadSync };
     },
   };
 });
@@ -58,15 +60,19 @@ jest.mock("../../hooks/Alert", () => ({
 }));
 
 jest.mock("../../hooks/Confirm", () => ({
-  useConfirm: () => jest.fn(async () => true),
+  useConfirm: () => mockConfirm,
 }));
 
 jest.mock("../../hooks/Setting", () => ({
   useSetting: () => ({ reloadSetting: jest.fn() }),
 }));
 
+jest.mock("../../libs/overviewBackup", () => ({
+  readBackupSummary: async () => ({ rules: 1, words: 3, terminology: 2 }),
+}));
+
 jest.mock("../../libs/sync", () => ({
-  syncSettingAndRules: jest.fn(),
+  syncSelectedData: jest.fn(),
 }));
 
 jest.mock("../../libs/syncKeyRotation", () => ({
@@ -126,6 +132,7 @@ function pressKey(element, key) {
 describe("SyncSetting automatic sync", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockConfirm.mockResolvedValue(true);
   });
 
   test("defaults old configurations to enabled and saves the switch as a boolean", async () => {
@@ -144,6 +151,63 @@ describe("SyncSetting automatic sync", () => {
     view.unmount();
   });
 
+  test("defaults to three groups, requires confirmation for terminology and permits an empty local selection", async () => {
+    const view = renderSyncSetting(OPT_SYNCTYPE_GIST, "", {
+      syncKey: "fixture",
+      syncEncryptKey: "fixture",
+    });
+    const group = (key) =>
+      view.container.querySelector(`input[name="sync-${key}"]`);
+    try {
+      expect(group("setting").checked).toBe(true);
+      expect(group("rules").checked).toBe(true);
+      expect(group("words").checked).toBe(true);
+      expect(group("terminology").checked).toBe(false);
+      expect(group("all").getAttribute("aria-checked")).toBe("mixed");
+      mockConfirm.mockResolvedValueOnce(false);
+      await act(async () => group("terminology").click());
+      expect(mockUpdateSync).not.toHaveBeenCalled();
+      await act(async () => group("all").click());
+      expect(mockUpdateSync).toHaveBeenLastCalledWith({
+        syncDataTypes: ["setting", "rules", "words", "terminology"],
+      });
+      expect(group("terminology").checked).toBe(true);
+      await act(async () => group("all").click());
+      expect(mockUpdateSync).toHaveBeenLastCalledWith({ syncDataTypes: [] });
+      const syncButton = [...view.container.querySelectorAll("button")].find(
+        (button) => button.textContent.trim() === "sync_now"
+      );
+      expect(syncButton.disabled).toBe(true);
+      await act(async () => group("words").click());
+      expect(mockUpdateSync).toHaveBeenLastCalledWith({
+        syncDataTypes: ["words"],
+      });
+      expect(syncButton.disabled).toBe(false);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  test("warns before resuming a previously synchronized category", async () => {
+    const { KV_WORDS_KEY } = require("../../config");
+    const view = renderSyncSetting(OPT_SYNCTYPE_GIST, "", {
+      syncDataTypes: [],
+      syncMeta: { [KV_WORDS_KEY]: { syncAt: 1234 } },
+    });
+    try {
+      mockConfirm.mockResolvedValueOnce(false);
+      await act(async () =>
+        view.container.querySelector('[name="sync-words"]').click()
+      );
+      expect(mockConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "sync_scope_enable_warning" })
+      );
+      expect(mockUpdateSync).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
+  });
+
   test.each([false, true])(
     "manual sync remains available when automatic sync is off (failure: %s)",
     async (fails) => {
@@ -160,19 +224,15 @@ describe("SyncSetting automatic sync", () => {
       );
       expect(button.disabled).toBe(false);
       if (fails) {
-        syncSettingAndRules.mockRejectedValueOnce(new Error("network failed"));
+        syncSelectedData.mockRejectedValueOnce(new Error("network failed"));
       } else {
-        syncSettingAndRules.mockResolvedValueOnce({});
+        syncSelectedData.mockResolvedValueOnce({});
       }
       await act(async () => button.click());
-      expect(syncSettingAndRules).toHaveBeenCalledWith();
-      if (fails) {
-        expect(mockAlertError).toHaveBeenCalledWith(
-          "sync_failed: network failed"
-        );
-      } else {
-        expect(mockAlertSuccess).toHaveBeenCalledWith("sync_success");
-      }
+      expect(syncSelectedData).toHaveBeenCalledWith();
+      expect(fails ? mockAlertError : mockAlertSuccess).toHaveBeenCalledWith(
+        fails ? "sync_failed: network failed" : "sync_success"
+      );
       expect(button.disabled).toBe(false);
       view.unmount();
     }
@@ -285,7 +345,7 @@ describe("SyncSetting method selection", () => {
     view.unmount();
   });
 
-  test("only saves the new passphrase after a successful remote change", async () => {
+  test("reloads the saved passphrase after successful rotation without a second write", async () => {
     const oldEncryptKey = "previous";
     const newEncryptKey = "replacement";
     const view = renderSyncSetting(OPT_SYNCTYPE_GIST, "", {
@@ -316,9 +376,8 @@ describe("SyncSetting method selection", () => {
 
       changeSyncEncryptKey.mockResolvedValueOnce();
       await act(async () => save.click());
-      expect(mockUpdateSync).toHaveBeenCalledWith({
-        syncEncryptKey: newEncryptKey,
-      });
+      expect(mockReloadSync).toHaveBeenCalledTimes(1);
+      expect(mockUpdateSync).not.toHaveBeenCalled();
     } finally {
       view.unmount();
     }
