@@ -239,6 +239,8 @@ function FavAccordion({
                           speechLang={fromLang}
                           toLang={toLang}
                           apiSetting={aiDictApiSetting}
+                          source={source}
+                          canFavorite={isWord}
                         />
                       )}
                     </Box>
