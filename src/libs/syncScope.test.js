@@ -53,6 +53,20 @@ const table = {
 };
 const sentKeys = () => apiSyncData.mock.calls.map(([, , data]) => data.key);
 
+// A restored dataset with pending edits first checks the Worker at revision
+// zero. Count the subsequent write separately so duplicate uploads still fail.
+function expectRestoreUploads(...keys) {
+  const requests = apiSyncData.mock.calls.map(([, , data]) => data);
+  expect(requests).toHaveLength(keys.length * 2);
+  return keys.map((key, index) => {
+    expect(requests[index * 2]).toMatchObject({ key, updateAt: 0 });
+    const upload = requests[index * 2 + 1];
+    expect(upload.key).toBe(key);
+    expect(upload.updateAt).toBeGreaterThan(0);
+    return upload;
+  });
+}
+
 beforeEach(async () => {
   localStorage.clear();
   await storage.setObj(STOKEY_SYNC, {
@@ -152,11 +166,15 @@ test("restore queues changed selected datasets and rechecks the scope before upl
   await putSync({ syncDataTypes: ["rules", "terminology"] });
   expect(sentKeys()).toEqual([]);
   await flushRestores();
-  expect(sentKeys()).toEqual([KV_RULES_KEY, TERMINOLOGY_SYNC_KEY]);
-  expect(apiSyncData.mock.calls[1][2].value).toContain("a,edited");
+  const [, terminology] = expectRestoreUploads(
+    KV_RULES_KEY,
+    TERMINOLOGY_SYNC_KEY
+  );
+  expect(terminology.value).toContain("a,edited");
+  apiSyncData.mockClear();
   await restoreOverviewBackup(backup, types);
   await flushRestores();
-  expect(sentKeys()).toEqual([KV_RULES_KEY, TERMINOLOGY_SYNC_KEY]);
+  expect(sentKeys()).toEqual([]);
 });
 
 test("restores while disabled, excluded or only changing local preferences never queue uploads", async () => {
@@ -205,8 +223,8 @@ test("manual sync consumes the scheduled vocabulary restore", async () => {
   await restoreOverviewBackup(backup, ["words"]);
   await syncSelectedData();
   await flushRestores();
-  expect(sentKeys()).toEqual([KV_WORDS_KEY]);
-  expect(apiSyncData.mock.calls[0][2].value).toContain("saved");
+  const [words] = expectRestoreUploads(KV_WORDS_KEY);
+  expect(words.value).toContain("saved");
 });
 
 test("manual sync reports an interrupted download after another tab deselects the category", async () => {
