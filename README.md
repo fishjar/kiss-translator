@@ -8,7 +8,11 @@
 
 一个简约、开源的 [双语对照翻译扩展 & 油猴脚本](https://github.com/fishjar/kiss-translator)。
 
-[kiss-translator.webm](https://github.com/fishjar/kiss-translator/assets/1157624/f7ba8a5c-e4a8-4d5a-823a-5c5c67a0a47f)
+<a href="https://www.bilibili.com/video/BV17rUhzxESo">
+  <img src="docs/images/bilibili-tutorial.jpg" width="640" alt="在 B 站观看简约翻译功能介绍与使用教程（2 分 24 秒）" />
+</a>
+
+[简约翻译功能介绍与使用教程（B 站，02:24）](https://www.bilibili.com/video/BV17rUhzxESo)
 
 ## 感谢以下赞助商对本项目的支持
 
