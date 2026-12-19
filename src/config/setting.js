@@ -210,6 +210,7 @@ export const DEFAULT_SUBTITLE_SETTING = {
   throttleTrans: 30, // 节流延迟：两次翻译请求的最小时间间隔 (毫秒)
   // fromLang: "en",
   toLang: "zh-CN", // 字幕译文的目标语言
+  toLang2: "", // 第二目标语言，用于字幕源语言与主目标语言相同时自动互译
   autoTranslate: true, // 是否在获取并解析视频字幕后立即启动翻译
   asrApiSlug: "-", // YouTube 音频识别服务，默认不启用
   youtubeShortsSubtitlePanelWidth: 520,

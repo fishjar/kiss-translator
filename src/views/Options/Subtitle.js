@@ -549,6 +549,7 @@ export default function SubtitleSetting() {
     preTrans = 90,
     throttleTrans = 30,
     toLang,
+    toLang2 = "",
     autoTranslate = true,
     isBilingual,
     displayOrder = "original-first",
@@ -1429,6 +1430,26 @@ export default function SubtitleSetting() {
                 label={i18n("to_lang")}
                 onChange={handleChange}
               >
+                {OPT_LANGS_TO.map(([lang, name]) => (
+                  <MenuItem key={lang} value={lang}>
+                    {name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+            {/* 第二目标语言：当视频字幕语言等于主目标语言时自动切换为此语言 */}
+            <Grid item xs={12} sm={12} md={6} lg={6}>
+              <TextField
+                fullWidth
+                select
+                size="small"
+                name="toLang2"
+                value={toLang2}
+                label={i18n("to_lang2")}
+                helperText={i18n("to_lang2_helper")}
+                onChange={handleChange}
+              >
+                <MenuItem value="">{i18n("disable")}</MenuItem>
                 {OPT_LANGS_TO.map(([lang, name]) => (
                   <MenuItem key={lang} value={lang}>
                     {name}
