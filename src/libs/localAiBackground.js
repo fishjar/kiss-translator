@@ -1,6 +1,7 @@
 /* global chrome */
 import { providerHostBusy } from "../providers/hostLease";
 import { ensureOffscreenDocument } from "../providers/offscreenDocument";
+import { packBinaryValue, unpackBinaryValue } from "../localAi/runtime/rpc";
 const CHANNEL = "kiss-ai-runtime-rpc";
 let creating;
 let closing;
@@ -150,6 +151,16 @@ export async function localAiRequest(request, hooks = {}) {
       envelope.response.error?.message || "Local AI inference failed"
     );
   return envelope.response.result;
+}
+
+/**
+ * content script → background 的消息边界入口。
+ * 扩展消息通道使用 JSON 序列化，会破坏二进制载荷，因此在此编解码后再交给本地运行时。
+ */
+export async function localAiRequestFromMessage(request) {
+  const decoded = await unpackBinaryValue(request);
+  const result = await localAiRequest(decoded);
+  return packBinaryValue(result);
 }
 
 export function cancelLocalAiRequest(

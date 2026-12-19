@@ -1,9 +1,11 @@
 import {
   localAiRequest,
+  localAiRequestFromMessage,
   cancelLocalAiRequest,
   localAiSettings,
   localAiHost,
 } from "./localAiBackground";
+import { packBinaryValue, unpackBinaryValue } from "../localAi/runtime/rpc";
 import { acquireProviderHost } from "../providers/hostLease";
 
 describe("local AI settings bridge", () => {
@@ -143,6 +145,62 @@ describe("localAiBackground", () => {
       reason: "REQUEST_CANCELLED: 测试取消",
     });
     expect(channel.closed).toBe(true);
+  });
+
+  test("localAiRequestFromMessage 在扩展消息边界编解码二进制载荷", async () => {
+    const original = global.BroadcastChannel;
+    global.BroadcastChannel = class BoundaryMockChannel {
+      constructor(name) {
+        this.name = name;
+        this.onmessage = null;
+      }
+      postMessage(data) {
+        if (data?.kind === "ping") {
+          queueMicrotask(() =>
+            this.onmessage?.({ data: { kind: "pong", id: data.id } })
+          );
+        } else if (data?.kind === "request") {
+          expect(data.request.payload.audio).toBeInstanceOf(Float32Array);
+          queueMicrotask(() =>
+            this.onmessage?.({
+              data: {
+                kind: "response",
+                response: {
+                  id: data.request.id,
+                  ok: true,
+                  result: {
+                    audio: new Float32Array([0.5, -0.25]),
+                    sampleRate: 24000,
+                  },
+                },
+              },
+            })
+          );
+        }
+      }
+      close() {}
+    };
+    try {
+      const packedRequest = await packBinaryValue({
+        id: "boundary-tts",
+        service: "tts",
+        method: "synthesize",
+        payload: { audio: new Float32Array([0.1, 0.2]) },
+      });
+      const wireRequest = JSON.parse(JSON.stringify(packedRequest));
+      const packedResult = await localAiRequestFromMessage(wireRequest);
+      const wireResult = JSON.parse(JSON.stringify(packedResult));
+      expect(wireResult.audio).toMatchObject({
+        __kissBin: "view",
+        ctor: "Float32Array",
+      });
+      const result = await unpackBinaryValue(wireResult);
+      expect(result.audio).toBeInstanceOf(Float32Array);
+      expect(Array.from(result.audio)).toEqual([0.5, -0.25]);
+      expect(result.sampleRate).toBe(24000);
+    } finally {
+      global.BroadcastChannel = original;
+    }
   });
 
   test("localAiRequest 超时后向运行时发送 cancel 消息", async () => {

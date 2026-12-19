@@ -740,14 +740,15 @@ const messageHandlers = {
     ? {}
     : (() => {
         const {
-          localAiRequest,
+          localAiRequestFromMessage,
           cancelLocalAiRequest,
           localAiSettings,
           localAiHost,
         } = require("./libs/localAiBackground");
         return {
-          [MSG_LOCAL_AI_RPC]: (request) => localAiRequest(request),
-          [MSG_LOCAL_AI_CANCEL]: ({ id }) => cancelLocalAiRequest(id),
+          [MSG_LOCAL_AI_RPC]: (request) => localAiRequestFromMessage(request),
+          [MSG_LOCAL_AI_CANCEL]: ({ id, reason }) =>
+            cancelLocalAiRequest(id, reason),
           [MSG_LOCAL_AI_SETTINGS]: (args) => localAiSettings(args),
           [MSG_LOCAL_AI_HOST]: (args) => localAiHost(args),
         };

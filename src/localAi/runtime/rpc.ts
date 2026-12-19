@@ -127,3 +127,137 @@ export function nextRpcId(prefix = "rpc"): string {
   seq = (seq + 1) % 1_000_000_000;
   return `${prefix}-${Date.now()}-${seq}`;
 }
+
+// chrome.runtime.sendMessage 使用 JSON 序列化，会破坏 ArrayBuffer / TypedArray / Blob；
+// 在 content script 与 Service Worker 之间传递 RPC 请求/结果前，先打包为带标记的普通对象。
+const BINARY_TAG = "__kissBin";
+type BinaryTagKind = "ab" | "view" | "blob";
+
+interface PackedBinaryValue {
+  __kissBin: BinaryTagKind;
+  data: string;
+  ctor?: string;
+  type?: string;
+}
+
+type TypedArrayConstructor = {
+  new (buffer: ArrayBufferLike): ArrayBufferView;
+  BYTES_PER_ELEMENT: number;
+};
+
+// 显式白名单，避免解码时用任意字符串访问 globalThis[ctor]。
+const TYPED_ARRAY_CTORS: Record<string, TypedArrayConstructor> = {
+  Float32Array,
+  Float64Array,
+  Int8Array,
+  Uint8Array,
+  Uint8ClampedArray,
+  Int16Array,
+  Uint16Array,
+  Int32Array,
+  Uint32Array,
+  BigInt64Array,
+  BigUint64Array,
+};
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const CHUNK_SIZE = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK_SIZE));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(data: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function decodePackedBinary(record: Record<string, unknown>): unknown {
+  const bytes = base64ToBytes(record.data as string);
+  switch (record[BINARY_TAG]) {
+    case "ab":
+      return bytes.buffer;
+    case "blob":
+      return new Blob([bytes], {
+        type: typeof record.type === "string" ? record.type : "",
+      });
+    case "view": {
+      const ctorName = typeof record.ctor === "string" ? record.ctor : "";
+      if (ctorName === "DataView") return new DataView(bytes.buffer);
+      const Ctor = TYPED_ARRAY_CTORS[ctorName];
+      return Ctor ? new Ctor(bytes.buffer) : bytes;
+    }
+    default:
+      return record;
+  }
+}
+
+export async function packBinaryValue(value: unknown): Promise<unknown> {
+  if (value === null || typeof value !== "object") return value;
+  if (value instanceof ArrayBuffer) {
+    return {
+      __kissBin: "ab",
+      data: bytesToBase64(new Uint8Array(value)),
+    } satisfies PackedBinaryValue;
+  }
+  if (ArrayBuffer.isView(value)) {
+    const bytes = new Uint8Array(
+      value.buffer,
+      value.byteOffset,
+      value.byteLength
+    );
+    return {
+      __kissBin: "view",
+      ctor: value.constructor.name,
+      data: bytesToBase64(bytes),
+    } satisfies PackedBinaryValue;
+  }
+  if (typeof Blob !== "undefined" && value instanceof Blob) {
+    return {
+      __kissBin: "blob",
+      type: value.type,
+      data: bytesToBase64(new Uint8Array(await value.arrayBuffer())),
+    } satisfies PackedBinaryValue;
+  }
+  if (Array.isArray(value)) {
+    const packed = new Array(value.length);
+    for (let i = 0; i < value.length; i++) {
+      packed[i] = await packBinaryValue(value[i]);
+    }
+    return packed;
+  }
+  if (Object.prototype.toString.call(value) !== "[object Object]") return value;
+  const packed: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    packed[key] = await packBinaryValue(item);
+  }
+  return packed;
+}
+
+export async function unpackBinaryValue(value: unknown): Promise<unknown> {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      value[i] = await unpackBinaryValue(value[i]);
+    }
+    return value;
+  }
+  if (Object.prototype.toString.call(value) !== "[object Object]") return value;
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record[BINARY_TAG] === "string" &&
+    typeof record.data === "string"
+  ) {
+    return decodePackedBinary(record);
+  }
+  for (const key of Object.keys(record)) {
+    record[key] = await unpackBinaryValue(record[key]);
+  }
+  return record;
+}

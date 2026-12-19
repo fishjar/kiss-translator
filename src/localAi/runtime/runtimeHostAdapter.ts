@@ -1,7 +1,10 @@
+import { browser } from "../../libs/browser";
 import { isExtensionContext, type ModelRecord } from "../core/types";
 import {
   KISS_AI_RPC_CHANNEL,
   nextRpcId,
+  packBinaryValue,
+  unpackBinaryValue,
   type AiRpcProgress,
   type AiRpcRequest,
   type AiRpcResponse,
@@ -70,9 +73,16 @@ const ALL_AI_SERVICES: AiRpcService[] = [
   "tts",
 ];
 
+/** RPC 通道最小契约：BroadcastChannel 与后台消息中继通道都实现它。 */
+export interface RpcChannel {
+  onmessage: ((event: { data: RpcChannelEnvelope }) => void) | null;
+  postMessage(message: RpcChannelEnvelope): void;
+  close(): void;
+}
+
 export interface ChromiumOffscreenHostOptions {
   defaultTimeoutMs?: number;
-  channelFactory?: (name: string) => BroadcastChannel;
+  channelFactory?: (name: string) => RpcChannel;
   ensureOffscreenFn?: () => Promise<void>;
   closeOffscreenFn?: () => Promise<void>;
 }
@@ -86,7 +96,7 @@ export interface ChromiumOffscreenHostOptions {
  * - 宿主重建后，新发起的请求自动通过 ensure() 恢复执行。
  */
 export class ChromiumOffscreenHost implements RuntimeHostAdapter {
-  private channel: BroadcastChannel | null = null;
+  private channel: RpcChannel | null = null;
   private pending = new Map<string, PendingRpc>();
   private importWaiters = new Map<string, PendingImportWaiter>();
   private pingWaiters = new Map<
@@ -100,14 +110,13 @@ export class ChromiumOffscreenHost implements RuntimeHostAdapter {
   private closing: Promise<void> | null = null;
   private closeConfirmation: (() => void) | null = null;
   private readonly defaultTimeoutMs: number;
-  private readonly channelFactory: (name: string) => BroadcastChannel;
+  private readonly channelFactory: (name: string) => RpcChannel;
   private readonly customEnsureFn?: () => Promise<void>;
   private readonly customCloseFn?: () => Promise<void>;
 
   constructor(options: ChromiumOffscreenHostOptions = {}) {
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? 120_000;
-    this.channelFactory =
-      options.channelFactory ?? ((name) => new BroadcastChannel(name));
+    this.channelFactory = options.channelFactory ?? openBroadcastChannel;
     this.customEnsureFn = options.ensureOffscreenFn;
     this.customCloseFn = options.closeOffscreenFn;
   }
@@ -128,10 +137,10 @@ export class ChromiumOffscreenHost implements RuntimeHostAdapter {
     }
   }
 
-  private getChannel(): BroadcastChannel {
+  private getChannel(): RpcChannel {
     if (!this.channel) {
       const ch = this.channelFactory(KISS_AI_RPC_CHANNEL);
-      ch.onmessage = (e: MessageEvent<RpcChannelEnvelope>) => {
+      ch.onmessage = (e) => {
         this.handleEnvelope(e.data);
       };
       this.channel = ch;
@@ -881,10 +890,176 @@ export class InPageRuntimeHost implements RuntimeHostAdapter {
   }
 }
 
+function openBroadcastChannel(name: string): RpcChannel {
+  const channel = new BroadcastChannel(name);
+  let handler: RpcChannel["onmessage"] = null;
+  channel.onmessage = (event) => handler?.(event);
+  return {
+    get onmessage() {
+      return handler;
+    },
+    set onmessage(next) {
+      handler = next;
+    },
+    postMessage: (message) => channel.postMessage(message),
+    close: () => channel.close(),
+  };
+}
+
+function sendWithPolyfill(message: {
+  action: string;
+  args?: unknown;
+}): Promise<unknown> | undefined {
+  if (!browser || typeof browser !== "object" || !("runtime" in browser)) {
+    return undefined;
+  }
+  const runtime = browser.runtime;
+  if (
+    !runtime ||
+    typeof runtime !== "object" ||
+    !("sendMessage" in runtime) ||
+    typeof runtime.sendMessage !== "function"
+  ) {
+    return undefined;
+  }
+  return runtime.sendMessage(message);
+}
+
+async function sendBackgroundMessage(message: {
+  action: string;
+  args?: unknown;
+}): Promise<unknown> {
+  // Firefox content script 的 chrome.* 不保证返回 Promise，优先走 webextension-polyfill。
+  return sendWithPolyfill(message) ?? chrome.runtime.sendMessage(message);
+}
+
+function hasOffscreenDocumentApi(): boolean {
+  const offscreen = (
+    globalThis.chrome as
+      | { offscreen?: { createDocument?: unknown } }
+      | undefined
+  )?.offscreen;
+  return Boolean(offscreen?.createDocument);
+}
+
+async function closeBackgroundHost(): Promise<void> {
+  await sendBackgroundMessage({
+    action: "local_ai_host",
+    args: { action: "close" },
+  });
+}
+
+/**
+ * 普通网页 content script 无法创建 offscreen 文档，且 BroadcastChannel 按网页源分区，
+ * 与扩展源 offscreen.html 无法互通。这里把 RPC 信封经后台 Service Worker 中继，
+ * 由后台直接与 offscreen 文档通过扩展源 BroadcastChannel 通信。
+ */
+function createBackgroundRelayChannel(): RpcChannel {
+  const channel: RpcChannel = {
+    onmessage: null,
+    close() {},
+    postMessage(envelope) {
+      if (!envelope || typeof envelope !== "object") return;
+      switch (envelope.kind) {
+        case "ping": {
+          // 后台负责按需创建 offscreen 文档；成功后回 pong。
+          void sendBackgroundMessage({
+            action: "local_ai_host",
+            args: { action: "ensure" },
+          })
+            .then(() => {
+              channel.onmessage?.({
+                data: { kind: "pong", id: envelope.id },
+              });
+            })
+            .catch(() => {
+              // 保持 BroadcastChannel 语义：不回 pong，由 ensure() 的超时与重试兜底。
+            });
+          break;
+        }
+        case "cancel": {
+          void sendBackgroundMessage({
+            action: "local_ai_cancel",
+            args: { id: envelope.id, reason: envelope.reason },
+          }).catch(() => {
+            // 取消通知尽力而为，发送失败不影响本地 pending 已结算。
+          });
+          break;
+        }
+        case "request": {
+          const request = envelope.request;
+          void (async () => {
+            try {
+              const args = await packBinaryValue(request);
+              const result = await sendBackgroundMessage({
+                action: "local_ai_rpc",
+                args,
+              });
+              channel.onmessage?.({
+                data: {
+                  kind: "response",
+                  response: {
+                    id: request.id,
+                    ok: true,
+                    result: await unpackBinaryValue(result),
+                  },
+                },
+              });
+            } catch (err) {
+              const raw = err instanceof Error ? err.message : String(err);
+              // 后台 localAiRequest 只回传 message 字符串，尝试还原其中的错误码前缀。
+              const matched = /^([A-Z_]+):\s*(.*)$/.exec(raw);
+              channel.onmessage?.({
+                data: {
+                  kind: "response",
+                  response: {
+                    id: request.id,
+                    ok: false,
+                    error: {
+                      code: matched?.[1] || "INFERENCE_FAILED",
+                      message: matched?.[2] || raw,
+                    },
+                  },
+                },
+              });
+            }
+          })();
+          break;
+        }
+        default:
+          break;
+      }
+    },
+  };
+  return channel;
+}
+
+function isExtensionPageSelf(): boolean {
+  try {
+    const loc = globalThis.location;
+    if (!loc) return false;
+    const runtime = (
+      globalThis.chrome as
+        | { runtime?: { getURL?: (path: string) => string } }
+        | undefined
+    )?.runtime;
+    if (typeof runtime?.getURL === "function") {
+      return (
+        typeof loc.href === "string" && loc.href.startsWith(runtime.getURL(""))
+      );
+    }
+    return (
+      loc.protocol === "chrome-extension:" || loc.protocol === "moz-extension:"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isOffscreenDocumentSelf(): boolean {
   try {
     return (
-      typeof globalThis.location !== "undefined" &&
+      isExtensionPageSelf() &&
       globalThis.location.pathname.endsWith("/offscreen.html")
     );
   } catch {
@@ -892,15 +1067,32 @@ function isOffscreenDocumentSelf(): boolean {
   }
 }
 
-export const runtimeHost: RuntimeHostAdapter =
-  isExtensionContext && !isOffscreenDocumentSelf()
-    ? typeof chrome !== "undefined" && Boolean((chrome as any).offscreen?.createDocument)
-      ? new ChromiumOffscreenHost()
-      : new ChromiumOffscreenHost({
-          // Firefox MV2 loads the same RPC host in its persistent background page.
-          ensureOffscreenFn: async () => {},
-          closeOffscreenFn: async () => {},
-        })
-    : new InPageRuntimeHost();
+function createExtensionRuntimeHost(): RuntimeHostAdapter {
+  if (!isExtensionContext || isOffscreenDocumentSelf()) {
+    return new InPageRuntimeHost();
+  }
+  if (hasOffscreenDocumentApi()) {
+    return new ChromiumOffscreenHost();
+  }
+  if (isExtensionPageSelf()) {
+    // Firefox MV2 后台页与 offscreen.ts 同页运行，直接共享扩展源 BroadcastChannel。
+    return new ChromiumOffscreenHost({
+      ensureOffscreenFn: async () => {},
+      closeOffscreenFn: async () => {},
+    });
+  }
+  return new ChromiumOffscreenHost({
+    channelFactory: () => createBackgroundRelayChannel(),
+    ensureOffscreenFn: async () => {
+      await sendBackgroundMessage({
+        action: "local_ai_host",
+        args: { action: "ensure" },
+      });
+    },
+    closeOffscreenFn: closeBackgroundHost,
+  });
+}
+
+export const runtimeHost: RuntimeHostAdapter = createExtensionRuntimeHost();
 
 (globalThis as any).__kissRuntimeHost = runtimeHost;
