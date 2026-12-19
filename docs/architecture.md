@@ -8,7 +8,7 @@
 
 ## 1. 多端运行拓扑
 
-本项目共用核心 React UI 与翻译调度逻辑，通过 `REACT_APP_CLIENT` 与 `config-overrides.js` 编译为三类运行形态：
+本项目共用核心 React UI 与翻译调度逻辑，通过 `REACT_APP_CLIENT` 与 [config-overrides.js](../config-overrides.js) 编译为扩展、油猴脚本和 Web 三类运行形态。下图以扩展为主，各平台的后台入口见下表。
 
 ```mermaid
 flowchart LR
@@ -26,27 +26,27 @@ flowchart LR
     subgraph ExtPages["扩展页面"]
         Popup["popup.js"]
         Options["options.js"]
-        FileUI["fileTranslate.js"]
+    end
+    FileUI["Web 文件翻译页<br/>fileTranslate.js"]
+
+    subgraph BG["扩展后台"]
+        Router["background.js<br/>Chrome / Edge · MV3 Service Worker<br/>Firefox 标准版 · MV2 后台页<br/>Firefox Lite / Thunderbird · MV2 后台脚本"]
     end
 
-    subgraph BG["后台服务（MV3 Service Worker）"]
-        SW["background.js<br/>消息路由 / 网络代理 / 插件宿主 / 缓存"]
-    end
-
-    subgraph Offscreen["端侧 AI 运行时（Offscreen Document）"]
-        OS["src/localAi/offscreen.ts"]
+    subgraph LocalAI["端侧 AI（仅 Chrome / Edge / Firefox 标准版）"]
+        OS["src/localAi/offscreen.ts<br/>Chromium · Offscreen Document<br/>Firefox · 与 background.js 共用后台页"]
         Workers["Dedicated Web Workers<br/>LLM / VLM / OCR / ASR / TTS / Doc / JEV"]
     end
 
     DOM <--> CS
     InjSub <--> CS
     InjShadow <--> CS
-    CS <--> SW
+    CS <--> Router
     FileUI <--> FB
-    FB <--> SW
-    Popup <--> SW
-    Options <--> SW
-    SW <--> OS
+    FB <--> Router
+    Popup <--> Router
+    Options <--> Router
+    Router <--> OS
     OS <--> Workers
 ```
 
@@ -54,9 +54,20 @@ flowchart LR
 
 | 形态 | 主入口 | 网络与权限机制 | 能力范围 |
 | :--- | :--- | :--- | :--- |
-| **浏览器扩展（Chrome/Edge/Firefox/Thunderbird）** | `src/background.js`、`src/content.js`、`src/popup.js`、`src/options.js`、`src/fileTranslate.js` | MV3 Service Worker + `webextension-polyfill` | 全量能力：网页/输入/划词/独立窗、接口插件、Local AI、文件翻译、YouTube 字幕与 ASR |
+| **浏览器扩展（Chrome/Edge/Firefox/Thunderbird）** | `src/background.js`、`src/content.js`、`src/popup.js`、`src/options.js` | 通过 `webextension-polyfill` 调用扩展 API，后台形态见下表 | 后台负责消息路由、网络代理与缓存。接口插件、文件翻译与 Local AI 等能力因平台和版本而异 |
 | **油猴脚本（桌面 / iOS Safari）** | `src/userscript.js` + `src/libs/gm.js` | `GM_xmlhttpRequest`（受脚本管理器跨域弹窗约束） | 核心网页翻译、划词与规则同步；不含 Local AI、接口插件与文件翻译 |
-| **Web / 首页与在线设置页** | `src/index.js`、`src/homepage/` | 浏览器标准 `fetch` | 项目首页、油猴在线设置页与文件翻译前端（需配合扩展桥接或云端服务） |
+| **Web / 首页与在线设置页** | `src/index.js`、`src/homepage/`、`src/fileTranslate.js` | 浏览器标准 `fetch` | 项目首页、油猴在线设置页与文件翻译前端（需配合扩展桥接或云端服务） |
+
+### 扩展后台对照
+
+排查后台重启或资源驻留时，先核对[构建脚本](../src/scripts/build-task.mjs)输出的 `build/<目标>/manifest.json`。例如，Firefox Lite 的后台入口以 `build/firefox-lite/manifest.json` 为准。
+
+| 平台 | Manifest 来源 | 最终后台入口 | 构建差异 |
+| :--- | :--- | :--- | :--- |
+| Chromium（Chrome / Edge，含 Lite） | [manifest.json](../public/manifest.json) | MV3 模块型 Service Worker，`background.service_worker` 为 `background.js` | Edge 复制对应的 Chrome 构建。Lite 保留 Service Worker，不打包 Local AI |
+| Firefox 标准版 | [manifest.firefox.json](../public/manifest.firefox.json) | MV2 后台页，`background.page` 为 `local-ai-background.html` | 构建生成该页面，同时加载 `offscreen.js` 和 `background.js` |
+| Firefox Lite | [manifest.firefox.json](../public/manifest.firefox.json) | MV2 后台脚本，`background.scripts` 为 `["background.js"]` | `--lite` 用脚本列表替换后台页，不打包 Local AI |
+| Thunderbird | [manifest.thunderbird.json](../public/manifest.thunderbird.json) | MV2 后台脚本，`background.scripts` 为 `["background.js"]` | 直接使用平台清单中的脚本列表，不打包 Local AI |
 
 ---
 
@@ -116,7 +127,8 @@ flowchart LR
 
 - **双构建衔接**：`config-overrides.js` 将 `runtimeManager` 别名映射至 `src/localAi/runtime/runtimeManager.webpack.js`，实际推理产物由 `vite.config.local-ai.ts` 构建到 `.local-ai-build/`，并通过 `src/scripts/local-ai-cache.mjs` 做增量缓存。
 - **关键源码入口**：
-  - 模型目录与下载管理：`src/localAi/core/catalog.ts`、`downloadManager.ts`、`modelManager.ts`、`opfs.ts`
+  - 模型管理：扩展 UI 通过 `src/localAi/core/modelManager.ts` 的 `sharedModelManager` 发送 RPC。推理端的 `RuntimeManager` 直接从 `core/localModelManager.ts` 加载本地实现，避免反向引入 `runtimeHostAdapter.ts`。
+  - 模型目录与下载存储：`src/localAi/core/catalog.ts`、`downloadManager.ts`、`opfs.ts`
   - 硬件后端与内存调度：`src/localAi/core/deviceManager.ts`、`backendScheduler.ts`、`modelMemory.ts`
   - 推理结果缓存：`src/localAi/core/inferenceCache.ts`（缓存文本与结构化结果，不缓存二进制音视频/图片）
 
@@ -170,6 +182,8 @@ YouTube 字幕模块横跨页面上下文与扩展隔离环境，支持原生字
   - `src/libs/ruleEditor*.js`：可视化元素选择器，所有编辑在草稿态完成，保存后才落盘并触发同步。
 - **存储协调与多端同步**：
   - `src/libs/storage.js` / `storageCoordination.js` / `storageSyncController.js`：统一封装扩展存储与状态一致性协调。
-  - `src/libs/sync.js` & `src/libs/syncCrypto.js`：支持通过 `KISS-Worker` 或 WebDAV 进行全量配置同步与可选端到端加密。
+  - `src/libs/syncScope.js` 管理本机同步范围。自动同步和「立即同步」共用选择，默认包含设置、规则和生词本，术语表需主动勾选。取消勾选后保留本地和云端数据。
+  - `src/libs/sync.js` 和 `src/libs/syncCrypto.js` 负责通过 KISS-Worker、WebDAV 或 GitHub Gist 分类别加密同步。每类独立记录时间戳，首次同步优先采用已有云端数据，后续按修改时间整类覆盖。
+  - 修改口令时提升云端文件的 `updateAt`，并在加密封装中用可选的 `contentUpdatedAt` 保留原始内容修改时间。覆盖已有文件前先验证当前口令，其他设备换用新口令后仍按内容修改时间处理离线编辑。
 - **诊断与隐私保护**：
   - `src/libs/diagnostics/`：统一日志采集与导出，`privacy.js` 负责对敏感凭据与令牌进行脱敏处理。

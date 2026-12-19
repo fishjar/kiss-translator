@@ -41,4 +41,20 @@ describe("content entry", () => {
     expect(commonLoaded).toBe(false);
     expect(globalThis.__KISS_CONTEXT__).toBeUndefined();
   });
+
+  test("skips Steam internal CEF documents without loading dependencies", () => {
+    let commonLoaded = false;
+    jest.isolateModules(() => {
+      jest.doMock("./libs/steamClient", () => ({
+        isSteamInternalDocument: jest.fn(() => true),
+      }));
+      jest.doMock("./common", () => {
+        commonLoaded = true;
+        return { run: jest.fn() };
+      });
+      expect(() => require("./content")).not.toThrow();
+    });
+    expect(commonLoaded).toBe(false);
+    expect(globalThis.__KISS_CONTEXT__).toBeUndefined();
+  });
 });

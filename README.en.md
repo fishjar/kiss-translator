@@ -65,7 +65,7 @@ A simple, open-source [bilingual translation extension & userscript](https://git
 
 - **Smart & custom rules**: Automatically scans page content; visual element picker with draft editing, undo/redo, and highlighted translation range previews; rule subscriptions, sharing, and personal specialized glossaries.
 - **Settings & testing suites**: Global search in settings, prompt template management, service connectivity testing, glossary tests, and subtitle segmentation debugger.
-- **Multi-device sync**: Full configuration sync across devices via [KISS-Worker](https://github.com/fishjar/kiss-worker) (deployable on Cloudflare Workers or Docker), standard WebDAV, or GitHub Gist, with optional encrypted sync.
+- **Multi-device sync**: Full configuration sync across devices via [KISS-Worker](https://github.com/fishjar/kiss-worker) (deployable on Cloudflare Workers or Docker), standard WebDAV, GitHub Gist, or S3-compatible object storage (such as AWS S3, Cloudflare R2, or MinIO), with optional encrypted sync.
 - **Default shortcuts** (additional extension commands such as screenshot translation, translation-only mode, and opening full settings can be bound in your browser's extension shortcuts page):
   - `Alt+Q`: Toggle webpage translation (extension global default)
   - `Alt+D`: Open standalone translation window (extension global default)

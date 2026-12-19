@@ -52,7 +52,7 @@ This repository uses a two-branch workflow:
    pnpm check:pr
    ```
 
-   `pnpm check:pr` runs Prettier formatting, icon generation tests, and `CI=true` production builds for Web, iOS userscript, rules JSON, and Chrome extension (warnings are treated as errors under `CI=true`).
+   `pnpm check:pr` first checks direct imports in the file translation web client (`pnpm test:file-translation-imports`). It then runs Prettier formatting, icon generation tests, and `CI=true` production builds for Web, iOS userscript, rules JSON, and Chrome extension (warnings are treated as errors under `CI=true`).
 
    Also run the unit tests relevant to your changes (Jest via `CI=true pnpm test --watch=false <path>`, Vitest via `pnpm test:local-ai`, or Node tests such as `pnpm test:build`). See [docs/DEVELOPER.md](docs/DEVELOPER.md) for the full test matrix.
 

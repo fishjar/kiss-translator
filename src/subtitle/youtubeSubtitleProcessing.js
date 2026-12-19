@@ -308,12 +308,62 @@ export function isQualityPoor(
   return longLinesCount / lines.length > percentageThreshold;
 }
 
+// 声音说明也可能按词拆开。对没有闭合的括号只向前查看一行（默认 15 个词），避免反复扫描整条轨道。
+function findInlineBracketEnd(events, start, timeout) {
+  const closers = [];
+  const parts = [];
+  for (let i = start; i < events.length && i < start + 15; i++) {
+    if (i > start && events[i].start - events[i - 1].end > timeout) break;
+    const text = events[i].text || "";
+    for (let pos = 0; pos < text.length; pos++) {
+      const bracket = text[pos];
+      if (bracket === "(" || bracket === "[") {
+        closers.push(bracket === "(" ? ")" : "]");
+        continue;
+      }
+      if (bracket !== ")" && bracket !== "]") continue;
+      if (closers.pop() !== bracket) return -1;
+      if (closers.length) continue;
+
+      const next = events[i + 1];
+      let suffix = text.slice(pos + 1);
+      if (!suffix.trim() && next && next.start - events[i].end <= timeout) {
+        suffix = ` ${next.text || ""}`;
+      }
+      if (/^\s*[:：]/.test(suffix)) return -1; // [A]: 是说话人标记。
+      parts.push(text.slice(0, pos));
+      const content = parts.join(" ").slice(1).trim();
+      // 没有冒号时只把句首形式视作新说话人；如 [A] and [B] 中的小写续文仍接在上一句。
+      if (
+        bracket === "]" &&
+        /^(?:\p{Nd}+\p{L}?|\p{Lu})$/u.test(content) &&
+        /^\s+(?:(?:[\p{Quotation_Mark}…¿¡]|\.{3})\s*)*(?!\p{Lowercase})[\p{L}\p{Nd}]/u.test(
+          suffix
+        )
+      ) {
+        return -1;
+      }
+      // 加号也常出现在声音说明中。用 0 代表每个变量或数值，只接受由这些操作数组成的简单算式。
+      const operands = content
+        .replace(/\p{Nd}+(?:[.,]\p{Nd}+)?/gu, "0")
+        .replace(/0?[a-zA-Z\p{Script=Greek}]/gu, "0");
+      const isMath =
+        /(?!\+)\p{Sm}/u.test(content) ||
+        /^[+-]?0(?:\s*[-+*/^]\s*[+-]?0)*$/.test(operands);
+      return isMath ? i : -1;
+    }
+    parts.push(text);
+  }
+  return -1;
+}
+
 /**
  * 核心断句分行状态机算法，主要用于英文和欧系空格分隔语系。
  *
  * @param {object} [param0={}] 参数对象。
  * @param {Array<object>} param0.flatEvents 展平后的字幕事件流。
  * @param {boolean} [param0.usePause=false] 是否启用弱暂停和逻辑连词辅助断行。
+ * @param {boolean} [param0.usePauseWords=true] 是否按英文连词断行，仅在 usePause 时生效。
  * @param {number} [param0.timeout=1000] 单词间静音间隔断行阈值，单位毫秒。
  * @param {number} [param0.maxWords=15] 单行最大单词数。
  * @param {number} [param0.maxDurationMs=10000] 单行最大持续时间，单位毫秒。
@@ -322,6 +372,7 @@ export function isQualityPoor(
 export function processSubtitles({
   flatEvents,
   usePause = false,
+  usePauseWords = true,
   timeout = 1000,
   maxWords = 15,
   maxDurationMs = 10000,
@@ -384,14 +435,12 @@ export function processSubtitles({
   let currentBuffer = [];
   let bufferWordCount = 0;
   let bufferLength = 0;
+  let inlineBracketEnd = -1;
 
   const flushBuffer = () => {
     if (currentBuffer.length > 0) {
       sentences.push({
-        text: currentBuffer
-          .map((s) => s.text)
-          .join(" ")
-          .trim(),
+        text: currentBuffer.map((s) => s.text).join(" "),
         start: currentBuffer[0].start,
         end: currentBuffer[currentBuffer.length - 1].end,
       });
@@ -401,9 +450,14 @@ export function processSubtitles({
     bufferLength = 0;
   };
 
-  flatEvents.forEach((segment) => {
+  flatEvents.forEach((segment, index) => {
     if (!segment.text) return;
 
+    let startsWithSign = segment.text.startsWith("♪");
+    if (index > inlineBracketEnd && /^[[(]/.test(segment.text)) {
+      inlineBracketEnd = findInlineBracketEnd(flatEvents, index, timeout);
+      startsWithSign = inlineBracketEnd < 0;
+    }
     const lastSegment = currentBuffer[currentBuffer.length - 1];
 
     if (lastSegment) {
@@ -416,32 +470,62 @@ export function processSubtitles({
         bufferLength + 1 + segment.text.length > maxChars;
       const isWordLimitExceeded =
         (usePause || isPauseOfSentence) && bufferWordCount >= maxWords;
-      const startsWithSign = /^[[(♪]/.test(segment.text);
+      // 语音识别的对齐词可能带前导空格（如 " but"），仅匹配时去掉，不改原文。
       const startsWithPauseWord =
         usePause &&
-        groupedPauseWords["1"].has(segment.text.toLowerCase().split(" ")[0]) &&
+        usePauseWords &&
+        groupedPauseWords["1"].has(
+          segment.text.trimStart().toLowerCase().split(/\s+/)[0]
+        ) &&
         currentBuffer.length > 1;
+      // 二次切分时避免产生 start === end 的字幕：
+      // 零时长的词（句中或句末）在上一行放得下时（不超字符数、词数、时长，也没有静音间隔）并入上一行，
+      // 不再按连词等条件断开；放不下就照常断行，由它开始下一行。
+      // 当前行还没有有效时长（只含零时长的词）时不断开，让它并入下一个有时长的词。
+      const isZeroDuration = segment.end <= segment.start;
+      const fitsPreviousLine =
+        !isTimeout &&
+        !isDurationExceeded &&
+        !isLengthExceeded &&
+        !isWordLimitExceeded;
+      const hasNoValidInterval = lastSegment.end <= currentBuffer[0].start;
+      const keepsZeroDurationAttached =
+        usePause &&
+        ((isZeroDuration && fitsPreviousLine) || hasNoValidInterval);
 
       if (
-        isEndOfSentence ||
-        isTimeout ||
-        isDurationExceeded ||
-        isLengthExceeded ||
-        isWordLimitExceeded ||
-        startsWithSign ||
-        startsWithPauseWord
+        !keepsZeroDurationAttached &&
+        (isEndOfSentence ||
+          isTimeout ||
+          isDurationExceeded ||
+          isLengthExceeded ||
+          isWordLimitExceeded ||
+          startsWithSign ||
+          startsWithPauseWord)
       ) {
         flushBuffer();
       }
     }
 
     currentBuffer.push(segment);
-    bufferWordCount += segment.text.split(/\s+/).length;
+    bufferWordCount += segment.text.trim().split(/\s+/).filter(Boolean).length;
     bufferLength += segment.text.length + (currentBuffer.length > 1 ? 1 : 0);
   });
 
   flushBuffer();
 
+  if (usePause && sentences.length >= 2) {
+    const tail = sentences[sentences.length - 1];
+    const previous = sentences[sentences.length - 2];
+    if (tail.end <= tail.start && previous.end > previous.start) {
+      // 末尾没有下一行可接收零时长的词。允许上一行超出字数上限，保留其原有时间范围。
+      previous.text += ` ${tail.text}`;
+      sentences.pop();
+    }
+  }
+  for (const sentence of sentences) {
+    sentence.text = sentence.text.trim();
+  }
   return sentences;
 }
 
@@ -517,17 +601,37 @@ export function formatSubtitles(
     return subtitles;
   }
 
-  let subtitles = processSubtitles({
-    flatEvents,
-    maxChars: longSentenceThreshold,
-  });
+  // 首轮不限制字符数：若在此处按 longSentenceThreshold 硬截断，
+  // 超长句会在任意词后被切开，下面按连词和词数的二次切分将永远不会触发。
+  // 多个事件组成的超长句，字符上限由二次切分的 maxChars 保证。
+  let subtitles = processSubtitles({ flatEvents });
 
   const result = [];
+  let cursor = 0;
   for (const sub of subtitles) {
+    // 只含空白的事件不改变 trim 后的文本，跳过它们，避免被算进本句。
+    while (cursor < flatEvents.length && !flatEvents[cursor].text?.trim()) {
+      cursor++;
+    }
+    // 首轮句子由 flatEvents 中连续的非空事件按顺序组成，这里按顺序取回，
+    // 避免按时间区间筛选时漏掉零时长事件或重复收录时间重叠的事件。
+    // 文本逐个累加（与 flushBuffer 的 join(" ") 等价），长度够了才比较，避免每次重新拼接。
+    // 句中只含空白的事件参与文本比对，但不交给二次切分，否则会切出空行。
+    const subEvents = [];
+    let joined = "";
+    let joinedCount = 0;
+    while (
+      cursor < flatEvents.length &&
+      !(joined.length >= sub.text.length && joined.trim() === sub.text)
+    ) {
+      const event = flatEvents[cursor++];
+      if (event.text) {
+        joined = joinedCount++ ? `${joined} ${event.text}` : event.text;
+        if (event.text.trim()) subEvents.push(event);
+      }
+    }
+
     if (sub.text.length > longSentenceThreshold) {
-      const subEvents = flatEvents.filter(
-        (e) => e.start >= sub.start && e.start < sub.end
-      );
       if (subEvents.length > 1) {
         logger
           .child("subtitle")
@@ -538,6 +642,8 @@ export function formatSubtitles(
         const reProcessed = processSubtitles({
           flatEvents: subEvents,
           usePause: true,
+          // 连词词库只有英文，其他空格分隔语言只按词数和字符数切分。
+          usePauseWords: !lang || lang.toLowerCase().startsWith("en"),
           maxChars: longSentenceThreshold,
         });
         result.push(...reProcessed);

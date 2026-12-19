@@ -4,6 +4,7 @@ import {
   translateTxt,
   generateStandaloneHtml,
   escapeHtmlText,
+  renderInlineHtml,
   synthesizeTranslatedImage,
   layoutImageText,
 } from "./fileTranslate";
@@ -829,5 +830,97 @@ describe("Markdown file translation", () => {
 
     // 确认第二次翻译时，原始输入 mockBook.filesMap['toc.ncx'] 依然是原初英文
     expect(fflate.strFromU8(mockBook.filesMap["toc.ncx"])).toBe(originalNcxStr);
+  });
+});
+
+describe("renderInlineHtml", () => {
+  test("preserves emphasis and math syntax inside inline code and math spans", () => {
+    expect(
+      renderInlineHtml(
+        "Call `my_var_name` and `__init__` with `a*b*c` and `$1+$2`"
+      )
+    ).toBe(
+      'Call <code class="kt-md-inline-code">my_var_name</code> and <code class="kt-md-inline-code">__init__</code> with <code class="kt-md-inline-code">a*b*c</code> and <code class="kt-md-inline-code">$1+$2</code>'
+    );
+    expect(renderInlineHtml("Sum $a_i + b_j$ here")).toBe(
+      'Sum <span class="kt-md-math">a_i + b_j</span> here'
+    );
+  });
+
+  test("preserves underscores in link href and image src while formatting link labels", () => {
+    expect(
+      renderInlineHtml(
+        "[**bold** and `foo_bar`](https://example.com/foo_bar_baz)"
+      )
+    ).toBe(
+      '<a href="https://example.com/foo_bar_baz" target="_blank" rel="noopener noreferrer"><strong>bold</strong> and <code class="kt-md-inline-code">foo_bar</code></a>'
+    );
+    expect(renderInlineHtml("![my_pic](https://example.com/img_1_2.png)")).toBe(
+      '<img src="https://example.com/img_1_2.png" alt="my_pic" style="max-width:100%; border-radius:4px;" />'
+    );
+  });
+
+  test("escapes quotes in attributes and ignores unsafe link schemes", () => {
+    const imgHtml = renderInlineHtml(
+      '![a"b](https://example.com/x"onerror="1)'
+    );
+    expect(imgHtml).toContain('alt="a&quot;b"');
+    expect(imgHtml).toContain(
+      'src="https://example.com/x&quot;onerror=&quot;1"'
+    );
+    const jsLink = renderInlineHtml("[click](javascript:alert(1))");
+    expect(jsLink).not.toContain("<a ");
+    expect(jsLink).toContain("click");
+    const ctrlJsLink = renderInlineHtml("[click](\x01javascript:alert(1))");
+    expect(ctrlJsLink).not.toContain("<a ");
+    expect(ctrlJsLink).toContain("click");
+    const dataImg = renderInlineHtml(
+      "![dot](data:image/png;base64,iVBORw0KGgo=)"
+    );
+    expect(dataImg).toBe(
+      '<img src="data:image/png;base64,iVBORw0KGgo=" alt="dot" style="max-width:100%; border-radius:4px;" />'
+    );
+  });
+
+  test("restores raw text for code or math inside image alt and link URLs", () => {
+    expect(renderInlineHtml("![use `foo`](https://example.com/a.png)")).toBe(
+      '<img src="https://example.com/a.png" alt="use `foo`" style="max-width:100%; border-radius:4px;" />'
+    );
+    expect(renderInlineHtml("[doc](https://example.com/$a/$b)")).toBe(
+      '<a href="https://example.com/$a/$b" target="_blank" rel="noopener noreferrer">doc</a>'
+    );
+  });
+
+  test("renders multiple links on one line without corrupting target=_blank", () => {
+    expect(
+      renderInlineHtml(
+        "[first](https://example.com/a) and [second](https://example.com/b)"
+      )
+    ).toBe(
+      '<a href="https://example.com/a" target="_blank" rel="noopener noreferrer">first</a> and <a href="https://example.com/b" target="_blank" rel="noopener noreferrer">second</a>'
+    );
+  });
+
+  test("keeps separate links when their URLs contain dollar signs", () => {
+    expect(
+      renderInlineHtml(
+        "[a](https://example.com/$foo) [b](https://example.com/$bar)"
+      )
+    ).toBe(
+      '<a href="https://example.com/$foo" target="_blank" rel="noopener noreferrer">a</a> <a href="https://example.com/$bar" target="_blank" rel="noopener noreferrer">b</a>'
+    );
+    expect(
+      renderInlineHtml(
+        "[price $5](https://example.com/a) [price $10](https://example.com/b)"
+      )
+    ).toBe(
+      '<a href="https://example.com/a" target="_blank" rel="noopener noreferrer">price $5</a> <a href="https://example.com/b" target="_blank" rel="noopener noreferrer">price $10</a>'
+    );
+  });
+
+  test("restores backtick code spans inside inline math without leaking placeholders", () => {
+    expect(renderInlineHtml("$x + `foo`$")).toBe(
+      '<span class="kt-md-math">x + `foo`</span>'
+    );
   });
 });

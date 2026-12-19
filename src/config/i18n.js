@@ -13,6 +13,7 @@ import { SETTINGS_I18N } from "./locales/settings";
 import { ASR_I18N } from "./locales/asr";
 import { IMAGE_TRANSLATE_I18N } from "./locales/imageTranslate";
 import { RU_I18N } from "./i18n.ru";
+import { AR_I18N } from "./i18n.ar";
 
 export const UI_LANGS = [
   ["en", "English"],
@@ -23,6 +24,7 @@ export const UI_LANGS = [
   ["tr", "Türkçe"],
   ["vi", "Tiếng Việt"],
   ["ru", "Русский"],
+  ["ar", "العربية"],
 ];
 
 export const I18N = {
@@ -2115,13 +2117,14 @@ export const I18N = {
     vi: "The local sync passphrase has been cleared.",
   },
   sync_encrypt_key_change_failed: {
-    zh: `修改口令失败。请保留旧口令和新口令，检查网络后重试；如果曾有部分数据已用新口令写入云端，必要时请清空远端同步文件后重新同步。`,
-    en: `Failed to change the passphrase. Keep both the old and new passphrases, check your network, and retry. If some cloud data was already written with the new passphrase, clear the remote sync files and sync again if needed.`,
-    zh_TW: `修改密碼失敗。請保留舊密碼和新密碼，檢查網路後重試；如果已有部分資料用新密碼寫入雲端，必要時請清空遠端同步檔案後重新同步。`,
-    ja: `パスフレーズの変更に失敗しました。旧パスフレーズと新パスフレーズの両方を保管し、ネットワークを確認してから再試行してください。一部のクラウドデータが新しいパスフレーズで書き込まれている場合は、必要に応じてリモート同期ファイルを削除してから再同期してください。`,
-    ko: `암호문 변경에 실패했습니다. 기존 암호문과 새 암호문을 모두 보관하고 네트워크를 확인한 뒤 다시 시도하세요. 일부 클라우드 데이터가 이미 새 암호문으로 쓰인 경우 필요하면 원격 동기화 파일을 비운 뒤 다시 동기화하세요.`,
-    tr: `Parola değiştirme işlemi başarısız oldu. Hem eski hem de yeni parolayı saklayın, ağınızı kontrol edin ve tekrar deneyin. Yeni parola ile bulut verilerine zaten bazı veriler yazılmışsa, uzaktan senkronizasyon dosyalarını temizleyin ve gerekirse tekrar senkronize edin`,
-    vi: "Failed to change the passphrase. Keep both the old and new passphrases, check your network, and retry. If some cloud data was already written with the new passphrase, clear the remote sync files and sync again if needed.",
+    zh: "修改口令失败。请保留新旧口令，检查网络，用相同的新旧口令重试。已完成的类别会自动跳过。",
+    en: "Could not change the passphrase. Keep both passphrases, check your connection and retry with the same old and new passphrases. Completed categories will be skipped.",
+    zh_TW:
+      "修改密碼失敗。請保留新舊密碼，檢查網路後用相同的新舊密碼重試。已完成的類別將自動略過。",
+    ja: "パスフレーズを変更できませんでした。新旧両方を保管し、接続を確認して同じ新旧パスフレーズで再試行してください。完了済みのカテゴリはスキップされます。",
+    ko: "암호를 변경하지 못했습니다. 두 암호를 모두 보관하고 연결을 확인한 후 동일한 이전 암호와 새 암호로 다시 시도하세요. 완료한 범주는 건너뜁니다.",
+    tr: "Parola değiştirilemedi. İki parolayı da saklayın, bağlantınızı kontrol edin ve aynı eski ve yeni parolalarla yeniden deneyin. Tamamlanan kategoriler atlanır.",
+    vi: "Không đổi được mật khẩu. Hãy giữ cả hai mật khẩu, kiểm tra kết nối và thử lại với cùng mật khẩu cũ và mới. Các mục đã hoàn tất sẽ được bỏ qua.",
   },
   sync_now: {
     zh: `立即同步`,
@@ -3866,13 +3869,14 @@ export const I18N = {
     vi: `Quản lý API và mô hình AI`,
   },
   options_sync_description: {
-    zh: `跨设备同步配置、规则与生词本`,
-    en: `Sync settings, rules, and vocabulary across devices`,
-    zh_TW: `跨裝置同步設定、規則與生詞本`,
-    ja: `設定、ルール、単語帳を端末間で同期`,
-    ko: `기기 간 설정, 규칙 및 단어장 동기화`,
-    tr: `Ayarları, kuralları ve sözcükleri cihazlar arasında eşitleyin`,
-    vi: `Đồng bộ cài đặt, quy tắc và từ vựng giữa các thiết bị`,
+    zh: "选择跨设备同步的数据",
+    en: "Choose what to sync across devices",
+    zh_TW: "選擇跨裝置同步的資料",
+    ja: "端末間で同期するデータを選択",
+    ko: "기기 간 동기화할 데이터 선택",
+    tr: "Cihazlar arasında eşitlenecek verileri seçin",
+    vi: "Chọn dữ liệu đồng bộ giữa các thiết bị",
+    ru: "Выберите данные для синхронизации между устройствами",
   },
   options_words_description: {
     zh: `生词本与学习记录`,
@@ -6700,11 +6704,19 @@ Object.keys(I18N).forEach((key) => {
   I18N[key].ru = RU_I18N[key] ?? I18N[key].ru ?? I18N[key].en;
 });
 
+// Merge Arabic translations the same way. Keys without an Arabic string fall back to English.
+Object.keys(I18N).forEach((key) => {
+  I18N[key].ar = AR_I18N[key] ?? I18N[key].ar ?? I18N[key].en;
+});
+
 export function registerI18n(dict) {
   if (!dict) return;
   for (const [key, val] of Object.entries(dict)) {
     if (val && !val.ru) {
       val.ru = RU_I18N[key] ?? val.en;
+    }
+    if (val && !val.ar) {
+      val.ar = AR_I18N[key] ?? val.en;
     }
   }
   Object.assign(I18N, dict);

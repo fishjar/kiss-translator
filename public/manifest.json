@@ -5,7 +5,7 @@
   },
   "name": "__MSG_app_name__",
   "description": "__MSG_app_description__",
-  "version": "2.2.9",
+  "version": "2.2.10",
   "default_locale": "en",
   "author": "Gabe<yugang2002@gmail.com>",
   "homepage_url": "https://github.com/fishjar/kiss-translator",
@@ -21,6 +21,9 @@
       "matches": [
         "<all_urls>",
         "file://*/*"
+      ],
+      "exclude_matches": [
+        "https://steamloopback.host/*"
       ],
       "all_frames": true,
       "match_origin_as_fallback": true,

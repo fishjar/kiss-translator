@@ -1,4 +1,6 @@
 import Box from "@mui/material/Box";
+import Checkbox from "@mui/material/Checkbox";
+import Typography from "@mui/material/Typography";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import { useI18n } from "../../hooks/I18n";
@@ -23,10 +25,18 @@ import {
   OPT_SYNCTYPE_WORKER,
   OPT_SYNCTYPE_WEBDAV,
   OPT_SYNCTYPE_GIST,
+  OPT_SYNCTYPE_S3,
   OPT_SYNCTOKEN_PERFIX,
 } from "../../config";
-import { useRef, useState } from "react";
-import { changeSyncEncryptKey, syncSettingAndRules } from "../../libs/sync";
+import { useEffect, useRef, useState } from "react";
+import {
+  getSyncDataTypes,
+  SYNC_DATA_KEYS,
+  SYNC_DATA_TYPES,
+} from "../../libs/syncScope";
+import { readBackupSummary } from "../../libs/overviewBackup";
+import { syncSelectedData } from "../../libs/sync";
+import { changeSyncEncryptKey } from "../../libs/syncKeyRotation";
 import { useAlert } from "../../hooks/Alert";
 import { useConfirm } from "../../hooks/Confirm";
 import { useSetting } from "../../hooks/Setting";
@@ -38,6 +48,7 @@ import {
   ContentPasteIcon,
   EditIcon,
   FolderSharedRoundedIcon,
+  StorageRoundedIcon,
   SyncIcon,
   VisibilityIcon,
   VisibilityOffIcon,
@@ -56,6 +67,10 @@ const SYNC_METHOD_METADATA = {
     Icon: CloudSyncRoundedIcon,
     descriptionKey: "sync_method_worker_description",
   },
+  [OPT_SYNCTYPE_S3]: {
+    Icon: StorageRoundedIcon,
+    descriptionKey: "sync_method_s3_description",
+  },
 };
 
 /**
@@ -64,11 +79,30 @@ const SYNC_METHOD_METADATA = {
 export default function SyncSetting() {
   const i18n = useI18n();
   // 全局同步数据状态 Hook
-  const { sync, updateSync } = useSync();
+  const { sync, updateSync, reloadSync } = useSync();
   const alert = useAlert();
   const confirm = useConfirm();
   // 数据同步过程中的 Loading 状态
   const [loading, setLoading] = useState(false);
+  const [savingScope, setSavingScope] = useState(false);
+  const [counts, setCounts] = useState({});
+  const meta = sync?.syncMeta;
+  const rulesSyncAt = meta?.[SYNC_DATA_KEYS.rules]?.syncAt;
+  const wordsSyncAt = meta?.[SYNC_DATA_KEYS.words]?.syncAt;
+  const terminologySyncAt = meta?.[SYNC_DATA_KEYS.terminology]?.syncAt;
+  useEffect(() => {
+    let active = true;
+    readBackupSummary(["rules", "words", "terminology"])
+      .then((next) => {
+        if (active) setCounts(next);
+      })
+      .catch(() => {
+        if (active) setCounts({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [rulesSyncAt, wordsSyncAt, terminologySyncAt]);
   // 同步加密口令只能通过弹窗设定/修改，避免主表单直接误改导致云端密文不可读。
   const [encryptKeyDialogMode, setEncryptKeyDialogMode] = useState(null);
   const [oldEncryptKey, setOldEncryptKey] = useState("");
@@ -148,8 +182,8 @@ export default function SyncSetting() {
     e.preventDefault();
     try {
       setLoading(true);
-      await syncSettingAndRules();
-      reloadSetting();
+      const results = await syncSelectedData();
+      if (results.setting) await reloadSetting();
       alert.success(i18n("sync_success"));
     } catch (err) {
       logger.child("options").error("sync all", err);
@@ -162,20 +196,27 @@ export default function SyncSetting() {
   // 将当前同步服务的 Url、User、Key 生成一段 Base64 分享口令以支持跨设备一键同步导入
   const handleGenerateShareString = async () => {
     try {
-      const base64Config = btoa(
-        JSON.stringify({
-          syncType: syncType,
-          syncUrl: syncUrl,
-          syncUser: syncUser,
-          syncKey: syncKey,
-          syncEncryptKey: syncEncryptKey,
-        })
+      // 将非 ASCII 字符转义为 \uXXXX，避免含中文路径前缀时 btoa 抛错，同时保持纯 ASCII 分享码与旧版完全兼容。
+      const jsonString = JSON.stringify({
+        syncType: syncType,
+        syncUrl: syncUrl,
+        syncUser: syncUser,
+        syncKey: syncKey,
+        syncEncryptKey: syncEncryptKey,
+        ...(isS3Sync && {
+          s3Bucket,
+          s3Region,
+          s3Prefix,
+          s3ForcePathStyle,
+        }),
+      }).replace(
+        /[\u0080-\uffff]/g,
+        (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`
       );
+      const base64Config = btoa(jsonString);
       const shareString = `${OPT_SYNCTOKEN_PERFIX}${base64Config}`;
       await navigator.clipboard.writeText(shareString);
-      logger
-        .child("options")
-        .debug("Share string copied to clipboard", shareString);
+      logger.child("options").debug("Share string copied to clipboard");
     } catch (error) {
       logger
         .child("options")
@@ -187,7 +228,7 @@ export default function SyncSetting() {
   const handleImportFromClipboard = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      logger.child("options").debug("read_clipboard", text);
+      logger.child("options").debug("read_clipboard");
       if (text.startsWith(OPT_SYNCTOKEN_PERFIX)) {
         const base64Config = text.slice(OPT_SYNCTOKEN_PERFIX.length);
         const jsonString = atob(base64Config);
@@ -211,12 +252,27 @@ export default function SyncSetting() {
             syncUser: updatedConfig.syncUser,
             syncKey: updatedConfig.syncKey,
             syncEncryptKey: updatedConfig.syncEncryptKey || "",
+            ...(updatedConfig.syncType === OPT_SYNCTYPE_S3 && {
+              s3Bucket:
+                typeof updatedConfig.s3Bucket === "string"
+                  ? updatedConfig.s3Bucket
+                  : "",
+              s3Region:
+                typeof updatedConfig.s3Region === "string"
+                  ? updatedConfig.s3Region
+                  : "",
+              s3Prefix:
+                typeof updatedConfig.s3Prefix === "string"
+                  ? updatedConfig.s3Prefix
+                  : "",
+              s3ForcePathStyle: Boolean(updatedConfig.s3ForcePathStyle),
+            }),
           });
         } else {
           logger.child("options").warn("Invalid config structure");
         }
       } else {
-        logger.child("options").warn("Invalid share string", text);
+        logger.child("options").warn("Invalid share string");
       }
     } catch (error) {
       logger
@@ -263,19 +319,24 @@ export default function SyncSetting() {
           oldEncryptKey,
           newEncryptKey,
         });
+        // Rotation already saved the password for its verified destination.
+        await reloadSync();
+      } else {
+        await updateSync({ syncEncryptKey: newEncryptKey });
       }
-      await updateSync({ syncEncryptKey: newEncryptKey });
       setEncryptKeyDialogMode(null);
       alert.success(i18n("sync_success"));
     } catch (err) {
       logger.child("options").error("save sync encrypt key", err);
       setEncryptKeyError(
-        getSyncErrorMessage(
-          err,
-          encryptKeyDialogMode === "change"
-            ? i18n("sync_encrypt_key_change_failed")
-            : i18n("sync_failed")
-        )
+        err.message === "sync_worker_rotation_scope"
+          ? i18n("sync_worker_rotation_scope")
+          : getSyncErrorMessage(
+              err,
+              encryptKeyDialogMode === "change"
+                ? i18n("sync_encrypt_key_change_failed")
+                : i18n("sync_failed")
+            )
       );
     } finally {
       setSavingEncryptKey(false);
@@ -304,9 +365,51 @@ export default function SyncSetting() {
     syncUrl = "",
     syncUser = "",
     syncKey = "",
+    s3Bucket = "",
+    s3Region = "",
+    s3Prefix = "",
+    s3ForcePathStyle = false,
     syncEncryptKey = "",
   } = sync;
+  const selected = getSyncDataTypes(sync);
+  const allChecked = selected.length === SYNC_DATA_TYPES.length;
+  const groupLabels = {
+    setting: i18n("setting"),
+    rules: i18n("global_rule") + " + " + i18n("personal_rules"),
+    words: i18n("vocabulary_book"),
+    terminology: i18n("terminology_tables"),
+  };
+  const saveScope = async (next) => {
+    const added = next.filter((group) => !selected.includes(group));
+    if (
+      added.some(
+        (group) =>
+          group === "terminology" || meta?.[SYNC_DATA_KEYS[group]]?.syncAt
+      )
+    ) {
+      const accepted = await confirm({
+        title:
+          i18n("sync_scope") +
+          " · " +
+          added.map((group) => groupLabels[group]).join(", "),
+        message: i18n("sync_scope_enable_warning"),
+      });
+      if (!accepted) return;
+    }
+    setSavingScope(true);
+    try {
+      await updateSync({ syncDataTypes: next });
+    } catch {
+      alert.error(i18n("sync_failed"));
+    } finally {
+      setSavingScope(false);
+    }
+  };
   const isGistSync = syncType === OPT_SYNCTYPE_GIST;
+  const isS3Sync = syncType === OPT_SYNCTYPE_S3;
+  const syncKeyLabel = i18n(
+    isS3Sync ? "s3_secret_access_key" : "data_sync_key"
+  );
   const selectedSyncMethodIndex = OPT_SYNCTYPE_ALL.indexOf(syncType);
   const tabbableSyncMethodIndex =
     selectedSyncMethodIndex === -1 ? 0 : selectedSyncMethodIndex;
@@ -368,7 +471,11 @@ export default function SyncSetting() {
         {!isGistSync && (
           <TextField
             size="small"
-            label={i18n("data_sync_url")}
+            data-settings-search-id="data_sync_url"
+            label={i18n(isS3Sync ? "s3_endpoint" : "data_sync_url")}
+            placeholder={
+              isS3Sync ? "https://s3.us-east-1.amazonaws.com" : undefined
+            }
             name="syncUrl"
             value={syncUrl}
             onChange={handleChange}
@@ -382,22 +489,55 @@ export default function SyncSetting() {
           />
         )}
 
-        {/* 仅在 WebDAV 模式下显示的用户名输入框 */}
-        {syncType === OPT_SYNCTYPE_WEBDAV && (
+        {/* S3 模式下的存储桶、区域与对象路径前缀配置 */}
+        {isS3Sync && (
+          <>
+            <TextField
+              size="small"
+              label={i18n("s3_bucket")}
+              name="s3Bucket"
+              value={s3Bucket}
+              onChange={handleChange}
+            />
+            <TextField
+              size="small"
+              label={i18n("s3_region")}
+              placeholder="us-east-1"
+              name="s3Region"
+              value={s3Region}
+              onChange={handleChange}
+              helperText={i18n("s3_region_helper")}
+            />
+            <TextField
+              size="small"
+              label={i18n("s3_prefix")}
+              placeholder="kiss-translator"
+              name="s3Prefix"
+              value={s3Prefix}
+              onChange={handleChange}
+              helperText={i18n("s3_prefix_helper")}
+            />
+          </>
+        )}
+
+        {/* 仅在 WebDAV / S3 模式下显示的账户或 Access Key ID 输入框 */}
+        {(syncType === OPT_SYNCTYPE_WEBDAV || isS3Sync) && (
           <TextField
             size="small"
-            label={i18n("data_sync_user")}
+            data-settings-search-id="data_sync_user"
+            label={i18n(isS3Sync ? "s3_access_key_id" : "data_sync_user")}
             name="syncUser"
             value={syncUser}
             onChange={handleChange}
           />
         )}
 
-        {/* 云端数据访问密码或 Worker 同步密钥 */}
+        {/* 云端数据访问密码、Worker 同步密钥或 S3 Secret Access Key */}
         <TextField
           size="small"
+          data-settings-search-id="data_sync_key"
           type={showSyncKey ? "text" : "password"}
-          label={i18n("data_sync_key")}
+          label={syncKeyLabel}
           name="syncKey"
           value={syncKey}
           onChange={handleChange}
@@ -407,9 +547,9 @@ export default function SyncSetting() {
                 <IconButton
                   size="small"
                   edge="end"
-                  aria-label={`${i18n(showSyncKey ? "hide" : "show")} ${i18n(
-                    "data_sync_key"
-                  )}`}
+                  aria-label={`${i18n(
+                    showSyncKey ? "hide" : "show"
+                  )} ${syncKeyLabel}`}
                   onClick={() => setShowSyncKey((value) => !value)}
                   onMouseDown={(e) => e.preventDefault()}
                 >
@@ -419,6 +559,29 @@ export default function SyncSetting() {
             ),
           }}
         />
+
+        {isS3Sync && (
+          <Box>
+            <FormControlLabel
+              label={i18n("s3_force_path_style")}
+              control={
+                <Switch
+                  name="s3ForcePathStyle"
+                  checked={Boolean(s3ForcePathStyle)}
+                  onChange={(_, checked) =>
+                    updateSync({ s3ForcePathStyle: checked })
+                  }
+                  inputProps={{
+                    "aria-describedby": "s3-force-path-style-description",
+                  }}
+                />
+              }
+            />
+            <FormHelperText id="s3-force-path-style-description">
+              {i18n("s3_force_path_style_description")}
+            </FormHelperText>
+          </Box>
+        )}
 
         {/* 只读展示同步加密口令，实际设定/修改统一进入弹窗处理。 */}
         <Box>
@@ -480,6 +643,123 @@ export default function SyncSetting() {
           )}
         </Box>
 
+        <Box
+          component="fieldset"
+          disabled={savingScope || loading || savingEncryptKey}
+          sx={{ border: 0, m: 0, p: 0, minWidth: 0 }}
+          aria-describedby="sync-scope-description"
+        >
+          <Typography component="legend" className="kt-options-section-title">
+            {i18n("sync_scope")}
+          </Typography>
+          <FormHelperText id="sync-scope-description" sx={{ mb: 1 }}>
+            {i18n("sync_scope_description")}
+          </FormHelperText>
+          <Box
+            sx={{ border: 1, borderColor: "divider", borderRadius: 2, px: 1 }}
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              sx={{ borderBottom: 1, borderColor: "divider" }}
+            >
+              <FormControlLabel
+                sx={{ m: 0, minHeight: 44 }}
+                label={i18n("select_all")}
+                control={
+                  <Checkbox
+                    name="sync-all"
+                    checked={allChecked}
+                    indeterminate={!!selected.length && !allChecked}
+                    inputProps={{
+                      "aria-checked":
+                        selected.length && !allChecked ? "mixed" : undefined,
+                    }}
+                    onChange={(_, checked) =>
+                      saveScope(checked ? SYNC_DATA_TYPES : [])
+                    }
+                  />
+                }
+              />
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ px: 1 }}
+              >
+                {selected.length} / {SYNC_DATA_TYPES.length}
+              </Typography>
+            </Stack>
+            {SYNC_DATA_TYPES.map((group) => {
+              const syncAt = meta?.[SYNC_DATA_KEYS[group]]?.syncAt;
+              const help =
+                group === "setting"
+                  ? i18n("sync_scope_settings")
+                  : group === "terminology"
+                    ? i18n("terminology_sync_help")
+                    : "";
+              return (
+                <FormControlLabel
+                  key={group}
+                  sx={{
+                    m: 0,
+                    py: 0.75,
+                    minHeight: 44,
+                    width: "100%",
+                    alignItems: "flex-start",
+                    "& .MuiFormControlLabel-label": {
+                      flex: 1,
+                      minWidth: 0,
+                      pt: 1,
+                      overflowWrap: "anywhere",
+                    },
+                  }}
+                  control={
+                    <Checkbox
+                      name={`sync-${group}`}
+                      checked={selected.includes(group)}
+                      onChange={(_, checked) =>
+                        saveScope(
+                          SYNC_DATA_TYPES.filter((item) =>
+                            item === group ? checked : selected.includes(item)
+                          )
+                        )
+                      }
+                    />
+                  }
+                  label={
+                    <>
+                      {groupLabels[group]}
+                      {counts[group] !== undefined &&
+                        " · " + counts[group].toLocaleString()}
+                      {help && (
+                        <Typography
+                          component="span"
+                          display="block"
+                          variant="caption"
+                          color="text.secondary"
+                        >
+                          {help}
+                        </Typography>
+                      )}
+                      {!!syncAt && (
+                        <Typography
+                          component="span"
+                          display="block"
+                          variant="caption"
+                          color="text.secondary"
+                        >
+                          {i18n("sync_last_success")} ·{" "}
+                          {new Date(syncAt).toLocaleString()}
+                        </Typography>
+                      )}
+                    </>
+                  }
+                />
+              );
+            })}
+          </Box>
+        </Box>
         <Box>
           <FormControlLabel
             label={i18n("auto_sync")}
@@ -510,9 +790,18 @@ export default function SyncSetting() {
             size="small"
             variant="contained"
             disabled={
+              !selected.length ||
+              savingScope ||
+              savingEncryptKey ||
+              (syncType === OPT_SYNCTYPE_WEBDAV && !syncUser) ||
               (!isGistSync && !syncUrl) ||
               !syncKey ||
               !syncEncryptKey ||
+              (isS3Sync &&
+                (!syncUrl.trim() ||
+                  !syncUser.trim() ||
+                  !syncKey.trim() ||
+                  !s3Bucket.trim())) ||
               loading
             }
             onClick={handleSyncTest}
@@ -555,6 +844,15 @@ export default function SyncSetting() {
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ width: 360, maxWidth: "100%", pt: 1 }}>
+            {encryptKeyDialogMode === "change" && (
+              <Alert severity="info">
+                {i18n(
+                  syncType === OPT_SYNCTYPE_WORKER
+                    ? "sync_worker_rotation_scope"
+                    : "sync_rotation_scope"
+                )}
+              </Alert>
+            )}
             {encryptKeyDialogMode === "change" && (
               <TextField
                 size="small"

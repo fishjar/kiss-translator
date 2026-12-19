@@ -30,6 +30,13 @@ export const enqueueStorageSync = (key, operation) =>
   enqueue(syncQueues, key, operation);
 export const findStorageState = (key) => states.get(key);
 
+/** Wait only for operations already queued, without starting a sync. */
+export function waitForStorageOperations(keys) {
+  return Promise.all(
+    keys.flatMap((key) => [writeQueues.get(key), syncQueues.get(key)])
+  );
+}
+
 /**
  * A page owns its confirmed base and ordered, pure edit intents. Reducers may
  * run for previews and rebasing; each intent submits at most once. Persistence

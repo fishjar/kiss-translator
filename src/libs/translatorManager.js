@@ -202,7 +202,7 @@ export default class TranslatorManager {
     }
     this.#storageRevision += 1;
 
-    // 必须在 destroy 前快照：Translator.stop() 会把实例内 rule.transOpen 改成 false。
+    // Read live settings and the pre-preview state while the editor session still exists.
     const state = this.#snapshotRuntimeState();
     this.#destroyRuntimeModules();
 

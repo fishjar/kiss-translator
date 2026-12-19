@@ -1,8 +1,12 @@
+import { ICON_COLOR_PRESETS } from "../../styles/m3";
+
 // Index labels instead of mounted pages: advanced controls and other routes may
 // not exist in the DOM yet. Never include user-entered values or credentials.
 export const SETTINGS_SEARCH_KEYS = {
   diagnostics: ["diagnostics_title", "diagnostics_query", "diagnostics_export"],
   overview: [
+    "backup_import",
+    "backup_export",
     "ui_lang",
     "popup_default_view",
     "if_pre_init",
@@ -41,6 +45,7 @@ export const SETTINGS_SEARCH_KEYS = {
   ],
   appearance: [
     "settings_appearance_mode",
+    "settings_icon_color",
     "settings_textarea_grip_style",
     "settings_style_cycle",
     "settings_style_library",
@@ -235,15 +240,22 @@ export const SETTINGS_SEARCH_KEYS = {
     "terminology_match_mode",
     "terminology_import_file",
     "terminology_import_url",
-    "terminology_sync",
   ],
   prompts: ["prompt_name", "system_prompt", "user_prompt"],
   sync: [
+    "sync_scope",
     "auto_sync",
     "data_sync_type",
     "data_sync_url",
     "data_sync_user",
     "data_sync_key",
+    "s3_endpoint",
+    "s3_bucket",
+    "s3_region",
+    "s3_prefix",
+    "s3_access_key_id",
+    "s3_secret_access_key",
+    "s3_force_path_style",
     "data_sync_encrypt_key",
     "sync_now",
   ],
@@ -305,6 +317,16 @@ const OPTION_KEYS = {
     "settings_theme_dark",
     "settings_theme_system",
   ],
+  settings_icon_color: [
+    "settings_icon_saturation",
+    "settings_icon_saturation_soft",
+    "settings_icon_saturation_balanced",
+    "settings_icon_saturation_vivid",
+    ...ICON_COLOR_PRESETS.flatMap(({ id }) => [
+      `settings_icon_preset_${id}_light`,
+      `settings_icon_preset_${id}_dark`,
+    ]),
+  ],
   context_menus: [
     "hide_context_menus",
     "simple_context_menus",
@@ -330,6 +352,13 @@ const SEARCH_PREREQUISITES = {
   seg_prompt_mode: "ai_segmentation",
   data_sync_url: "data_sync_type",
   data_sync_user: "data_sync_type",
+  s3_endpoint: "data_sync_type",
+  s3_bucket: "data_sync_type",
+  s3_region: "data_sync_type",
+  s3_prefix: "data_sync_type",
+  s3_access_key_id: "data_sync_type",
+  s3_secret_access_key: "data_sync_type",
+  s3_force_path_style: "data_sync_type",
   mousehover_hold_button: "mousehover_hold_key",
   mousehover_hold_delay: "mousehover_hold_key",
   mousehover_hold_scope: "mousehover_hold_key",
@@ -380,6 +409,7 @@ const DESCRIPTION_KEYS = {
   trigger_trans_shortcut: "trigger_trans_shortcut_help",
   input_trans_start_sign: "input_trans_start_sign_help",
   touch_mode: "touch_help",
+  settings_icon_color: "settings_icon_color_desc",
   settings_textarea_grip_style: "settings_textarea_grip_style_desc",
   settings_style_cycle: "settings_style_cycle_description",
   settings_style_library: "settings_style_library_description",

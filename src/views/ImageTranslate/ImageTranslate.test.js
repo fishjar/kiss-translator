@@ -6,7 +6,7 @@
 
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { setIconColorSnapshot } from "../../styles/m3";
+import { DEFAULT_ICON_COLOR, setIconColorSnapshot } from "../../styles/m3";
 import DualActionButton from "./DualActionButton";
 import ImageTranslateContent from "./ImageTranslateContent";
 import ImageTranslateTitleBar, {
@@ -228,7 +228,7 @@ describe("DualActionButton", () => {
       });
       expect(hoverTarget.style.backgroundColor).toMatch(/#723b3b|114, 59, 59/);
     } finally {
-      act(() => setIconColorSnapshot("#90b2ba"));
+      act(() => setIconColorSnapshot(DEFAULT_ICON_COLOR));
     }
   });
 
@@ -269,7 +269,7 @@ describe("DualActionButton", () => {
         "#723b3b"
       );
     } finally {
-      act(() => setIconColorSnapshot("#90b2ba"));
+      act(() => setIconColorSnapshot(DEFAULT_ICON_COLOR));
     }
   });
 });

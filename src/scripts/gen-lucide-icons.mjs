@@ -187,6 +187,7 @@ export const MAPPING = {
   Share: "share-2",
   Stop: "square",
   StopRounded: "square",
+  StorageRounded: "server", // 新增：S3 对象存储同步方式语义
   Subject: "text",
   Subtitles: "subtitles",
   SubtitlesRounded: "subtitles",
@@ -527,9 +528,9 @@ if (
 
   // 有意绊线：增删 MAPPING 条目时必须连动更新此常数与 gen-lucide-icons.test.mjs 的计数断言，
   // 防止合并误删条目后静默重生成。
-  if (Object.keys(MAPPING).length !== 205) {
+  if (Object.keys(MAPPING).length !== 206) {
     console.error(
-      `gen-lucide-icons: MAPPING must stay at 205 keys, got ${Object.keys(MAPPING).length}`
+      `gen-lucide-icons: MAPPING must stay at 206 keys, got ${Object.keys(MAPPING).length}`
     );
     process.exit(1);
   }

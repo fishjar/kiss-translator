@@ -66,18 +66,24 @@ export const DEFAULT_ORILIST = ["https://dict.youdao.com"]; // 默认在跨域�
 export const OPT_SYNCTYPE_WORKER = "KISS-Worker"; // 自建 Cloudflare Worker 同步方案
 export const OPT_SYNCTYPE_WEBDAV = "WebDAV"; // 通用 WebDAV 网盘同步方案
 export const OPT_SYNCTYPE_GIST = "GitHub Gist"; // GitHub Gist 同步方案
+export const OPT_SYNCTYPE_S3 = "S3"; // S3 兼容对象存储同步方案
 export const OPT_SYNCTOKEN_PERFIX = "kt_"; // 自建同步服务的 Token 前缀
 export const OPT_SYNCTYPE_ALL = [
   OPT_SYNCTYPE_WORKER,
   OPT_SYNCTYPE_WEBDAV,
   OPT_SYNCTYPE_GIST,
+  OPT_SYNCTYPE_S3,
 ];
 export const DEFAULT_SYNC = {
   autoSync: true, // 当前客户端是否自动同步
   syncType: OPT_SYNCTYPE_WORKER, // 默认同步方式
-  syncUrl: "", // 数据同步服务器端点
-  syncUser: "", // 同步用户名
-  syncKey: "", // 同步密码或 Token
+  syncUrl: "", // 数据同步服务器端点（Worker/WebDAV URL、Gist ID 或 S3 Endpoint）
+  syncUser: "", // 同步用户名（WebDAV 账户或 S3 Access Key ID）
+  syncKey: "", // 同步密码或 Token（Worker 密钥、WebDAV 密码、Gist PAT 或 S3 Secret Access Key）
+  s3Bucket: "", // S3 存储桶名称
+  s3Region: "", // S3 区域（留空默认 us-east-1）
+  s3Prefix: "", // S3 对象路径前缀（留空默认 kiss-translator）
+  s3ForcePathStyle: false, // S3 是否强制使用路径风格访问
   syncEncryptKey: "", // 同步数据端到端加密口令
   syncMeta: {}, // 存储同步的元信息 (如文件 ETag/修改时间等)
   subRulesSyncAt: 0, // 上一次订阅规则同步的时间戳
@@ -366,7 +372,7 @@ export const DEFAULT_SETTING = {
   textareaGripStyle: "concentric-smooth",
   darkMode: "auto", // 主题外观模式 ("light" 浅色, "dark" 深色, "auto" 跟随浏览器系统)
   iconStyle: DEFAULT_ICON_STYLE, // 图标风格（"lucide" Lucide 描边，"mui" MUI 经典）
-  iconColor: DEFAULT_ICON_COLOR, // 主题色（莫兰迪环规范 Hex，见 src/styles/m3.js ICON_COLOR_PRESETS）
+  iconColor: DEFAULT_ICON_COLOR, // Theme-independent hex for hue and saturation
   uiLang: "en", // 插件设置面板界面的显示语言
   // fetchLimit: DEFAULT_FETCH_LIMIT, // 最大任务数量(移至rule，作废)
   // fetchInterval: DEFAULT_FETCH_INTERVAL, // 任务间隔时间(移至rule，作废)

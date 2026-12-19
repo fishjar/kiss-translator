@@ -25,10 +25,10 @@ import Slider from "@mui/material/Slider";
 import { useSystemDarkPreference } from "../../hooks/SystemColorScheme";
 import {
   calculateAdaptiveIconColor,
-  hslToHex,
+  encodeIconColor,
   ICON_COLOR_PRESETS,
-  ICON_RING_L,
-  ICON_RING_S,
+  ICON_SATURATION_LEVELS,
+  resolveIconColorSettings,
   resolveIconHue,
   resolveM3ThemeMode,
 } from "../../styles/m3";
@@ -124,7 +124,8 @@ function StyleFields({ customStyle, deleteStyle, updateStyle, isBuiltin }) {
     if (uiLang === "en") {
       return [q.zh, q.en];
     }
-    return [q.en, q[uiLang]];
+    // 该语言暂无示例句时回退到英文示例，避免预览为空
+    return [q.en, q[uiLang] || q.en];
   }, [uiLang]);
 
   return (
@@ -262,11 +263,8 @@ function gripOptionLabel(variant, text) {
   );
 }
 
-// hue 落点匹配预设档（±0.5° 内吸附）。8-bit Hex 量化往返（hue→
-// hslToHex(·,23.3,64.7)→hexToHsl）存在随色相区间变化的漂移（预设邻域
-// 实测 0.03°–0.43°，如 191.0°→#90b2ba→191.43°）；容差取 0.5° 以覆盖
-// 量化误差上界，保证提交任意落点后预设高亮不回弹。导出常量与函数供
-// 测试锁定。初值与外部 value 同步共用。
+// The original soft ring has the coarsest hex quantization. For example,
+// 191° round-trips to 191.43°. Keep its preset highlighted after a write.
 export const HUE_PRESET_SNAP_TOLERANCE = 0.5;
 export const matchPresetId = (hue) => {
   const matched = ICON_COLOR_PRESETS.find(
@@ -275,11 +273,7 @@ export const matchPresetId = (hue) => {
   return matched ? matched.id : null;
 };
 
-// 色相滑轨上界。hue 环 [0°,360°) 的环缝高危：360°≡0°，且接近 360° 的落点经
-// 8-bit Hex 量化后会塌回与 0° 逐位同色，反解即归 0，提交后被 useEffect 复位到
-// 左端并误亮红预设。故上界必须使 hslToHex(max,23.3,64.7) 反解后离任一预设
-// ≥ matchPresetId 的 0.5° 容差，且落点可稳定停留。取 359°：量化 #ba9091 反解
-// ≈358.57°，距最近预设(干玫瑰 337.1°)21.4°，不落任何容差窗、不回弹。
+// Keep the right endpoint distinct from red after rounding to 8-bit RGB.
 export const ICON_HUE_SLIDER_MAX = 359;
 
 // 色相滑轨样式（导出供测试锁定）：forced-colors 域丢弃 background 渐变且
@@ -292,44 +286,36 @@ export function buildHueSliderSx(trackStops) {
     "& .MuiSlider-rail": {
       height: 14,
       borderRadius: 7,
+      // MUI's default 38% opacity washes out the saturation preview.
+      opacity: 1,
       background: `linear-gradient(90deg, ${trackStops})`,
     },
     "& .MuiSlider-thumb": {
       width: 24,
       height: 24,
-      backgroundColor: "#fff",
+      backgroundColor: "var(--kt-sf0)",
       border: "3.5px solid var(--kt-on)",
       boxShadow: "0 2px 8px rgba(0, 0, 0, .3)",
     },
-    // 同选择器兜底须后置于基础规则：同特异性靠源码顺序胜出。opacity 须
-    // 显式归一——MUI rail 基础样式自带 opacity: 0.38（@mui/material/Slider
-    // Slider.js:144），forced-colors 域不接管 opacity，38% alpha 下
-    // CanvasText 对比跌破 WCAG 1.4.11 非文本 3:1。
     "@media (forced-colors: active)": {
       "& .MuiSlider-rail": { background: "CanvasText", opacity: 1 },
     },
   };
 }
 
-/**
- * 图标主体色莫兰迪连续色相滑轨（区块版）：行头左侧为标题与说明，右侧为
- * 读数胶囊（固定表面底色，不随主题色），下方为全宽 15° 渐变轨道与预设
- * 基准色排。S/L 锁死（存储恒存规范环 Hex），唯一自由维度为色相
- * h ∈ [0°, ICON_HUE_SLIDER_MAX]。上界刻意避开环缝（360°≡0°，且近 360° 落点经
- * 8-bit Hex 量化会塌回与 0° 同色、反解误亮红预设），取值约束见常量处。
- * 单向联动——拖滑轨清除高亮且不吸附，点预设卡滑轨瞬移
- * 吸附、置高亮并立即提交。提交语义对齐 SettingsRange：松手
- * （onChangeCommitted）才写存储。
- */
+// Dragging previews the hue locally until release. Presets and saturation
+// changes commit immediately, each preserving the other dimension.
 function IconColorSlider({
   label,
   description,
   presetsTitle,
-  value,
+  iconColor,
   dotColorMode,
   onChange,
 }) {
   const i18n = useI18n();
+  const { hue, level } = resolveIconColorSettings(iconColor);
+  const value = Math.min(hue, ICON_HUE_SLIDER_MAX);
   const [draft, setDraft] = useState(value);
   const [activePresetId, setActivePresetId] = useState(() =>
     matchPresetId(value)
@@ -355,19 +341,33 @@ function IconColorSlider({
     // 外部 value 变化（存储回写/重挂载）时同步预设高亮；滑轨交互内的
     // 清除/吸附行为不变——拖动仍显式清高亮，提交不吸附。
     setActivePresetId(matchPresetId(value));
-  }, [value]);
+  }, [value, level]);
+  const saturationLabel = i18n("settings_icon_saturation");
 
-  const displayHex = calculateAdaptiveIconColor(draft, dotColorMode);
+  // A preset or level switch rounds the hue to the chosen ring's RGB grid.
+  // Preview that exact color so a click never changes the swatch by a shade.
+  const previewColor = (hue, option) =>
+    calculateAdaptiveIconColor(
+      resolveIconHue(encodeIconColor(hue, option.storage)),
+      dotColorMode,
+      option.strength
+    );
+  // Only clamp the slider. The stored hue may be just above 359° after
+  // quantization, and the badge must still match the applied theme.
+  const displayHex =
+    draft === value
+      ? calculateAdaptiveIconColor(hue, dotColorMode, level.strength)
+      : previewColor(draft, level);
 
   const trackStops = useMemo(() => {
     const stops = [];
     for (let h = 0; h <= 360; h += 15) {
       stops.push(
-        `${calculateAdaptiveIconColor(h, dotColorMode)} ${((h / 360) * 100).toFixed(1)}%`
+        `${calculateAdaptiveIconColor(h, dotColorMode, level.strength)} ${((h / 360) * 100).toFixed(1)}%`
       );
     }
     return stops.join(", ");
-  }, [dotColorMode]);
+  }, [dotColorMode, level.strength]);
 
   const handleSliderChange = (_event, next) => {
     draggingRef.current = true;
@@ -382,7 +382,7 @@ function IconColorSlider({
     if (cancelingRef.current) return;
     draggingRef.current = false;
     const hue = Number(next);
-    const hex = hslToHex(hue, ICON_RING_S, ICON_RING_L);
+    const hex = encodeIconColor(hue, level.storage);
     setDraft(hue);
     // 与外部 useEffect 的 matchPresetId(value) 同语义：提交 Hex 经同色相反解
     // 后若命中预设窗则保留高亮，避免"提交同值预设高亮被清空"的回归。
@@ -451,7 +451,7 @@ function IconColorSlider({
   const handlePresetClick = (preset) => {
     setActivePresetId(preset.id);
     setDraft(preset.hue);
-    onChange(preset.darkHex);
+    onChange(encodeIconColor(preset.hue, level.storage));
   };
 
   return (
@@ -476,7 +476,7 @@ function IconColorSlider({
           </Box>
         </Box>
       </Box>
-      <Box sx={{ pt: "26px", pb: "32px" }}>
+      <Box sx={{ py: "16px" }}>
         <Slider
           key={sliderEpoch}
           value={draft}
@@ -490,40 +490,55 @@ function IconColorSlider({
           sx={buildHueSliderSx(trackStops)}
         />
       </Box>
-      <Box className="kt-settings-presets-title">{presetsTitle}</Box>
-      <Box className="kt-settings-icon-presets">
-        {ICON_COLOR_PRESETS.map((preset) => {
-          // 预设名随界面语言本地化：键含主题模式后缀，双名制对齐
-          // m3.js ICON_COLOR_PRESETS 的 darkName/lightName 语义。
-          const presetName = i18n(
-            `settings_icon_preset_${preset.id}_${dotColorMode}`
-          );
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              className="kt-settings-preset-chip"
-              aria-pressed={preset.id === activePresetId}
-              onClick={() => handlePresetClick(preset)}
-            >
-              <span
-                aria-hidden="true"
-                className="kt-settings-preset-chip__dot"
-                style={{
-                  // 与读数徽章、主题图标同源：按 hue 经自适应映射取色，
-                  // darkHex/lightHex 仅作存储写入口径，非 dark 模式渲染色。
-                  backgroundColor: calculateAdaptiveIconColor(
-                    preset.hue,
-                    dotColorMode
-                  ),
-                }}
-              />
-              <span className="kt-settings-preset-chip__name">
-                {presetName}
-              </span>
-            </button>
-          );
-        })}
+      <Box className="kt-settings-color-options">
+        <Box className="kt-settings-color-label">{saturationLabel}</Box>
+        <SettingsSegmented
+          size="small"
+          value={level.storage}
+          label={saturationLabel}
+          onChange={(storage) => onChange(encodeIconColor(value, storage))}
+          items={ICON_SATURATION_LEVELS.map((option) => ({
+            value: option.storage,
+            label: (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="kt-settings-preset-chip__dot"
+                  style={{ backgroundColor: previewColor(draft, option) }}
+                />
+                <span>{i18n(`settings_icon_saturation_${option.id}`)}</span>
+              </>
+            ),
+          }))}
+        />
+        <Box className="kt-settings-color-label">{presetsTitle}</Box>
+        <Box className="kt-settings-icon-presets">
+          {ICON_COLOR_PRESETS.map((preset) => {
+            // 预设名随界面语言本地化：键含主题模式后缀，双名制对齐
+            // m3.js ICON_COLOR_PRESETS 的 darkName/lightName 语义。
+            const presetName = i18n(
+              `settings_icon_preset_${preset.id}_${dotColorMode}`
+            );
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className="kt-settings-preset-chip"
+                aria-pressed={preset.id === activePresetId}
+                onClick={() => handlePresetClick(preset)}
+              >
+                <span
+                  aria-hidden="true"
+                  className="kt-settings-preset-chip__dot"
+                  style={{ backgroundColor: previewColor(preset.hue, level) }}
+                />
+                <span className="kt-settings-preset-chip__name">
+                  {presetName}
+                </span>
+              </button>
+            );
+          })}
+        </Box>
       </Box>
     </Box>
   );
@@ -583,12 +598,6 @@ export default function StylesSetting() {
   // 与 M3Theme 消费同一解析单源，预设色点与读数徽章跟随同一模式口径。
   const resolvedThemeMode = resolveM3ThemeMode(darkMode, systemPrefersDark);
   const iconStyle = resolveIconStyle(setting?.iconStyle);
-  // 滑轨 hue 由存储 Hex 反解并受 ICON_HUE_SLIDER_MAX 上界钳制；
-  // 存储 Hex 保持无损归一（resolveIconColorHex 不变），仅滑轨显示值受钳制。
-  const iconHue = Math.min(
-    resolveIconHue(setting?.iconColor),
-    ICON_HUE_SLIDER_MAX
-  );
   const gripStyle = useTextareaGripStyle();
 
   return (
@@ -646,7 +655,7 @@ export default function StylesSetting() {
               label={i18n("settings_icon_color")}
               description={i18n("settings_icon_color_desc")}
               presetsTitle={i18n("settings_icon_color_presets")}
-              value={iconHue}
+              iconColor={setting.iconColor}
               dotColorMode={resolvedThemeMode}
               onChange={(hex) => updateSetting({ iconColor: hex })}
             />

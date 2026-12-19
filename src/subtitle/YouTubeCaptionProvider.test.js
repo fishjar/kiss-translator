@@ -37,6 +37,7 @@ jest.mock("./captionCache", () => ({
 }));
 
 const mockAcquire = jest.fn();
+const mockSnapshotRequest = jest.fn();
 const mockUiOptions = [];
 const mockUiInstances = [];
 const mockProviders = [];
@@ -47,6 +48,7 @@ let mockSnapshotReady = true;
 const mockAsrControllers = [];
 let mockDelayAsr = false;
 let mockAsrSupported = true;
+let mockAsrService = { apiSlug: "asr" };
 let mockRealUi = false;
 jest.mock("./asr/controller", () => ({
   get youtubeAsrSupported() {
@@ -58,7 +60,7 @@ jest.mock("./asr/controller", () => ({
       this.active = false;
       mockAsrControllers.push(this);
     }
-    service = () => ({ apiSlug: "asr" });
+    service = () => mockAsrService;
     start = jest.fn(() => {
       this.active = true;
       if (mockDelayAsr) {
@@ -101,13 +103,7 @@ jest.mock("./youtubeAcquisition", () => ({
     constructor(onCapture) {
       mockCapture = onCapture;
     }
-    request = jest.fn(async () => ({
-      videoId: new URL(global.location.href).searchParams.get("v"),
-      selectedTrack: mockTrack,
-      captionTracks: mockTrack ? [mockTrack] : [],
-      isAd: mockIsAd,
-      ready: mockSnapshotReady,
-    }));
+    request = mockSnapshotRequest;
     clear = jest.fn();
     dispose = jest.fn();
   },
@@ -238,6 +234,23 @@ jest.mock("./YouTubeSubtitleList.js", () => ({
 
 const flushPromises = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+const trackSnapshot = (videoId, track = mockTrack) => ({
+  videoId,
+  selectedTrack: track,
+  captionTracks: track ? [track] : [],
+  isAd: mockIsAd,
+  ready: mockSnapshotReady,
+});
+
+function deferTrackSnapshot() {
+  let finish;
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  mockSnapshotRequest.mockReturnValueOnce(pending);
+  return (videoId, track) => finish(trackSnapshot(videoId, track));
+}
+
 describe("YouTubeCaptionProvider acquisition lifecycle", () => {
   let provider;
   const apiA = { apiSlug: "api-a", apiName: "A", apiType: "builtin" };
@@ -341,6 +354,7 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     mockAsrControllers.length = 0;
     mockDelayAsr = false;
     mockAsrSupported = true;
+    mockAsrService = { apiSlug: "asr" };
     mockRealUi = false;
     mockDocInfo = {};
     mockTrack = { languageCode: "en", vssId: "a.en", kind: "asr" };
@@ -348,6 +362,9 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     document.body.innerHTML =
       '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="true"></button></div></div>';
     mockAcquire.mockImplementation(async (videoId) => mockResult(videoId));
+    mockSnapshotRequest.mockImplementation(async (_, videoId) =>
+      trackSnapshot(videoId)
+    );
     prepareTimedTextEvents.mockReturnValue({
       events: [{ text: "hello" }],
       flatEvents: [{ start: 0, end: 1000, text: "hello" }],
@@ -500,6 +517,72 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     await flushPromises();
     expect(eventsToSubtitles).toHaveBeenCalledTimes(1);
     expect(eventsToSubtitles.mock.calls[0][0].videoId).toBe("video-2");
+  });
+
+  test("a late track snapshot cannot block or clear the next video's pending check", async () => {
+    const finishFirst = deferTrackSnapshot();
+    const finishSecond = deferTrackSnapshot();
+    create();
+    await flushPromises();
+    window.dispatchEvent(new Event("yt-navigate-start"));
+    window.history.replaceState({}, "", "/watch?v=video-2");
+    window.dispatchEvent(new Event("yt-navigate-finish"));
+    await flushPromises();
+    expect(mockSnapshotRequest).toHaveBeenLastCalledWith(
+      "snapshot",
+      "video-2",
+      { lightweight: true }
+    );
+    const manager = mockManagers.at(-1);
+    const otherTrack = { languageCode: "ja", vssId: ".ja" };
+    finishFirst("video-1", otherTrack);
+    await flushPromises();
+    window.dispatchEvent(new Event("popstate"));
+    await flushPromises();
+    expect(mockSnapshotRequest).toHaveBeenCalledTimes(2);
+    expect(mockAcquire).toHaveBeenCalledTimes(2);
+    expect(manager.destroy).not.toHaveBeenCalled();
+
+    mockTrack = otherTrack;
+    finishSecond("video-2", otherTrack);
+    await flushPromises();
+    expect(mockAcquire).toHaveBeenCalledTimes(3);
+    expect(mockAcquire).toHaveBeenLastCalledWith("video-2");
+    expect(props().acquisition.track).toEqual(otherTrack);
+  });
+
+  test("a URL change invalidates the old snapshot before the next player check", async () => {
+    const finishOld = deferTrackSnapshot();
+    create();
+    await flushPromises();
+    window.history.replaceState({}, "", "/watch?v=video-2");
+    finishOld("video-1", { languageCode: "ja", vssId: ".ja" });
+    await flushPromises();
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(mockManagers[0].destroy).not.toHaveBeenCalled();
+  });
+
+  test("a snapshot from a previous acquisition is stale even on the same video", async () => {
+    const finishOld = deferTrackSnapshot();
+    create();
+    await flushPromises();
+    await props().retryAcquisition();
+    finishOld("video-1", { languageCode: "ja", vssId: ".ja" });
+    await flushPromises();
+    expect(mockAcquire).toHaveBeenCalledTimes(2);
+    expect(mockManagers[0].destroy).not.toHaveBeenCalled();
+  });
+
+  test("a snapshot for another video cannot validate a cached track with the same ID", async () => {
+    captionCacheRequest.mockResolvedValueOnce({
+      entry: { ...mockResult("video-1"), trackKey: captionTrackId(mockTrack) },
+      generation: 0,
+    });
+    mockSnapshotRequest.mockResolvedValue(trackSnapshot("other-video"));
+    create();
+    await flushPromises();
+    expect(mockAcquire).toHaveBeenCalledWith("video-1");
+    expect(props().acquisition.source).toBe("capture");
   });
 
   test("changed segmentation settings reuse raw captions but run segmentation again", async () => {
@@ -688,6 +771,92 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(saved.bilingual.cues).toEqual([
       { start: 0, end: 1000, text: "hello", translation: "" },
     ]);
+  });
+
+  const startCaptionStream = async (initialCues) => {
+    eventsToSubtitles.mockResolvedValueOnce([
+      initialCues,
+      10,
+      { scheduleUntil: jest.fn() },
+    ]);
+    create({ showList: "on" });
+    await flushPromises();
+    return {
+      onAppendSubtitles: eventsToSubtitles.mock.calls[0][0].onAppendSubtitles,
+      manager: mockManagers[0],
+    };
+  };
+
+  test("ordered stream cues skip reindexing and sorting the shared timeline", async () => {
+    const first = { start: 0, end: 1000, text: "first" };
+    const { onAppendSubtitles, manager } = await startCaptionStream([first]);
+    const timeline = manager.formattedSubtitles;
+    const list = YouTubeSubtitleList.mock.results[0].value;
+    const map = jest.spyOn(timeline, "map");
+    const sort = jest.spyOn(timeline, "sort");
+    const second = { start: 1000, end: 2000, text: "second" };
+    const third = { start: 2000, end: 3000, text: "third" };
+    onAppendSubtitles({ subtitles: [second], progressed: 20 });
+    onAppendSubtitles({ subtitles: [third], progressed: 30 });
+
+    expect(map).not.toHaveBeenCalled();
+    expect(sort).not.toHaveBeenCalled();
+    map.mockRestore();
+    sort.mockRestore();
+    expect(timeline).toEqual([first, second, third]);
+    expect(manager.appendSubtitles).toHaveBeenLastCalledWith([third]);
+    expect(manager.repairChunkTranslations.mock.calls.at(-1)[0][0]).toBe(third);
+    expect(list.setBilingualSubtitles).toHaveBeenLastCalledWith(timeline, 30);
+    expect(props().progressed).toBe(30);
+  });
+
+  test("stream corrections keep time order and report only the changed cues", async () => {
+    const last = { start: 2000, end: 3000, text: "draft" };
+    const { onAppendSubtitles, manager } = await startCaptionStream([last]);
+    const corrected = { ...last, text: "corrected" };
+    const first = { start: 0, end: 1000, text: "first" };
+    const middle = { start: 1000, end: 2000, text: "middle" };
+    const next = { start: 3000, end: 4000, text: "next" };
+    onAppendSubtitles({ subtitles: [corrected], progressed: 20 });
+    expect(manager.formattedSubtitles[0]).toBe(corrected);
+    onAppendSubtitles({ subtitles: [first], progressed: 30 });
+    expect(manager.formattedSubtitles).toEqual([first, corrected]);
+    first.isTranslating = true;
+    onAppendSubtitles({
+      subtitles: [next, middle, { ...first, translation: "一" }],
+      progressed: 60,
+    });
+    expect(manager.formattedSubtitles).toEqual([
+      first,
+      middle,
+      corrected,
+      next,
+    ]);
+    expect(manager.appendSubtitles).toHaveBeenLastCalledWith([
+      next,
+      middle,
+      first,
+    ]);
+    expect(manager.formattedSubtitles[0]).toBe(first);
+    expect(first.translation).toBe("一");
+    onAppendSubtitles({ subtitles: [], progressed: 70 });
+    expect(manager.appendSubtitles).toHaveBeenLastCalledWith([]);
+    expect(props().progressed).toBe(70);
+  });
+
+  test("a non-finite start inside the timeline cannot hide an existing cue", async () => {
+    const later = { start: 2000, end: 3000, text: "draft" };
+    const invalid = { start: NaN, end: 2000, text: "invalid" };
+    const earlier = { start: 0, end: 1000, text: "first" };
+    const { onAppendSubtitles, manager } = await startCaptionStream([
+      later,
+      invalid,
+      earlier,
+    ]);
+    const corrected = { ...later, text: "corrected" };
+    onAppendSubtitles({ subtitles: [corrected], progressed: 20 });
+    expect(manager.formattedSubtitles).toHaveLength(3);
+    expect(manager.formattedSubtitles).toContain(corrected);
   });
 
   test("stream updates and final chunks retain identical objects while translating", async () => {
@@ -1429,6 +1598,73 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(mockAcquire).toHaveBeenCalledTimes(2);
   });
 
+  test("does not translate while YouTube CC is off at startup and starts once CC is turned on", async () => {
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="false"></button></div></div>';
+    create();
+    await act(async () => flushPromises());
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("idle");
+    const cc = document.querySelector(".ytp-subtitles-button");
+    cc.setAttribute("aria-pressed", "true");
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(props().acquisition.phase).toBe("ready");
+  });
+
+  test("stops an acquisition which started before the CC button appeared", async () => {
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"></div></div>';
+    let finishAcquire;
+    mockAcquire.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishAcquire = resolve;
+        })
+    );
+    create();
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+
+    document.querySelector(".ytp-right-controls").innerHTML =
+      '<button class="ytp-subtitles-button" aria-pressed="false"></button>';
+    await act(async () => flushPromises());
+    expect(mockCancel).toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
+
+    finishAcquire(mockResult("video-1"));
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(props().acquisition.phase).toBe("cc_off");
+  });
+
+  test("stops the renderer when the CC control is rebuilt while off", async () => {
+    create();
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    const oldCc = document.querySelector(".ytp-subtitles-button");
+    const freshCc = document.createElement("button");
+    freshCc.className = "ytp-subtitles-button";
+    freshCc.setAttribute("aria-pressed", "false");
+    oldCc.replaceWith(freshCc);
+    await act(async () => flushPromises());
+
+    expect(mockManagers[0].destroy).toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
+  });
+
+  test("does not translate when a configured ASR service is unavailable", async () => {
+    mockAsrService = null;
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="false"></button></div></div>';
+    create({ asrApiSlug: "asr" });
+    await act(async () => flushPromises());
+    expect(mockAsrControllers).toHaveLength(1);
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("idle");
+  });
+
   test("YouTube changing CC during track initialization is not treated as a user stop", async () => {
     create();
     await act(async () => flushPromises());
@@ -1438,6 +1674,83 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     await act(async () => flushPromises());
     expect(props().acquisition.phase).toBe("ready");
     expect(mockAcquire).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps translating when a known CC button briefly loses aria-pressed before reporting false", async () => {
+    create();
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    const cc = document.querySelector(".ytp-subtitles-button");
+    cc.removeAttribute("aria-pressed");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    cc.setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+    expect(mockManagers[0].destroy).not.toHaveBeenCalled();
+  });
+
+  test("stops the renderer when a CC button bound without aria-pressed later reports false", async () => {
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button"></button></div></div>';
+    create();
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    const cc = document.querySelector(".ytp-subtitles-button");
+    cc.setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(mockManagers[0].destroy).toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
+
+    cc.setAttribute("aria-pressed", "true");
+    await act(async () => flushPromises());
+    expect(mockAcquire).toHaveBeenCalledTimes(2);
+    expect(props().acquisition.phase).toBe("ready");
+  });
+
+  test("keeps running when an initially unattributed CC button later reports false with active ASR service", async () => {
+    mockAsrService = { apiSlug: "asr", apiType: "openai" };
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button"></button></div></div>';
+    create({ asrApiSlug: "asr" });
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+
+    document
+      .querySelector(".ytp-subtitles-button")
+      .setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("ready");
+  });
+
+  test("stops an acquisition during early cache lookup when CC reports false", async () => {
+    let finishCacheLookup;
+    captionCacheRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCacheLookup = resolve;
+        })
+    );
+    document.body.innerHTML =
+      '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button"></button></div></div>';
+    create({ showList: false });
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("loading");
+    expect(mockAcquire).not.toHaveBeenCalled();
+
+    document
+      .querySelector(".ytp-subtitles-button")
+      .setAttribute("aria-pressed", "false");
+    await act(async () => flushPromises());
+    expect(props().acquisition.phase).toBe("cc_off");
+
+    finishCacheLookup(null);
+    await act(async () => flushPromises());
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(props().acquisition.phase).toBe("cc_off");
   });
 
   test("fetch retry failure preserves same-track subtitles and translation retry does not fetch", async () => {

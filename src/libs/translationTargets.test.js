@@ -1,4 +1,6 @@
+import { KISS_UI_SELECTOR } from "./kissUi";
 import {
+  getInlineContentRole,
   isInInlineHidden,
   isInlineHidden,
   getInlineVisibleText,
@@ -8,6 +10,41 @@ import {
   getNodeLayout,
   hasBlockLayout,
 } from "./translationTargets";
+
+describe("getInlineContentRole", () => {
+  const options = {
+    ignoreSelector: `${KISS_UI_SELECTOR}, .ignored`,
+    kissIgnoreSelector: KISS_UI_SELECTOR,
+    isKeptInline: (element) => element.matches(".kept"),
+  };
+
+  test.each([
+    ["<span></span>", "translate"],
+    ['<span class="ignored"></span>', "skip"],
+    ['<code class="kept"></code>', "keep"],
+    ['<code class="ignored kept"></code>', "keep"],
+    ['<code class="kept" style="display:none"></code>', "skip"],
+    ['<textarea class="kept" style="display:inline"></textarea>', "skip"],
+    ['<code class="kept" data-kiss-ui></code>', "skip"],
+  ])("classifies %s as %s", (html, role) => {
+    document.body.innerHTML = html;
+    expect(getInlineContentRole(document.body.firstElementChild, options)).toBe(
+      role
+    );
+  });
+
+  test("uses the scan layout and skips keep checks for hidden elements", () => {
+    const element = document.createElement("code");
+    const isKeptInline = jest.fn(() => true);
+    const role = getInlineContentRole(element, {
+      ...options,
+      readLayout: () => "hidden",
+      isKeptInline,
+    });
+    expect(role).toBe("skip");
+    expect(isKeptInline).not.toHaveBeenCalled();
+  });
+});
 
 test.each([
   ['<span display="block" style="display:inline"></span>', "inline"],
@@ -174,6 +211,36 @@ test.each(["true", "false"])(
     expect(visit.mock.calls.map(([node]) => node.id)).toEqual(["visible"]);
   }
 );
+
+test("auto scan snapshots visible blocks once before a visitor changes the DOM", () => {
+  document.body.innerHTML =
+    '<main>Intro <span>inline</span><p id="first">First</p><p hidden>Hidden</p><p id="last">Last</p></main>';
+  const root = document.querySelector("main");
+  const isBlock = jest.fn((node) => node.tagName === "P");
+  const visited = [];
+  visitTranslationTargets(
+    root,
+    {
+      autoScan: "true",
+      ignoreSelector: "script",
+      isBlock,
+      hasText: () => true,
+    },
+    (node) => {
+      visited.push(node.id || node.tagName);
+      if (node === root) {
+        root.prepend(root.lastElementChild);
+        root.insertAdjacentHTML("beforeend", '<p id="new">New</p>');
+      }
+    }
+  );
+  expect(visited).toEqual(["MAIN", "first", "last"]);
+  expect(isBlock.mock.calls.map(([node]) => node.id || node.tagName)).toEqual([
+    "SPAN",
+    "first",
+    "last",
+  ]);
+});
 
 test("filters stylesheet-hidden source without changing the live DOM", () => {
   document.body.innerHTML =

@@ -53,6 +53,7 @@ import {
   normalizeLanguageCode,
 } from "../libs/language";
 import { getCacheDigest } from "../libs/cacheDigest";
+import { normalizeLegacyTranslationResult } from "./legacyTranslationResult";
 import {
   handleTranslate,
   handleDict,
@@ -902,22 +903,10 @@ const executeApiTranslate = async ({
   }
 
   // 3. 对翻译引擎返回的数据格式进行规范化处理
-  let trText = "";
-  let srLang = "";
-  let srCode = "";
-  if (Array.isArray(translation)) {
-    [trText, srLang = ""] = translation;
-    if (srLang) {
-      srCode =
-        OPT_LANGS_TO_CODE[apiType]?.get(srLang) ||
-        (apiSetting.provider &&
-        apiSetting.provider.implementation?.kind !== "native"
-          ? normalizeLanguageCode(srLang)
-          : "");
-    }
-  } else if (typeof translation === "string") {
-    trText = translation;
-  }
+  const { trText, srLang, srCode } = normalizeLegacyTranslationResult(
+    translation,
+    apiSetting
+  );
 
   if (!trText) {
     throw new Error("translate api got empty trtext");

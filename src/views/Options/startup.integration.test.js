@@ -21,6 +21,7 @@ import {
   trySyncRules,
   trySyncSetting,
   trySyncWords,
+  trySyncTerminology,
 } from "../../libs/sync";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -89,6 +90,7 @@ jest.mock("../../libs/sync", () => ({
   trySyncSetting: jest.fn(),
   trySyncRules: jest.fn(),
   trySyncWords: jest.fn(),
+  trySyncTerminology: jest.fn(),
 }));
 
 jest.mock("./OptionsTheme", () => {
@@ -198,6 +200,7 @@ jest.mock("./Rules", () => mockSettingsPage("rules-page", true));
 jest.mock("./Apis", () => mockSettingsPage("apis-page"));
 jest.mock("./About", () => mockEmptyPage);
 jest.mock("./SyncSetting", () => mockEmptyPage);
+jest.mock("./TerminologyTables", () => mockEmptyPage);
 jest.mock("./Prompts", () => mockEmptyPage);
 jest.mock("./InputSetting", () => mockEmptyPage);
 jest.mock("./Tranbox", () => mockEmptyPage);
@@ -464,6 +467,23 @@ describe("Options startup with real storage hooks", () => {
     }
   );
 
+  test.each(["#/terms", "#/sync"])(
+    "waits for terminology before enabling %s",
+    async (hash) => {
+      const pending = deferred();
+      trySyncTerminology.mockReturnValue(pending.promise);
+      const host = renderOptions(hash);
+      await flushEffects();
+      expect(trySyncTerminology).toHaveBeenCalledTimes(1);
+      expect(trySyncRules).toHaveBeenCalledTimes(hash === "#/terms" ? 0 : 1);
+      expectInteractionBlocked(host, true);
+      await act(async () => pending.resolve());
+      await flushEffects();
+      expectInteractionBlocked(host, false);
+      expect(trySyncRules).toHaveBeenCalledTimes(1);
+    }
+  );
+
   test("keeps settings blocked until the mounted hook finishes its remote refresh", async () => {
     const settingSync = deferred();
     const settingRead = deferred();
@@ -538,8 +558,7 @@ describe("Options startup with real storage hooks", () => {
         eventName,
       };
       await advanceTime(1000);
-      if (eventName) expect(adaptScript).toHaveBeenCalledWith(eventName);
-      else expect(adaptScript).not.toHaveBeenCalled();
+      expect(adaptScript.mock.calls).toEqual(eventName ? [[eventName]] : []);
       expect(runDataMigration).toHaveBeenCalledTimes(1);
       expect(storage.getObj).not.toHaveBeenCalled();
       expect(browser.storage.local.get).not.toHaveBeenCalled();

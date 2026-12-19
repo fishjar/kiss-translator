@@ -11,13 +11,16 @@ import {
 import {
   KV_WORDS_KEY,
   OPT_SYNCTYPE_GIST,
+  OPT_SYNCTYPE_S3,
   OPT_SYNCTYPE_WEBDAV,
   OPT_SYNCTYPE_WORKER,
   STOKEY_SYNC,
   STOKEY_WORDS,
 } from "../config";
+import { fetchData } from "./fetch";
 import { getSyncWithDefault, putSync, storage } from "./storage";
-import { trySyncWords } from "./sync";
+import { syncSelectedData, trySyncWords } from "./sync";
+import { changeSyncEncryptKey } from "./syncKeyRotation";
 import { decryptSyncValue, encryptSyncValue } from "./syncCrypto";
 import { useFavWords } from "../hooks/FavWords";
 import { findStorageState } from "./storageState";
@@ -34,7 +37,11 @@ jest.mock("./log", () =>
     }))()
   )
 );
-jest.mock("./fetch", () => ({ fetchPatcher: jest.fn(), fetchGM: jest.fn() }));
+jest.mock("./fetch", () => ({
+  fetchData: jest.fn(),
+  fetchPatcher: jest.fn(),
+  fetchGM: jest.fn(),
+}));
 jest.mock("webdav", () => ({
   createClient: jest.fn(),
   getPatcher: () => ({ patch: jest.fn() }),
@@ -82,6 +89,7 @@ const PROVIDERS = [
   ["WebDAV", OPT_SYNCTYPE_WEBDAV],
   ["Gist", OPT_SYNCTYPE_GIST],
   ["Worker", OPT_SYNCTYPE_WORKER],
+  ["S3", OPT_SYNCTYPE_S3],
 ];
 
 function deferred() {
@@ -102,6 +110,12 @@ async function seedConfiguration(syncType, syncEncryptKey = CORRECT_KEY) {
         : "https://review.example.invalid",
     syncUser: "review-user",
     syncKey: "review-token",
+    ...(syncType === OPT_SYNCTYPE_S3 && {
+      s3Bucket: "review-bucket",
+      s3Region: "us-east-1",
+      s3Prefix: "",
+      s3ForcePathStyle: true,
+    }),
     syncEncryptKey,
     syncMeta: {},
   });
@@ -125,7 +139,9 @@ async function createRemote() {
     writes.push(remote);
   };
   createClient.mockReturnValue({
-    exists: jest.fn(async () => true),
+    exists: jest.fn(
+      async (path) => !path.endsWith(".json") || path.endsWith(KV_WORDS_KEY)
+    ),
     getFileContents: read,
     putFileContents: jest.fn(async (_path, value) => write(value)),
   });
@@ -144,14 +160,29 @@ async function createRemote() {
     write(JSON.stringify(packet));
     return packet;
   });
+  fetchData.mockImplementation(async (url, init = {}) => {
+    if (init.method === "PUT") {
+      write(init.body);
+      return "";
+    }
+    if (!String(url).includes(KV_WORDS_KEY)) {
+      throw new Error(
+        JSON.stringify({
+          status: 404,
+          response: "<Error><Code>NoSuchKey</Code></Error>",
+        })
+      );
+    }
+    return await read();
+  });
   return {
     read,
     writes,
     get packet() {
       return remote;
     },
-    setValue(value) {
-      remote = { ...remote, value };
+    setValue(value, updateAt = remote.updateAt) {
+      remote = { ...remote, value, updateAt };
     },
     beforeRead(handler) {
       onRead = handler;
@@ -183,9 +214,107 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+test.each([50001, 75000])(
+  "Worker rotation preserves a concurrent edit at %i and can retry",
+  async (editAt) => {
+    await seedConfiguration(OPT_SYNCTYPE_WORKER);
+    const remote = await createRemote();
+    await putSync({
+      syncDataTypes: ["words"],
+      syncMeta: {
+        [KV_WORDS_KEY]: { updateAt: remote.packet.updateAt, syncAt: 51000 },
+      },
+    });
+    const before = await getSyncWithDefault();
+    const newKey = "rotated-fixture";
+    const rotate = () =>
+      changeSyncEncryptKey({
+        oldEncryptKey: CORRECT_KEY,
+        newEncryptKey: newKey,
+      });
+    const edited = JSON.stringify({ added: { createdAt: editAt } });
+    const ciphertext = await encryptSyncValue(edited, CORRECT_KEY);
+    // The first read has taken its snapshot when another device commits.
+    remote.beforeRead(() => {
+      remote.beforeRead(undefined);
+      remote.setValue(ciphertext, editAt);
+    });
+
+    await expect(rotate()).rejects.toThrow("Cloud data changed");
+    expect(remote.writes).toHaveLength(0);
+    expect(remote.packet).toMatchObject({
+      value: ciphertext,
+      updateAt: editAt,
+    });
+    expect(await getSyncWithDefault()).toEqual(before);
+
+    await rotate();
+    expect(remote.writes).toHaveLength(1);
+    expect(remote.packet.updateAt).toBe(editAt + 1);
+    expect(await decryptSyncValue(remote.packet.value, newKey)).toMatchObject({
+      value: edited,
+      contentUpdatedAt: editAt,
+    });
+    expect((await getSyncWithDefault()).syncEncryptKey).toBe(newKey);
+  }
+);
+
 describe.each(PROVIDERS)(
   "first-read verification through %s",
   (_name, type) => {
+    test.each([75000, 150000])(
+      "rotation protects the cloud and preserves an offline edit at %i",
+      async (editAt) => {
+        const remote = await createRemote();
+        const newKey = "rotated-fixture";
+        const switchDevice = async (words, updateAt) => {
+          localStorage.clear();
+          await seedConfiguration(type);
+          await putSync({
+            syncDataTypes: ["words"],
+            syncMeta: { [KV_WORDS_KEY]: { updateAt, syncAt: 51000 } },
+          });
+          await storage.setObj(STOKEY_WORDS, words);
+        };
+        const rotate = () =>
+          changeSyncEncryptKey({
+            oldEncryptKey: CORRECT_KEY,
+            newEncryptKey: newKey,
+          });
+        await switchDevice(CLOUD_WORDS, 50000);
+        await rotate();
+        const rotated = remote.packet;
+        expect(rotated.updateAt).toBe(
+          type === OPT_SYNCTYPE_WORKER ? 50001 : 100000
+        );
+        expect(await decryptSyncValue(rotated.value, newKey)).toMatchObject({
+          value: JSON.stringify(CLOUD_WORDS),
+          contentUpdatedAt: 50000,
+        });
+
+        await switchDevice(LOCAL_WORDS, editAt);
+        await trySyncWords();
+        expect(remote.packet).toEqual(rotated);
+        expect(await storage.getObj(STOKEY_WORDS)).toEqual(LOCAL_WORDS);
+        expect((await getSyncWithDefault()).syncMeta[KV_WORDS_KEY]).toEqual({
+          updateAt: editAt,
+          syncAt: 51000,
+        });
+
+        // The same change dialog can adopt an already rotated password on B.
+        await rotate();
+        await syncSelectedData();
+        expect(remote.packet.updateAt).toBeGreaterThan(rotated.updateAt);
+        expect(
+          (await decryptSyncValue(remote.packet.value, newKey)).value
+        ).toBe(JSON.stringify(LOCAL_WORDS));
+        expect(await storage.getObj(STOKEY_WORDS)).toEqual(LOCAL_WORDS);
+        expect(
+          (await getSyncWithDefault()).syncMeta[KV_WORDS_KEY].updateAt
+        ).toBe(editAt);
+      }
+    );
+
     test("repeated retries after failed decryption preserve the encrypted backup", async () => {
       await seedConfiguration(type, WRONG_KEY);
       const remote = await createRemote();
@@ -263,12 +392,16 @@ describe.each(PROVIDERS)(
         try {
           await started.promise;
           if (change === "destination") {
-            await putSync({
-              syncUrl:
-                type === OPT_SYNCTYPE_GIST
-                  ? "new-destination-gist"
-                  : "https://new-destination.example.invalid",
-            });
+            await putSync(
+              type === OPT_SYNCTYPE_S3
+                ? { s3Bucket: "new-destination-bucket" }
+                : {
+                    syncUrl:
+                      type === OPT_SYNCTYPE_GIST
+                        ? "new-destination-gist"
+                        : "https://new-destination.example.invalid",
+                  }
+            );
           } else {
             await putSync(
               { syncEncryptKey: "a-new-passphrase" },

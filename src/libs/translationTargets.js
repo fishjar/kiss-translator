@@ -118,6 +118,27 @@ export function hasBlockLayout(
   return false;
 }
 
+// Visible text and sentence splitting must agree on which inline content to skip.
+export function getInlineContentRole(
+  element,
+  {
+    readLayout = getNodeLayout,
+    ignoreSelector,
+    kissIgnoreSelector,
+    isKeptInline,
+  }
+) {
+  if (readLayout(element) === "hidden" || element.matches(NON_CONTENT_SELECTOR))
+    return "skip";
+
+  // The combined ignore selector includes KISS UI. Only configurable ignores
+  // can be overridden by a keep rule, so defer the keep check until here.
+  const ignored = element.matches(ignoreSelector);
+  if (ignored && element.matches(kissIgnoreSelector)) return "skip";
+  if (isKeptInline(element)) return "keep";
+  return ignored ? "skip" : "translate";
+}
+
 export function isInNonContent(node) {
   const element = node?.nodeType === 3 ? node.parentElement : node;
   return Boolean(element?.closest?.(NON_CONTENT_SELECTOR));
@@ -428,6 +449,7 @@ export function visitTranslationTargets(root, options, visit) {
   }
   // An explicit stack also tolerates deeply nested dynamic pages.
   const stack = [root];
+  const children = [];
   while (stack.length) {
     const node = stack.pop();
     if (
@@ -437,9 +459,16 @@ export function visitTranslationTargets(root, options, visit) {
     )
       continue;
     const text = hasText(node);
-    const children = Array.from(node.children).filter(
-      (child) => !isHidden(child)
-    );
+    // Snapshot before visit can mutate the live DOM. With direct text, only
+    // block children need separate visits. Inline content stays in this unit.
+    children.length = 0;
+    for (
+      let child = node.firstElementChild;
+      child;
+      child = child.nextElementSibling
+    ) {
+      if (!isHidden(child) && (!text || isBlock(child))) children.push(child);
+    }
     const linkBoundary = isLinkBoundary?.(node);
     if (
       !linkBoundary &&
@@ -451,11 +480,11 @@ export function visitTranslationTargets(root, options, visit) {
       stack.push(children[0]);
       continue;
     }
-    const block = children.some(isBlock);
+    const block = text ? children.length > 0 : children.some(isBlock);
     if (linkBoundary || text || !block) visit(node);
     if (block) {
       for (let i = children.length - 1; i >= 0; i--) {
-        if (!text || isBlock(children[i])) stack.push(children[i]);
+        stack.push(children[i]);
       }
     }
   }

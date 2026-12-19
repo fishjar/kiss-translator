@@ -1,13 +1,17 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { Simulate } from "react-dom/test-utils";
 import {
   OPT_SYNCTYPE_ALL,
   OPT_SYNCTYPE_GIST,
+  OPT_SYNCTYPE_S3,
   OPT_SYNCTYPE_WEBDAV,
   OPT_SYNCTYPE_WORKER,
 } from "../../config";
 import SyncSetting from "./SyncSetting";
-import { syncSettingAndRules } from "../../libs/sync";
+import { kissLog } from "../../libs/log";
+import { syncSelectedData } from "../../libs/sync";
+import { changeSyncEncryptKey } from "../../libs/syncKeyRotation";
 import SettingsSearchTarget from "./SettingsSearchTarget";
 import { getSettingsSearchPrerequisite } from "./search";
 
@@ -16,6 +20,8 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let mockInitialSyncType = OPT_SYNCTYPE_WORKER;
 let mockInitialSyncConfig = {};
 const mockUpdateSync = jest.fn();
+const mockReloadSync = jest.fn();
+const mockConfirm = jest.fn();
 const mockAlertSuccess = jest.fn();
 const mockAlertError = jest.fn();
 
@@ -41,7 +47,7 @@ jest.mock("../../hooks/Sync", () => {
         setSync((current) => ({ ...current, ...patch }));
       };
 
-      return { sync, updateSync };
+      return { sync, updateSync, reloadSync: mockReloadSync };
     },
   };
 });
@@ -54,16 +60,23 @@ jest.mock("../../hooks/Alert", () => ({
 }));
 
 jest.mock("../../hooks/Confirm", () => ({
-  useConfirm: () => jest.fn(async () => true),
+  useConfirm: () => mockConfirm,
 }));
 
 jest.mock("../../hooks/Setting", () => ({
   useSetting: () => ({ reloadSetting: jest.fn() }),
 }));
 
+jest.mock("../../libs/overviewBackup", () => ({
+  readBackupSummary: async () => ({ rules: 1, words: 3, terminology: 2 }),
+}));
+
 jest.mock("../../libs/sync", () => ({
+  syncSelectedData: jest.fn(),
+}));
+
+jest.mock("../../libs/syncKeyRotation", () => ({
   changeSyncEncryptKey: jest.fn(),
-  syncSettingAndRules: jest.fn(),
 }));
 
 jest.mock("../../libs/log", () =>
@@ -119,6 +132,7 @@ function pressKey(element, key) {
 describe("SyncSetting automatic sync", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockConfirm.mockResolvedValue(true);
   });
 
   test("defaults old configurations to enabled and saves the switch as a boolean", async () => {
@@ -137,6 +151,63 @@ describe("SyncSetting automatic sync", () => {
     view.unmount();
   });
 
+  test("defaults to three groups, requires confirmation for terminology and permits an empty local selection", async () => {
+    const view = renderSyncSetting(OPT_SYNCTYPE_GIST, "", {
+      syncKey: "fixture",
+      syncEncryptKey: "fixture",
+    });
+    const group = (key) =>
+      view.container.querySelector(`input[name="sync-${key}"]`);
+    try {
+      expect(group("setting").checked).toBe(true);
+      expect(group("rules").checked).toBe(true);
+      expect(group("words").checked).toBe(true);
+      expect(group("terminology").checked).toBe(false);
+      expect(group("all").getAttribute("aria-checked")).toBe("mixed");
+      mockConfirm.mockResolvedValueOnce(false);
+      await act(async () => group("terminology").click());
+      expect(mockUpdateSync).not.toHaveBeenCalled();
+      await act(async () => group("all").click());
+      expect(mockUpdateSync).toHaveBeenLastCalledWith({
+        syncDataTypes: ["setting", "rules", "words", "terminology"],
+      });
+      expect(group("terminology").checked).toBe(true);
+      await act(async () => group("all").click());
+      expect(mockUpdateSync).toHaveBeenLastCalledWith({ syncDataTypes: [] });
+      const syncButton = [...view.container.querySelectorAll("button")].find(
+        (button) => button.textContent.trim() === "sync_now"
+      );
+      expect(syncButton.disabled).toBe(true);
+      await act(async () => group("words").click());
+      expect(mockUpdateSync).toHaveBeenLastCalledWith({
+        syncDataTypes: ["words"],
+      });
+      expect(syncButton.disabled).toBe(false);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  test("warns before resuming a previously synchronized category", async () => {
+    const { KV_WORDS_KEY } = require("../../config");
+    const view = renderSyncSetting(OPT_SYNCTYPE_GIST, "", {
+      syncDataTypes: [],
+      syncMeta: { [KV_WORDS_KEY]: { syncAt: 1234 } },
+    });
+    try {
+      mockConfirm.mockResolvedValueOnce(false);
+      await act(async () =>
+        view.container.querySelector('[name="sync-words"]').click()
+      );
+      expect(mockConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "sync_scope_enable_warning" })
+      );
+      expect(mockUpdateSync).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
+  });
+
   test.each([false, true])(
     "manual sync remains available when automatic sync is off (failure: %s)",
     async (fails) => {
@@ -153,19 +224,15 @@ describe("SyncSetting automatic sync", () => {
       );
       expect(button.disabled).toBe(false);
       if (fails) {
-        syncSettingAndRules.mockRejectedValueOnce(new Error("network failed"));
+        syncSelectedData.mockRejectedValueOnce(new Error("network failed"));
       } else {
-        syncSettingAndRules.mockResolvedValueOnce({});
+        syncSelectedData.mockResolvedValueOnce({});
       }
       await act(async () => button.click());
-      expect(syncSettingAndRules).toHaveBeenCalledWith();
-      if (fails) {
-        expect(mockAlertError).toHaveBeenCalledWith(
-          "sync_failed: network failed"
-        );
-      } else {
-        expect(mockAlertSuccess).toHaveBeenCalledWith("sync_success");
-      }
+      expect(syncSelectedData).toHaveBeenCalledWith();
+      expect(fails ? mockAlertError : mockAlertSuccess).toHaveBeenCalledWith(
+        fails ? "sync_failed: network failed" : "sync_success"
+      );
       expect(button.disabled).toBe(false);
       view.unmount();
     }
@@ -201,19 +268,21 @@ describe("SyncSetting method selection", () => {
     expect(view.radioFor(OPT_SYNCTYPE_WEBDAV).tabIndex).toBe(0);
     expect(view.radioFor(OPT_SYNCTYPE_WORKER).tabIndex).toBe(-1);
     expect(view.radioFor(OPT_SYNCTYPE_GIST).tabIndex).toBe(-1);
+    expect(view.radioFor(OPT_SYNCTYPE_S3).tabIndex).toBe(-1);
 
     view.unmount();
   });
 
   test.each([
     ["ArrowRight", OPT_SYNCTYPE_WEBDAV, OPT_SYNCTYPE_GIST],
-    ["ArrowRight", OPT_SYNCTYPE_GIST, OPT_SYNCTYPE_WORKER],
+    ["ArrowRight", OPT_SYNCTYPE_GIST, OPT_SYNCTYPE_S3],
+    ["ArrowRight", OPT_SYNCTYPE_S3, OPT_SYNCTYPE_WORKER],
     ["ArrowDown", OPT_SYNCTYPE_WEBDAV, OPT_SYNCTYPE_GIST],
     ["ArrowLeft", OPT_SYNCTYPE_WEBDAV, OPT_SYNCTYPE_WORKER],
-    ["ArrowLeft", OPT_SYNCTYPE_WORKER, OPT_SYNCTYPE_GIST],
+    ["ArrowLeft", OPT_SYNCTYPE_WORKER, OPT_SYNCTYPE_S3],
     ["ArrowUp", OPT_SYNCTYPE_WEBDAV, OPT_SYNCTYPE_WORKER],
-    ["Home", OPT_SYNCTYPE_GIST, OPT_SYNCTYPE_WORKER],
-    ["End", OPT_SYNCTYPE_WORKER, OPT_SYNCTYPE_GIST],
+    ["Home", OPT_SYNCTYPE_S3, OPT_SYNCTYPE_WORKER],
+    ["End", OPT_SYNCTYPE_WORKER, OPT_SYNCTYPE_S3],
   ])(
     "%s focuses and selects the target method",
     (key, initialSyncType, expectedSyncType) => {
@@ -276,6 +345,44 @@ describe("SyncSetting method selection", () => {
     view.unmount();
   });
 
+  test("reloads the saved passphrase after successful rotation without a second write", async () => {
+    const oldEncryptKey = "previous";
+    const newEncryptKey = "replacement";
+    const view = renderSyncSetting(OPT_SYNCTYPE_GIST, "", {
+      syncEncryptKey: oldEncryptKey,
+    });
+    try {
+      const edit = view.container.querySelector(
+        'button[aria-label="data_sync_encrypt_key"]'
+      );
+      await act(async () => edit.click());
+      const dialog = document.body.querySelector('[role="dialog"]');
+      const inputs = dialog.querySelectorAll('input[type="password"]');
+      act(() => {
+        [oldEncryptKey, newEncryptKey, newEncryptKey].forEach((value, i) =>
+          Simulate.change(inputs[i], { target: { value } })
+        );
+      });
+      const save = [...dialog.querySelectorAll("button")].find(
+        (button) => button.textContent.trim() === "save"
+      );
+      changeSyncEncryptKey.mockRejectedValueOnce(new Error("upload failed"));
+      await act(async () => save.click());
+      expect(changeSyncEncryptKey).toHaveBeenCalledWith({
+        oldEncryptKey,
+        newEncryptKey,
+      });
+      expect(mockUpdateSync).not.toHaveBeenCalled();
+
+      changeSyncEncryptKey.mockResolvedValueOnce();
+      await act(async () => save.click());
+      expect(mockReloadSync).toHaveBeenCalledTimes(1);
+      expect(mockUpdateSync).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
+  });
+
   test("renders warnings merged into a single warning alert", () => {
     const workerView = renderSyncSetting(OPT_SYNCTYPE_WORKER);
     const warningAlerts = workerView.container.querySelectorAll(
@@ -296,5 +403,198 @@ describe("SyncSetting method selection", () => {
     expect(gistWarningAlerts[0].textContent).toContain("sync_warn_2");
     expect(gistWarningAlerts[0].textContent).toContain("sync_warn_gist");
     gistView.unmount();
+  });
+});
+
+describe("SyncSetting S3 configuration", () => {
+  const originalClipboard = navigator.clipboard;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: originalClipboard,
+      configurable: true,
+    });
+  });
+
+  test("renders S3 fields, persists path-style switch, and validates required fields", async () => {
+    const view = renderSyncSetting(OPT_SYNCTYPE_S3, "", {
+      syncUrl: "https://acct.r2.cloudflarestorage.com",
+      syncUser: "AKIA_TEST",
+      syncKey: "SECRET_TEST",
+      s3Bucket: "   ",
+      s3Region: "auto",
+      s3Prefix: "kiss",
+      s3ForcePathStyle: false,
+      syncEncryptKey: "passphrase",
+    });
+
+    expect(view.container.querySelector('[name="syncUrl"]')).not.toBeNull();
+    expect(view.container.querySelector('[name="s3Bucket"]')).not.toBeNull();
+    expect(view.container.querySelector('[name="s3Region"]')).not.toBeNull();
+    expect(view.container.querySelector('[name="s3Prefix"]')).not.toBeNull();
+    expect(view.container.querySelector('[name="syncUser"]')).not.toBeNull();
+    expect(view.container.querySelector('[name="syncKey"]')).not.toBeNull();
+
+    const syncButton = [...view.container.querySelectorAll("button")].find(
+      (element) => element.textContent.trim() === "sync_now"
+    );
+    expect(syncButton.disabled).toBe(true);
+
+    const pathStyleSwitch = view.container.querySelector(
+      '[name="s3ForcePathStyle"]'
+    );
+    expect(pathStyleSwitch.checked).toBe(false);
+    await act(async () => pathStyleSwitch.click());
+    expect(mockUpdateSync).toHaveBeenLastCalledWith({ s3ForcePathStyle: true });
+    expect(pathStyleSwitch.checked).toBe(true);
+
+    view.unmount();
+
+    const readyView = renderSyncSetting(OPT_SYNCTYPE_S3, "", {
+      syncUrl: "https://acct.r2.cloudflarestorage.com",
+      syncUser: "AKIA_TEST",
+      syncKey: "SECRET_TEST",
+      s3Bucket: "my-bucket",
+      syncEncryptKey: "passphrase",
+    });
+    const readyButton = [
+      ...readyView.container.querySelectorAll("button"),
+    ].find((element) => element.textContent.trim() === "sync_now");
+    expect(readyButton.disabled).toBe(false);
+    readyView.unmount();
+  });
+
+  test("guides a hidden S3 field search to sync type when another method is selected", async () => {
+    const view = renderSyncSetting(OPT_SYNCTYPE_WORKER, "s3_bucket");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+
+    expect(view.container.querySelector('[name="s3Bucket"]')).toBeNull();
+    expect(
+      view.container.querySelector('[data-settings-search-target="s3_bucket"]')
+    ).toBe(view.container.querySelector(".kt-sync-methods"));
+    view.unmount();
+  });
+
+  test("round-trips S3 share string with Unicode prefix and omits S3 fields for Worker", async () => {
+    let clipboardText = "";
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: jest.fn(async (text) => {
+          clipboardText = text;
+        }),
+        readText: jest.fn(async () => clipboardText),
+      },
+      configurable: true,
+    });
+
+    const s3View = renderSyncSetting(OPT_SYNCTYPE_S3, "", {
+      syncUrl: "https://s3.us-east-1.amazonaws.com",
+      syncUser: "AKIA_TEST",
+      syncKey: "SECRET_TEST",
+      s3Bucket: "my-bucket",
+      s3Region: "ap-northeast-1",
+      s3Prefix: "备份/kiss",
+      s3ForcePathStyle: true,
+      syncEncryptKey: "passphrase",
+    });
+    const copyButton = [...s3View.container.querySelectorAll("button")].find(
+      (element) => element.textContent.trim() === "copy"
+    );
+    await act(async () => copyButton.click());
+    expect(clipboardText.startsWith("kt_")).toBe(true);
+    s3View.unmount();
+
+    const targetView = renderSyncSetting(OPT_SYNCTYPE_WORKER);
+    const importButton = [
+      ...targetView.container.querySelectorAll("button"),
+    ].find((element) => element.textContent.trim() === "import");
+    await act(async () => importButton.click());
+    expect(mockUpdateSync).toHaveBeenLastCalledWith({
+      syncType: OPT_SYNCTYPE_S3,
+      syncUrl: "https://s3.us-east-1.amazonaws.com",
+      syncUser: "AKIA_TEST",
+      syncKey: "SECRET_TEST",
+      s3Bucket: "my-bucket",
+      s3Region: "ap-northeast-1",
+      s3Prefix: "备份/kiss",
+      s3ForcePathStyle: true,
+      syncEncryptKey: "passphrase",
+    });
+
+    const workerView = renderSyncSetting(OPT_SYNCTYPE_WORKER, "", {
+      syncUrl: "https://worker.example.invalid",
+      syncKey: "worker-key",
+      s3Bucket: "stale-bucket",
+      syncEncryptKey: "passphrase",
+    });
+    const workerCopy = [
+      ...workerView.container.querySelectorAll("button"),
+    ].find((element) => element.textContent.trim() === "copy");
+    await act(async () => workerCopy.click());
+    const decodedWorker = JSON.parse(atob(clipboardText.slice(3)));
+    expect(decodedWorker).not.toHaveProperty("s3Bucket");
+    expect(decodedWorker).not.toHaveProperty("s3ForcePathStyle");
+
+    targetView.unmount();
+    workerView.unmount();
+  });
+
+  test("does not log raw share strings or clipboard text when copying or importing", async () => {
+    let clipboardText = "";
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: jest.fn(async (text) => {
+          clipboardText = text;
+        }),
+        readText: jest.fn(async () => clipboardText),
+      },
+      configurable: true,
+    });
+
+    const view = renderSyncSetting(OPT_SYNCTYPE_S3, "", {
+      syncUrl: "https://s3.us-east-1.amazonaws.com",
+      syncUser: "AKIA_SECRET_USER",
+      syncKey: "SECRET_ACCESS_KEY_VALUE",
+      s3Bucket: "my-bucket",
+      syncEncryptKey: "SUPER_SECRET_PASSPHRASE",
+    });
+    const copyButton = [...view.container.querySelectorAll("button")].find(
+      (element) => element.textContent.trim() === "copy"
+    );
+    const importButton = [...view.container.querySelectorAll("button")].find(
+      (element) => element.textContent.trim() === "import"
+    );
+
+    kissLog.mockClear();
+    await act(async () => copyButton.click());
+    expect(clipboardText.startsWith("kt_")).toBe(true);
+    expect(kissLog.mock.calls).toEqual([["Share string copied to clipboard"]]);
+    expect(JSON.stringify(kissLog.mock.calls)).not.toContain(clipboardText);
+    expect(JSON.stringify(kissLog.mock.calls)).not.toContain(
+      "SECRET_ACCESS_KEY_VALUE"
+    );
+
+    kissLog.mockClear();
+    await act(async () => importButton.click());
+    expect(kissLog.mock.calls).toEqual([["read_clipboard"]]);
+    expect(JSON.stringify(kissLog.mock.calls)).not.toContain(clipboardText);
+
+    const invalidClipboard = "not-a-share-string-PRIVATE_CLIPBOARD_TOKEN";
+    clipboardText = invalidClipboard;
+    mockUpdateSync.mockClear();
+    kissLog.mockClear();
+    await act(async () => importButton.click());
+    expect(mockUpdateSync).not.toHaveBeenCalled();
+    expect(kissLog.mock.calls).toEqual([
+      ["read_clipboard"],
+      ["Invalid share string"],
+    ]);
+    expect(JSON.stringify(kissLog.mock.calls)).not.toContain(invalidClipboard);
+
+    view.unmount();
   });
 });

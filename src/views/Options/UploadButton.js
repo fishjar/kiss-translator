@@ -14,6 +14,8 @@ import Button from "@mui/material/Button";
  */
 export default function UploadButton({
   handleImport,
+  onError,
+  disabled = false,
   text,
   fileType = "json",
   fileExts = [".json"],
@@ -37,7 +39,10 @@ export default function UploadButton({
     }
 
     // 粗略的文件类型/后缀校验
-    if (!file.type.includes(fileType)) {
+    if (
+      !file.type.includes(fileType) &&
+      !fileExts.some((ext) => file.name.toLowerCase().endsWith(ext))
+    ) {
       alert(i18n("error_wrong_file_type"));
       return;
     }
@@ -45,8 +50,9 @@ export default function UploadButton({
     // 使用 FileReader 异步读取文本数据并传回回调函数
     const reader = new FileReader();
     reader.onload = async (e) => {
-      handleImport(e.target.result);
+      handleImport(e.target.result, file.name);
     };
+    reader.onerror = () => onError?.();
     reader.readAsText(file);
   };
 
@@ -54,6 +60,7 @@ export default function UploadButton({
     <Button
       size="small"
       variant="outlined"
+      disabled={disabled}
       onClick={handleClick}
       startIcon={<FileUploadIcon />}
     >

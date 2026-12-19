@@ -760,6 +760,94 @@ describe("FileTranslatePage (M2 UI)", () => {
       expect(lib.splitMarkdownBlocks).toHaveBeenCalledWith("# New source");
     });
 
+    test("replacing Markdown drops queued progress and late errors while the next file translates", async () => {
+      const {
+        translateMarkdown,
+        translateTxt,
+      } = require("../../libs/fileTranslate");
+      let rejectOld;
+      let finishNew;
+      translateMarkdown.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          rejectOld = reject;
+        })
+      );
+      translateTxt.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishNew = resolve;
+        })
+      );
+      await act(async () => root.render(<FileTranslatePage />));
+      await upload("old.md");
+      await act(async () => button("一键翻译").click());
+      const [, , , oldSignal, report] = translateMarkdown.mock.calls.at(-1);
+
+      jest.useFakeTimers();
+      try {
+        report(1, 2, { index: 0, target: "old progress" });
+        await upload("new.txt");
+        await act(async () => button("一键翻译").click());
+        expect(oldSignal.aborted).toBe(true);
+        act(() => jest.advanceTimersByTime(60));
+        expect(container.textContent).not.toContain("old progress");
+        await act(async () => rejectOld(new Error("old failure")));
+        expect(container.textContent).not.toContain("old failure");
+        expect(button("取消")).toBeDefined();
+        await act(async () =>
+          finishNew({ text: "new result", comparisons: [] })
+        );
+        expect(container.textContent).toContain("new result");
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test("cancelling TXT keeps only progress received before cancellation", async () => {
+      const { translateTxt } = require("../../libs/fileTranslate");
+      let finish;
+      translateTxt.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      await act(async () => root.render(<FileTranslatePage />));
+      await upload("partial.txt");
+      await act(async () => button("一键翻译").click());
+      const [, , , signal, report] = translateTxt.mock.calls.at(-1);
+      await act(async () => {
+        report(1, 2, { index: 0, target: "kept row" });
+        button("取消").click();
+        report(2, 2, { index: 1, target: "late row" });
+        finish({ text: "late result", comparisons: [] });
+      });
+      expect(signal.aborted).toBe(true);
+      expect(container.textContent).toContain("kept row");
+      expect(container.textContent).not.toContain("late row");
+      expect(container.textContent).not.toContain("late result");
+      expect(button("取消")).toBeUndefined();
+    });
+
+    test("a completed TXT task ignores progress arriving after the final result", async () => {
+      const { translateTxt } = require("../../libs/fileTranslate");
+      translateTxt.mockResolvedValueOnce({
+        text: "final result",
+        comparisons: [],
+      });
+      await act(async () => root.render(<FileTranslatePage />));
+      await upload("done.txt");
+      await act(async () => button("一键翻译").click());
+      const report = translateTxt.mock.calls.at(-1)[4];
+      jest.useFakeTimers();
+      try {
+        report(1, 1, { index: 0, target: "late progress" });
+        act(() => jest.advanceTimersByTime(60));
+        expect(container.textContent).toContain("final result");
+        expect(container.textContent).not.toContain("late progress");
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     test("Markdown source preview alone does not require clearing confirmation", async () => {
       const lib = require("../../libs/fileTranslate");
       lib.splitMarkdownBlocks.mockReturnValue([{ source: "# Original" }]);
@@ -1402,6 +1490,8 @@ describe("FileTranslatePage (M2 UI)", () => {
           image: { ...previous.image, apiSlug: "changed-fallback" },
         };
         await act(async () => root.render(<FileTranslatePage />));
+        expect(container.textContent).toContain("模型译文");
+        expect(container.textContent).not.toContain("translated block");
         await step("翻译文本");
         expect(ops.recognizeFileImage).toHaveBeenCalledTimes(1);
         expect(lib.translateFileText).toHaveBeenCalledTimes(2);
@@ -1409,6 +1499,38 @@ describe("FileTranslatePage (M2 UI)", () => {
           ["Missing", "Missing"]
         );
         expect(container.textContent).toContain("模型译文");
+      } finally {
+        mockSetting.fileTranslateSetting = previous;
+      }
+    });
+    test("changing target language discards image translations before the next recognition", async () => {
+      const previous = mockSetting.fileTranslateSetting;
+      try {
+        const image = { ...previous.image, layoutApiSlug: "" };
+        mockSetting.fileTranslateSetting = { ...previous, image };
+        await setup();
+        ops.recognizeFileImage.mockResolvedValueOnce({
+          items: [
+            {
+              text: "Original",
+              translation: "旧译文",
+              translationLanguage: "zh-CN",
+              translationFromImage: true,
+            },
+          ],
+        });
+        await act(async () => button("一键翻译").click());
+        expect(container.textContent).toContain("旧译文");
+        mockSetting.fileTranslateSetting = {
+          ...previous,
+          image: { ...image, toLang: "ja" },
+        };
+        await act(async () => root.render(<FileTranslatePage />));
+        expect(container.textContent).not.toContain("旧译文");
+        await act(async () => button("一键翻译").click());
+        expect(ops.recognizeFileImage).toHaveBeenCalledTimes(2);
+        expect(lib.translateFileText).toHaveBeenCalledTimes(1);
+        expect(lib.translateFileText.mock.calls[0][1].toLang).toBe("ja");
       } finally {
         mockSetting.fileTranslateSetting = previous;
       }
@@ -2323,12 +2445,15 @@ describe("FileTranslatePage (M2 UI)", () => {
     // 模拟启动试译当前章节
     let oldSignal;
     let oldProgressCallback;
+    let finishOld;
     const { translateEpubChapter } = require("../../libs/fileTranslate");
     translateEpubChapter.mockImplementationOnce(
       (path, filesMap, scene, setting, signal, onProgress) => {
         oldSignal = signal;
         oldProgressCallback = onProgress;
-        return new Promise(() => {}); // 挂起未完成
+        return new Promise((resolve) => {
+          finishOld = resolve;
+        });
       }
     );
 
@@ -2372,14 +2497,35 @@ describe("FileTranslatePage (M2 UI)", () => {
     expect(oldSignal.aborted).toBe(true);
     expect(container.textContent).toContain("Book Two");
 
-    // 2. 如果旧任务滞后的进度回调尝试触发写入旧书内容，验证其被拦截，不污染新书页面
+    // Both books use the same chapter path, so the path alone cannot identify the task.
+    let finishNew;
+    translateEpubChapter.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishNew = resolve;
+      })
+    );
+    const newButton = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "试译当前章节"
+    );
+    await act(async () => newButton.click());
+    const newProgress = translateEpubChapter.mock.calls.at(-1)[5];
+    await act(async () => {
+      newProgress(1, 2, { partialBilingualHtml: "<p>New preview</p>" });
+    });
     await act(async () => {
       oldProgressCallback?.(1, 1, {
         partialBilingualHtml: "<p>旧书残余译文</p>",
       });
+      finishOld({ bilingualHtml: "<p>Old result</p>" });
     });
 
     expect(container.textContent).not.toContain("旧书残余译文");
+    expect(container.textContent).not.toContain("Old result");
+    expect(container.textContent).toContain("New preview");
+    expect(newButton.disabled).toBe(true);
+    await act(async () => finishNew({ bilingualHtml: "<p>New result</p>" }));
+    expect(container.textContent).toContain("New result");
+    expect(newButton.disabled).toBe(false);
   });
 
   test("较早选入但读取慢的 EPUB 绝不覆盖较晚选入的书，且旧错误被静默丢弃（修复 selectFile 乱序竞态）", async () => {
@@ -2866,19 +3012,15 @@ describe("FileTranslatePage (M2 UI)", () => {
     expect(container.textContent).not.toContain("旧译文");
   });
 
-  test("试译章节中途出错或取消后，章节状态收敛为 idle 且清空半成品译文（第二轮修复问题 3）", async () => {
+  const startChapterTrial = async () => {
     const { translateEpubChapter } = require("../../libs/fileTranslate");
-    let progressCb;
+    let resolveTask;
     let rejectTask;
-    const taskPromise = new Promise((_, reject) => {
-      rejectTask = reject;
-    });
-
-    translateEpubChapter.mockImplementationOnce(
-      (path, filesMap, scene, setting, signal, onProgress) => {
-        progressCb = onProgress;
-        return taskPromise;
-      }
+    translateEpubChapter.mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        resolveTask = resolve;
+        rejectTask = reject;
+      })
     );
 
     const containerXml = `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`;
@@ -2920,8 +3062,9 @@ describe("FileTranslatePage (M2 UI)", () => {
     });
 
     // 模拟流式写入了半截未完成译文
+    const [, , , , signal, progressCb] = translateEpubChapter.mock.calls.at(-1);
     await act(async () => {
-      progressCb?.(1, 2, {
+      progressCb(1, 2, {
         partialBilingualHtml:
           "<p>Original Chapter Content</p><p>Partial Trans Text</p>",
         partialTargetHtml: "<p>Partial Trans Text</p>",
@@ -2929,16 +3072,54 @@ describe("FileTranslatePage (M2 UI)", () => {
     });
 
     expect(container.textContent).toContain("Partial Trans Text");
+    return { translateBtn, signal, progressCb, resolveTask, rejectTask };
+  };
 
-    // 模拟任务失败抛错并中断
+  test("a failed chapter trial clears the preview and ignores late progress", async () => {
+    const { rejectTask, progressCb } = await startChapterTrial();
     await act(async () => {
       rejectTask(new Error("Translation Error"));
     });
-
-    // 验证失败后，半截译文被清理，页面展示原本内容，不残留残缺译文
+    expect(container.textContent).toContain("Translation Error");
     expect(container.textContent).not.toContain("Partial Trans Text");
+    await act(async () => {
+      progressCb(2, 2, { partialBilingualHtml: "<p>Late preview</p>" });
+    });
+    expect(container.textContent).not.toContain("Late preview");
     expect(container.textContent).toContain("Original Chapter Content");
   });
+
+  test.each(["resolves", "rejects"])(
+    "a cancelled chapter trial is retryable when the request %s",
+    async (outcome) => {
+      const { translateBtn, signal, resolveTask, rejectTask } =
+        await startChapterTrial();
+      const stop = [...container.querySelectorAll("button")].find(
+        (button) => button.textContent === "停止"
+      );
+      await act(async () => stop.click());
+      expect(signal.aborted).toBe(true);
+      await act(async () => {
+        if (outcome === "resolves") {
+          resolveTask({ bilingualHtml: "<p>Late result</p>" });
+        } else {
+          rejectTask(new Error("Late error"));
+        }
+      });
+      expect(container.textContent).not.toContain("Partial Trans Text");
+      expect(container.textContent).not.toContain("Late result");
+      expect(container.textContent).not.toContain("Late error");
+      expect(container.textContent).toContain("Original Chapter Content");
+      expect(translateBtn.disabled).toBe(false);
+
+      const { translateEpubChapter } = require("../../libs/fileTranslate");
+      translateEpubChapter.mockResolvedValueOnce({
+        bilingualHtml: "<p>Retry succeeded</p>",
+      });
+      await act(async () => translateBtn.click());
+      expect(container.textContent).toContain("Retry succeeded");
+    }
+  );
 
   test("单章 HTML 导出严格过滤正文中的 script 标签与 on* 事件属性（第三轮修复问题 1）", async () => {
     const originalCreate = URL.createObjectURL;
