@@ -166,6 +166,7 @@ export class YouTubeSubtitleList {
       enableHoverLookup = false,
       autoFavWord = false,
       hoverLookupCloseDelay = 2,
+      getTranslationConfig = null,
       getSummaryConfig = null,
       getVideoMetadata = null,
       asrActions = null,
@@ -177,6 +178,7 @@ export class YouTubeSubtitleList {
     this.i18n = i18n;
     this.enableHoverLookup = enableHoverLookup;
     this.autoFavWord = autoFavWord;
+    this.getTranslationConfig = getTranslationConfig;
     this.getSummaryConfig = getSummaryConfig;
     this.getVideoMetadata = getVideoMetadata;
     this.asrActions = asrActions;
@@ -280,6 +282,7 @@ export class YouTubeSubtitleList {
       this._wordTooltipController = new WordTooltipController({
         getVideoContainer: () => this._getPlayerElement(),
         getTimestamp: () => this.videoEl.currentTime * 1000,
+        getTranslationConfig: this.getTranslationConfig,
         autoFavWord: this.autoFavWord,
         closeDelay: hoverLookupCloseDelay,
         i18n: this.i18n,
@@ -1726,7 +1729,9 @@ export class YouTubeSubtitleList {
     // 字幕原文
     const textSpan = document.createElement("div");
     textSpan.className = "kiss-youtube-original";
-    textSpan.style.cssText = `color: var(--kt-text); font-size: 14px; line-height: 1.4; margin-bottom: 4px;`;
+    textSpan.dataset.kissLine = "origin";
+    textSpan.dir = "auto";
+    textSpan.style.cssText = `color: var(--kt-text); font-size: 14px; line-height: 1.4; margin-bottom: 4px; unicode-bidi: plaintext;`;
     if (this.enableHoverLookup) {
       textSpan.innerHTML = trustedTypesHelper.createHTML(
         wrapWordsWithSpans(sub.text || "")
@@ -1742,9 +1747,11 @@ export class YouTubeSubtitleList {
     // 字幕译文（在翻译未返回前默认隐藏 display: none）
     const translationEl = document.createElement("div");
     translationEl.className = "kiss-youtube-translation";
+    translationEl.dataset.kissLine = "translation";
+    translationEl.dir = "auto";
     translationEl.textContent = sub.translation || "";
     translationEl.style.display = sub.translation ? "block" : "none";
-    translationEl.style.cssText = `color: var(--kt-subtext); font-size: 13px; line-height: 1.4; font-style: italic; min-height: 18px;`;
+    translationEl.style.cssText = `color: var(--kt-subtext); font-size: 13px; line-height: 1.4; font-style: italic; min-height: 18px; unicode-bidi: plaintext;`;
 
     li.addEventListener("mouseenter", () => {
       if (!li.classList.contains("active-subtitle")) li.style.opacity = 1;

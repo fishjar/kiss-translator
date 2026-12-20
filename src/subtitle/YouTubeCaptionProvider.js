@@ -6,7 +6,10 @@ import {
   TERMINOLOGY_INDEX,
 } from "../libs/terminologyStorage";
 import { apiSubtitle, apiSummarizeContext } from "../apis/index.js";
-import { BilingualSubtitleManager } from "./BilingualSubtitleManager.js";
+import {
+  BilingualSubtitleManager,
+  buildHoverTranslationConfig,
+} from "./BilingualSubtitleManager.js";
 import { YouTubeSubtitleList } from "./YouTubeSubtitleList.js";
 import { API_SPE_TYPES } from "../config";
 import { supportsApiCapability } from "../config/serviceSelection";
@@ -2184,6 +2187,7 @@ export class YouTubeCaptionProvider {
           toLang: this.#asrState.translationLanguage || this.#setting.toLang,
         }),
         fromLang: this.#fromLang,
+        getTranslationConfig: () => this.#getHoverTranslationConfig(),
         docInfo: this.#docInfo,
         beforeTranslate: () => this.#ensureCaptionContext(processingVersion),
         onTranslationComplete: (cue) => {
@@ -2211,6 +2215,17 @@ export class YouTubeCaptionProvider {
     this.#managerInstance.start();
 
     this.#playerUi.hideYtCaption();
+  }
+
+  #getHoverTranslationConfig() {
+    const toLang = this.#asr?.active
+      ? this.#asrState.translationLanguage || this.#setting.toLang
+      : this.#setting.toLang;
+    return buildHoverTranslationConfig({
+      ...this.#setting,
+      fromLang: this.#fromLang,
+      toLang,
+    });
   }
 
   #ensureSubtitleList() {
@@ -2251,6 +2266,7 @@ export class YouTubeCaptionProvider {
       ),
       autoFavWord: this.#setting.autoFavWord === true,
       hoverLookupCloseDelay: this.#setting.hoverLookupCloseDelay,
+      getTranslationConfig: () => this.#getHoverTranslationConfig(),
       getSummaryConfig: () => ({
         summaryApiSlug: this.#setting.summaryApiSlug,
         summaryPromptSlug: this.#setting.summaryPromptSlug,

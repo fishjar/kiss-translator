@@ -149,7 +149,7 @@ export const addWordHoverStyles = () => {
  * @returns {string} 替换为带 span 标签的 HTML 字符串
  */
 const WORD_CHAR =
-  "(?![\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}])\\p{L}";
+  "(?![\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}])\\p{L}\\p{M}*";
 const WORD_SPAN_RE = new RegExp(
   `((?:${WORD_CHAR})+(?:['’](?:${WORD_CHAR})+)*)`,
   "gu"
@@ -187,6 +187,7 @@ export class WordTooltipController {
     this.closeTimeout = null;
     this.activeWordEl = null;
     this.currentWord = null;
+    this.lookupAbortController = null;
     this.inTooltip = false;
     this.destroyed = false;
     this.listeners = new AbortController();
@@ -290,6 +291,9 @@ export class WordTooltipController {
   ) {
     if (this.destroyed) return;
     this.#cancelTimers();
+    this.lookupAbortController?.abort();
+    const lookupController = new AbortController();
+    this.lookupAbortController = lookupController;
     this.tooltipEl?.remove();
     this.inTooltip = false;
     this.currentWord = word;
@@ -322,9 +326,23 @@ export class WordTooltipController {
       { signal: this.listeners.signal }
     );
     this.tooltipEl.className = "kiss-word-tooltip";
-    this.tooltipEl.innerHTML = trustedTypesHelper.createHTML(
-      `<div class="kiss-word-tooltip-header"><span>${word}</span><button class="kiss-word-tooltip-close" type="button">×</button></div><div class="kiss-word-loading">Looking up...</div>`
-    );
+    {
+      const header = document.createElement("div");
+      header.className = "kiss-word-tooltip-header";
+      const title = document.createElement("span");
+      title.dir = "auto";
+      title.textContent = word;
+      const closeBtn = document.createElement("button");
+      closeBtn.className = "kiss-word-tooltip-close";
+      closeBtn.type = "button";
+      closeBtn.textContent = "×";
+      header.appendChild(title);
+      header.appendChild(closeBtn);
+      const loading = document.createElement("div");
+      loading.className = "kiss-word-loading";
+      loading.textContent = "Looking up...";
+      this.tooltipEl.replaceChildren(header, loading);
+    }
 
     this.tooltipEl.style.maxWidth = "300px";
     this.tooltipEl.style.maxHeight = "400px";
@@ -338,17 +356,42 @@ export class WordTooltipController {
         transConfig?.toLang && !isChineseLang(transConfig.toLang);
 
       if (hasNonChineseTarget) {
-        const isFromTranslation = lineRole === "translation";
-        const effectiveFrom =
-          isFromTranslation && transConfig.toLang
-            ? transConfig.toLang
-            : transConfig.fromLang || "auto";
-        const effectiveTo =
-          isFromTranslation &&
-          transConfig.fromLang &&
-          transConfig.fromLang !== "auto"
+        if (!transConfig.apiSetting) {
+          this.#renderTranslationResult(
+            word,
+            "",
+            transConfig.fromLang,
+            transConfig.toLang,
+            { timestamp, phonetic: "", definition: "", examples: [] },
+            "Translation service unavailable"
+          );
+          return;
+        }
+
+        const knownFromLang =
+          transConfig.fromLang && transConfig.fromLang !== "auto"
             ? transConfig.fromLang
-            : transConfig.toLang;
+            : "";
+        const isFromTranslation = lineRole === "translation";
+
+        if (isFromTranslation && !knownFromLang) {
+          this.#renderTranslationResult(
+            word,
+            "",
+            "auto",
+            transConfig.toLang,
+            { timestamp, phonetic: "", definition: "", examples: [] },
+            "Source language unavailable for reverse lookup"
+          );
+          return;
+        }
+
+        const effectiveFrom = isFromTranslation
+          ? transConfig.toLang
+          : knownFromLang || "auto";
+        const effectiveTo = isFromTranslation
+          ? knownFromLang
+          : transConfig.toLang;
 
         const res = await apiTranslate({
           text: word,
@@ -357,6 +400,7 @@ export class WordTooltipController {
           apiSetting: transConfig.apiSetting,
           useCache: true,
           translateVariants: transConfig.translateVariants ?? true,
+          signal: lookupController.signal,
         });
         if (!current()) return;
 
@@ -385,7 +429,6 @@ export class WordTooltipController {
           effectiveTo,
           wordData
         );
-        this.#positionTooltip(sourceEl);
         return;
       }
 
@@ -411,7 +454,7 @@ export class WordTooltipController {
       if (!current()) return;
       this.#renderDictionaryResult(word, dictResult, wordData);
     } catch (error) {
-      if (!current()) return;
+      if (!current() || error?.name === "AbortError") return;
       logger
         .child("subtitle")
         .warn("Dictionary lookup failed for word:", word, error);
@@ -424,13 +467,29 @@ export class WordTooltipController {
       });
 
       if (this.tooltipEl) {
-        this.tooltipEl.innerHTML =
-          trustedTypesHelper.createHTML(`<div class="kiss-word-tooltip-header">
-        <span>${word}</span>
-        <button class="kiss-word-tooltip-close" type="button">×</button>
-      </div>
-      <div class="kiss-word-definition">Failed to load definition</div>`);
+        const header = document.createElement("div");
+        header.className = "kiss-word-tooltip-header";
+        const title = document.createElement("span");
+        title.dir = "auto";
+        title.textContent = word;
+        const closeBtn = document.createElement("button");
+        closeBtn.className = "kiss-word-tooltip-close";
+        closeBtn.type = "button";
+        closeBtn.textContent = "×";
+        header.appendChild(title);
+        header.appendChild(closeBtn);
+        const body = document.createElement("div");
+        body.className = "kiss-word-definition";
+        body.textContent = "Failed to load definition";
+        this.tooltipEl.replaceChildren(header, body);
         this.#addFavoriteButton(word, { timestamp });
+      }
+    } finally {
+      if (this.lookupAbortController === lookupController) {
+        this.lookupAbortController = null;
+      }
+      if (current()) {
+        this.#positionTooltip(sourceEl);
       }
     }
   }
@@ -472,7 +531,14 @@ export class WordTooltipController {
     }
   }
 
-  #renderTranslationResult(word, translated, fromLang, toLang, wordData) {
+  #renderTranslationResult(
+    word,
+    translated,
+    fromLang,
+    toLang,
+    wordData,
+    emptyText = "No translation found"
+  ) {
     if (!this.tooltipEl) return;
     const header = document.createElement("div");
     header.className = "kiss-word-tooltip-header";
@@ -503,7 +569,7 @@ export class WordTooltipController {
     body.className = translated
       ? "kiss-word-translation"
       : "kiss-word-definition";
-    body.textContent = translated || "No translation found";
+    body.textContent = translated || emptyText;
 
     this.tooltipEl.replaceChildren(header, body);
     this.#addFavoriteButton(word, wordData);
@@ -511,6 +577,8 @@ export class WordTooltipController {
 
   hideWordTooltip(relatedTarget = null) {
     this.#cancelTimers();
+    this.lookupAbortController?.abort();
+    this.lookupAbortController = null;
     const wasOpen = !!this.tooltipEl;
     this.tooltipEl?.remove();
     this.tooltipEl = null;
