@@ -43,10 +43,11 @@ function raceWithAbort(promise, signal) {
 }
 const MAX_REMOTE_CHUNK_SPLIT_DEPTH = 3;
 const NON_SPLITTABLE_HTTP_STATUSES = new Set([401, 402, 403, 404, 429]);
-const LEGACY_NON_SPLITTABLE_HTTP_STATUS_RE =
-  /(?:HTTP(?:\s+error!?)?\s*(?:status)?[:\s]*|status[:=\s]+)(401|402|403|404|429)\b/i;
+const SPLITTABLE_HTTP_STATUSES = new Set([408, 413, 504, 524]);
+const LEGACY_HTTP_STATUS_RE =
+  /(?:HTTP(?:\s+error!?)?\s*(?:status)?[:\s]*|status[:=\s]+)([1-5]\d{2})\b/i;
 const REMOTE_SPLIT_SIZE_OR_TIMEOUT_RE =
-  /\b(408|413|504|524)\b|payload\s+too\s+large|request\s+entity\s+too\s+large|file\s+too\s+large|audio\s+too\s+long|exceed(?:s|ed)?\s+(?:the\s+)?(?:max(?:imum)?\s+)?(?:size|length|duration|limit)|too\s+large|too\s+long|duration\s+limit|size\s+limit|timed?\s*out|timeout/i;
+  /payload\s+too\s+large|request\s+entity\s+too\s+large|file\s+too\s+large|audio\s+too\s+long|exceed(?:s|ed)?\s+(?:the\s+)?(?:max(?:imum)?\s+)?(?:size|length|duration|limit)|too\s+large|too\s+long|duration\s+limit|size\s+limit|timed?\s*out|timeout/i;
 const slots = new Map();
 const rank = { failed: 0, recognized: 1, segmented: 2, translated: 3 };
 const ranges = (chunks, total) =>
@@ -268,10 +269,20 @@ export class AsrVideoSession {
         ? NaN
         : Number(rawStatus);
     const hasStatus = Number.isFinite(status) && status > 0;
-    if (hasStatus && NON_SPLITTABLE_HTTP_STATUSES.has(status)) return false;
     const msg = [cause?.message, cause?.details].filter(Boolean).join(" ");
-    // 仅在缺失结构化 HTTP 状态码时回退匹配状态前缀，避免把正文里的 "audio 401 seconds" 误判为 HTTP 401。
-    if (!hasStatus && LEGACY_NON_SPLITTABLE_HTTP_STATUS_RE.test(msg)) {
+    // 缺失结构化 HTTP 状态码时仅按严格 HTTP 前缀提取首个状态码，避免正文里的 "audio 401 seconds" / "model-408" 等普通数字误判。
+    const legacyStatusMatch = hasStatus
+      ? null
+      : msg.match(LEGACY_HTTP_STATUS_RE);
+    const effectiveStatus = hasStatus
+      ? status
+      : legacyStatusMatch
+        ? Number(legacyStatusMatch[1])
+        : NaN;
+    if (
+      Number.isFinite(effectiveStatus) &&
+      NON_SPLITTABLE_HTTP_STATUSES.has(effectiveStatus)
+    ) {
       return false;
     }
     if (
@@ -284,9 +295,14 @@ export class AsrVideoSession {
     ) {
       return true;
     }
-    // 仅在 HTTP/服务错误明确指向体积超限、时长超限或超时时才拆块，避免 500/鉴权/网络异常放大请求次数。
+    // 仅在 HTTP/服务错误属于可拆块状态码或明确指向体积/时长超限、超时语义时才拆块，避免 400/500/鉴权/网络异常放大请求次数。
     if (["HTTP_ERROR", "PROVIDER_ERROR", "ASR_FAILED"].includes(code)) {
-      if (status === 413) return true;
+      if (
+        Number.isFinite(effectiveStatus) &&
+        SPLITTABLE_HTTP_STATUSES.has(effectiveStatus)
+      ) {
+        return true;
+      }
       return REMOTE_SPLIT_SIZE_OR_TIMEOUT_RE.test(msg);
     }
     return false;
@@ -1181,9 +1197,10 @@ export class AsrVideoSession {
       });
     this.emit();
   }
-  /** 计算 chunk 区间减去已落盘 blocks 覆盖范围后的实际缺失子区间。 */
+  /** 计算 chunk 区间减去已落盘非失败 blocks 覆盖范围后的实际缺失子区间。 */
   subtractCoveredIntervals(startSample, endSample) {
     const covered = [...this.blocks.values()]
+      .filter((block) => block.stage !== "failed")
       .map((block) => ({
         start: Math.max(startSample, block.startSample),
         end: Math.min(
@@ -1356,25 +1373,27 @@ export class AsrVideoSession {
       checkAudio();
       if (indexOnly) {
         this.indexedUntil = chunk.endSample;
+        lastIndexStart = undefined;
         const gaps = this.subtractCoveredIntervals(
           chunk.startSample,
           chunk.endSample
         );
-        // 已被已落盘 blocks 完全覆盖的区间不再入队也不上报 waiting，避免边界不对齐时重复识别产生重叠字幕；
-        // 若起点恰好命中已有 block，则仅保留原索引位置以维持既有重试与回填语义。
+        // 已被非失败 blocks 完全覆盖的区间不再入队也不上报 waiting，避免边界不对齐时重复识别产生重叠字幕；
+        // 仅在起止边界与已有 block 完全一致时保留原索引位置并记录 lastIndexStart，防止错标中间块为 endOfMedia 或截短已有索引。
         if (gaps.length === 0) {
-          if (this.blocks.has(chunk.startSample)) {
+          const savedBlock = this.blocks.get(chunk.startSample);
+          if (savedBlock && savedBlock.endSample === chunk.endSample) {
             this.chunkIndex.set(chunk.startSample, {
               startSample: chunk.startSample,
               endSample: chunk.endSample,
               silent: chunk.silent,
             });
             lastIndexStart = chunk.startSample;
-          } else {
-            lastIndexStart = undefined;
-            if (!this.recognitionRetries.has(chunk.startSample)) {
-              this.chunkIndex.delete(chunk.startSample);
-            }
+          } else if (
+            !savedBlock &&
+            !this.recognitionRetries.has(chunk.startSample)
+          ) {
+            this.chunkIndex.delete(chunk.startSample);
           }
           this.emit();
           this.wake();
@@ -1387,7 +1406,10 @@ export class AsrVideoSession {
         }));
         for (const indexed of targets) {
           this.chunkIndex.set(indexed.startSample, indexed);
-          lastIndexStart = indexed.startSample;
+          // 仅当缺口终点与原始扫描块终点对齐时才记为 EOF 候选，避免尾部部分重叠时误把前序缺口标为 endOfMedia。
+          if (indexed.endSample === chunk.endSample) {
+            lastIndexStart = indexed.startSample;
+          }
           if (!this.blocks.has(indexed.startSample))
             this.onTask({
               id: `block-${indexed.startSample}`,

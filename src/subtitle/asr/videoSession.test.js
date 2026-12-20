@@ -2198,7 +2198,7 @@ test("setTranslationTarget forwards cached ASR context summary to replacement te
   );
 });
 
-test("fully covered misaligned intervals are skipped on index scan and purged during reconciliation without duplicate subtitles", async () => {
+test("fully covered misaligned intervals are skipped in runRecognition and purged during reconciliation without duplicate subtitles", async () => {
   const onTask = jest.fn();
   const sampleRate = 16000;
   const cachedFullBlock = {
@@ -2218,10 +2218,11 @@ test("fully covered misaligned intervals are skipped on index scan and purged du
     ],
   };
   const test = setup({
-    durationMs: 60000,
+    durationMs: 80000,
     asrService: {
       apiSlug: "remote",
       apiType: "Plugin",
+      asrTimestampSupport: "supported",
       asrMaxDurationSeconds: 20,
     },
     cached: {
@@ -2232,9 +2233,39 @@ test("fully covered misaligned intervals are skipped on index scan and purged du
     onTask,
   });
 
-  // 1. 若 chunkIndex 已存在被 [0, 60s) 完全覆盖的不对齐区间 [30s, 50s)，reconcileChunkIndexWithBlocks 应将其移除。
+  // 构造 0..80s 帧输出（每 2s 一帧），使真实 start() -> ensureIndex() + runRecognition() 完整执行。
+  test.createDecoder.mockImplementation((onAudio) => ({
+    async append(bytes) {
+      const index = bytes[0];
+      if (!index) return;
+      await onAudio({
+        channels: [new Float32Array(2 * sampleRate).fill(0.1)],
+        sampleRate,
+        timestamp: (index - 1) * 2,
+      });
+    },
+    finish: jest.fn(async () => {}),
+    close: jest.fn(),
+  }));
+
   await test.session.start();
-  await until(() => test.session.restored);
+  await until(() => test.session.state.phase === "complete");
+
+  // 只有未覆盖的 [60s, 80s) 进入识别（受 AAC 边界留白切分为 [60, 75] 与 [75, 80]），已覆盖的 [0, 60s) 不会重复识别或产生重叠字幕。
+  expect(
+    test.recognize.mock.calls.map(([, chunk]) => [
+      chunk.startSample / sampleRate,
+      chunk.endSample / sampleRate,
+    ])
+  ).toEqual([
+    [60, 75],
+    [75, 80],
+  ]);
+  expect(test.session.blocks.get(0).subtitles).toEqual(
+    cachedFullBlock.subtitles
+  );
+
+  // 若 chunkIndex 混入落在 [0, 60s) 内部的不对齐区间 [30s, 50s)，reconcileChunkIndexWithBlocks 应将其移除且不再调度。
   test.session.chunkIndex.set(30 * sampleRate, {
     startSample: 30 * sampleRate,
     endSample: 50 * sampleRate,
@@ -2242,42 +2273,73 @@ test("fully covered misaligned intervals are skipped on index scan and purged du
   });
   test.session.reconcileChunkIndexWithBlocks();
   expect(test.session.chunkIndex.has(30 * sampleRate)).toBe(false);
+  expect(
+    onTask.mock.calls.filter(
+      ([task]) =>
+        task.recognition === "waiting" &&
+        task.startMs < 60000 &&
+        task.endMs <= 60000 &&
+        task.startMs > 0
+    )
+  ).toHaveLength(0);
+});
 
-  // 2. 扫描器以 indexOnly 模式产出落在 [0, 60s) 内部的子区间 [30s, 50s) 时，不应入队、不上报 waiting、也不触发重识别或重叠字幕。
-  onTask.mockClear();
-  test.recognize.mockClear();
+test("partial tail overlap keeps the uncovered prefix endOfMedia false and marks the covering tail block", async () => {
+  const sampleRate = 16000;
+  const cachedTail = {
+    startSample: 40 * sampleRate,
+    endSample: 60 * sampleRate,
+    silent: false,
+    endOfMedia: false,
+    stage: "recognized",
+    segments: [{ start: 40, end: 60, text: "tail speech" }],
+    subtitles: [],
+  };
+  const test = setup({
+    durationMs: 60000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 25,
+    },
+    cached: {
+      chunks: [cachedTail],
+      recognition: { complete: false },
+      translation: { complete: false },
+    },
+  });
+  await test.session.start();
+  await until(() => test.session.restored);
+
   const segmentParts = [
     { index: 0, startMs: 0, endMs: 0, data: new Uint8Array([0]).buffer },
     {
-      index: 16,
-      startMs: 30000,
-      endMs: 50000,
-      data: new Uint8Array([16]).buffer,
+      index: 18,
+      startMs: 35000,
+      endMs: 60000,
+      data: new Uint8Array([18]).buffer,
     },
   ];
+  const partMap = new Map(segmentParts.map((part) => [part.index, part]));
+  test.download.index.clear();
   for (const part of segmentParts) {
     test.download.index.set(part.index, part);
   }
-  const partMap = new Map(segmentParts.map((part) => [part.index, part]));
   test.cache.getAudio.mockImplementation(async (_sessionId, index) =>
     partMap.get(index)
   );
-  test.download.expectedSegments = 16;
+  test.download.expectedSegments = 18;
   test.download.complete = () => true;
-  test.download.segmentsFor = async function* () {
-    for (const part of segmentParts) yield part;
-  };
   test.createDecoder.mockImplementation((onAudio) => ({
     async append(bytes) {
-      const index = bytes[0];
-      if (index === 16) {
-        for (let offset = 0; offset < 20; offset += 2) {
-          await onAudio({
-            channels: [new Float32Array(2 * sampleRate).fill(0.1)],
-            sampleRate,
-            timestamp: 30 + offset,
-          });
-        }
+      if (bytes[0] !== 18) return;
+      for (let offset = 0; offset < 25; offset += 5) {
+        await onAudio({
+          channels: [new Float32Array(5 * sampleRate).fill(0.1)],
+          sampleRate,
+          timestamp: 35 + offset,
+        });
       }
     },
     finish: jest.fn(async () => {}),
@@ -2285,25 +2347,45 @@ test("fully covered misaligned intervals are skipped on index scan and purged du
   }));
   test.session.download = test.download;
   await test.session.decodeRange(
-    { start: 30 * sampleRate, end: 50 * sampleRate },
+    { start: 35 * sampleRate, end: 60 * sampleRate },
     true
   );
 
-  // 确认扫描器确实推进到了 50s（即 submit 已处理该区间），而非空跑通过。
-  expect(test.session.indexedUntil).toBeGreaterThanOrEqual(50 * sampleRate);
-  expect(test.session.chunkIndex.size).toBe(0);
+  // [35s, 40s) 只是尾块前缀缺口，不得误标为 endOfMedia；真正覆盖 60s 末尾的 [40s, 60s) 应补标 endOfMedia。
+  expect(test.session.chunkIndex.get(35 * sampleRate)).toMatchObject({
+    startSample: 35 * sampleRate,
+    endSample: 40 * sampleRate,
+  });
+  expect(test.session.chunkIndex.get(35 * sampleRate).endOfMedia).toBeFalsy();
+  expect(test.session.blocks.get(40 * sampleRate).endOfMedia).toBe(true);
+});
+
+test("failed blocks are not treated as covered during misaligned rescan so manual retry still finds an index entry", async () => {
+  const sampleRate = 16000;
+  const test = setup({
+    durationMs: 60000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 30,
+    },
+  });
+  await test.session.start();
+  await until(() => test.session.restored);
+  test.session.blocks.set(30 * sampleRate, {
+    startSample: 30 * sampleRate,
+    endSample: 60 * sampleRate,
+    silent: false,
+    endOfMedia: true,
+    stage: "failed",
+    errorCode: "ASR_FAILED",
+    segments: [],
+    subtitles: [],
+  });
   expect(
-    onTask.mock.calls.filter(([task]) => task.recognition === "waiting")
-  ).toHaveLength(0);
-  expect(test.recognize).not.toHaveBeenCalled();
-  expect(test.session.subtitles()).toEqual([
-    expect.objectContaining({
-      start: 0,
-      end: 60000,
-      text: "cached speech",
-      translation: "已缓存字幕",
-    }),
-  ]);
+    test.session.subtractCoveredIntervals(28 * sampleRate, 58 * sampleRate)
+  ).toEqual([{ startSample: 28 * sampleRate, endSample: 58 * sampleRate }]);
 });
 
 test("shouldSplitRemoteChunkOnError prefers structured HTTP status over numbers in error body", () => {
@@ -2316,10 +2398,19 @@ test("shouldSplitRemoteChunkOnError prefers structured HTTP status over numbers 
   });
   const chunk = { startSample: 0, endSample: 30 * 16000, splitDepth: 0 };
 
-  // HTTP 413 响应正文含有 "401 seconds" 等普通数字时仍应允许拆块。
+  // HTTP 413 响应正文含有 "401 seconds" 或 "upstream status: 429" 时仍应允许拆块。
   expect(
     test.session.shouldSplitRemoteChunkOnError(
       Object.assign(new Error("audio 401 seconds exceeds duration limit"), {
+        code: "HTTP_ERROR",
+        status: 413,
+      }),
+      chunk
+    )
+  ).toBe(true);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("upstream status: 429"), {
         code: "HTTP_ERROR",
         status: 413,
       }),
@@ -2343,6 +2434,42 @@ test("shouldSplitRemoteChunkOnError prefers structured HTTP status over numbers 
       chunk
     )
   ).toBe(true);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("HTTP 413 Payload Too Large"), {
+        code: "HTTP_ERROR",
+      }),
+      chunk
+    )
+  ).toBe(true);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("HTTP 408 Request Timeout"), {
+        code: "HTTP_ERROR",
+      }),
+      chunk
+    )
+  ).toBe(true);
+
+  // HTTP 400/500 正文中的普通数字（如 "model-408"、"error id 504"）不得误触发拆块。
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("Invalid parameter for model-408"), {
+        code: "HTTP_ERROR",
+        status: 400,
+      }),
+      chunk
+    )
+  ).toBe(false);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("error id 504"), {
+        code: "HTTP_ERROR",
+        status: 500,
+      }),
+      chunk
+    )
+  ).toBe(false);
 
   // 真实 HTTP 401/429（结构化状态码或旧式 HTTP 状态前缀）不得拆块重试。
   expect(

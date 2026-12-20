@@ -35,8 +35,9 @@ function buildDashscopeUrl(baseUrl, path) {
 
 async function readAssetBytes(ctx, ref) {
   const blob = ctx.assets.get(ref);
-  if (blob.size > 8 * 1024 * 1024)
-    throw providerError("RESOURCE_BUDGET_EXCEEDED", "Asset exceeds 8 MiB.");
+  // 仅音频转写链路放宽至 16 MiB（与 transport.js 一致）；视觉协议仍保留独立的 8 MiB 限制。
+  if (blob.size > 16 * 1024 * 1024)
+    throw providerError("RESOURCE_BUDGET_EXCEEDED", "Asset exceeds 16 MiB.");
   const actualMime = String(blob.type || "")
     .split(";")[0]
     .trim()

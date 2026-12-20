@@ -161,3 +161,47 @@ test("a deadline consumed by relay startup is not reset in the host", () => {
   );
   expect(jest.getTimerCount()).toBe(0);
 });
+
+test("host forwards integer HTTP status on error and omits non-integer status", async () => {
+  const connection = port();
+  const invoke = () =>
+    createInvocation(
+      async () => {
+        throw Object.assign(new Error("Payload too large"), {
+          code: "HTTP_ERROR",
+          status: 413,
+        });
+      },
+      { timeoutMs: 100 }
+    );
+  serveProviderPort(connection, start, invoke);
+  await flush();
+  expect(connection.postMessage).toHaveBeenLastCalledWith({
+    type: "error",
+    error: {
+      code: "HTTP_ERROR",
+      message: "Payload too large",
+      status: 413,
+    },
+  });
+
+  const connectionNoStatus = port();
+  const invokeNoStatus = () =>
+    createInvocation(
+      async () => {
+        throw Object.assign(new Error("Generic failure"), {
+          code: "PROVIDER_ERROR",
+          status: "413",
+        });
+      },
+      { timeoutMs: 100 }
+    );
+  serveProviderPort(connectionNoStatus, start, invokeNoStatus);
+  await flush();
+  const sent = connectionNoStatus.postMessage.mock.calls.at(-1)[0];
+  expect(sent.error).toEqual({
+    code: "PROVIDER_ERROR",
+    message: "Generic failure",
+  });
+  expect(sent.error).not.toHaveProperty("status");
+});

@@ -188,6 +188,7 @@ export function installProviderRelay() {
             error: {
               code: error.code || "PROVIDER_ERROR",
               message: error.message,
+              ...(Number.isInteger(error.status) && { status: error.status }),
             },
           });
       }

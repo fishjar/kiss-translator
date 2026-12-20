@@ -113,3 +113,64 @@ test("runDashscopeMtUni translates batch texts and validates baseUrl", async () 
   );
   expect(result).toEqual({ items: [{ text: "你好" }, { text: "世界" }] });
 });
+
+test("runDashscopeMultimodalAsr allows 9 MiB audio and rejects >16 MiB audio", async () => {
+  const jsonBody = JSON.stringify({
+    output: {
+      text: "ok",
+      sentence: {
+        sentence_end: true,
+        begin_time: 0,
+        end_time: 1000,
+        text: "ok",
+        words: [],
+      },
+    },
+  });
+  const nineMiB = new Uint8Array(9 * 1024 * 1024);
+  const ctxOk = {
+    assets: {
+      get: () => ({
+        size: nineMiB.byteLength,
+        type: "audio/mp4",
+        arrayBuffer: async () => nineMiB.buffer,
+      }),
+    },
+    helpers: {
+      openai: {
+        audio: { parseTranscription: ({ body }) => body },
+      },
+    },
+    http: {
+      request: async () => ({ status: 200, body: jsonBody }),
+    },
+  };
+  await expect(
+    runDashscopeMultimodalAsr(
+      { baseUrl: "https://dashscope.aliyuncs.com/api/v1", model: "qwen3-asr" },
+      { audio: { assetId: "a1", mimeType: "audio/mp4" } },
+      ctxOk
+    )
+  ).resolves.toMatchObject({ text: "ok" });
+
+  const ctxOversized = {
+    ...ctxOk,
+    assets: {
+      get: () => ({
+        size: 16 * 1024 * 1024 + 1,
+        type: "audio/mp4",
+        arrayBuffer: async () => new ArrayBuffer(0),
+      }),
+    },
+  };
+  await expect(
+    runDashscopeMultimodalAsr(
+      { baseUrl: "https://dashscope.aliyuncs.com/api/v1", model: "qwen3-asr" },
+      { audio: { assetId: "a2", mimeType: "audio/mp4" } },
+      ctxOversized
+    )
+  ).rejects.toMatchObject({
+    code: "RESOURCE_BUDGET_EXCEEDED",
+    message: "Asset exceeds 16 MiB.",
+  });
+});

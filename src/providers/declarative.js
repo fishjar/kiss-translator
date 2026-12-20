@@ -216,8 +216,9 @@ async function runProtocol(rule, input, ctx, descriptor = {}) {
         `Unsupported audio MIME type: ${input.audio?.mimeType || "unknown"}`
       );
     const blob = ctx.assets.get(input.audio);
-    if (blob.size > 8 * 1024 * 1024)
-      throw providerError("RESOURCE_BUDGET_EXCEEDED", "Asset exceeds 8 MiB.");
+    // 与传输层 TRANSCRIBE_REQUEST_BODY_LIMIT (16 MiB) 对齐，支持长音频 M4A Base64 转写。
+    if (blob.size > 16 * 1024 * 1024)
+      throw providerError("RESOURCE_BUDGET_EXCEEDED", "Asset exceeds 16 MiB.");
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const responseFormatOpt = rule.options?.responseFormat || "verbose_json";
     const resolvedFormat =
@@ -229,6 +230,8 @@ async function runProtocol(rule, input, ctx, descriptor = {}) {
     const includeLanguage = rule.options?.includeLanguage ?? true;
     const includeTimestampGranularities =
       rule.options?.includeTimestampGranularities ?? true;
+    const prompt =
+      typeof input.context === "string" ? input.context.trim() : "";
     const body = {
       ...resolved.parameters,
       model: resolved.model,
@@ -243,6 +246,7 @@ async function runProtocol(rule, input, ctx, descriptor = {}) {
       ...(includeLanguage &&
         input.language &&
         input.language !== "auto" && { language: toIso6391(input.language) }),
+      ...(prompt && { prompt }),
     };
     const request = sdk.buildRequest({
       baseUrl: resolved.baseUrl,

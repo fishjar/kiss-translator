@@ -1306,6 +1306,8 @@ export class YouTubeCaptionProvider {
       this.#acquisitionVersion++;
       this.#acquirer?.cancel();
       this.#bridge?.clear();
+      this.#contextAbortController?.abort();
+      this.#contextAbortController = null;
       this.#acquisitionState = { ...this.#acquisitionState, phase: "off" };
       if (this.#flatEvents.length) {
         this.#processingVersion += 1;
@@ -2526,6 +2528,8 @@ export class YouTubeCaptionProvider {
     this.#processingVersion++;
     this.#processingId = null;
     this.#subtitleAbortController?.abort();
+    this.#contextAbortController?.abort();
+    this.#contextAbortController = null;
     this.#aiChunkScheduler = null;
     this.#destroyManager();
     this.#acquisitionState = {
