@@ -14,8 +14,12 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
-import { FileDownloadIcon } from "../../components/icons";
+import {
+  FileDownloadIcon,
+  RestartAltRoundedIcon,
+} from "../../components/icons";
 import { useAlert } from "../../hooks/Alert";
+import { useConfirm } from "../../hooks/Confirm";
 import { useI18n } from "../../hooks/I18n";
 import {
   BACKUP_GROUPS,
@@ -23,6 +27,7 @@ import {
   exportOverviewBackup,
   parseOverviewBackup,
   readBackupSummary,
+  resetOverviewSettings,
   restoreOverviewBackup,
   unlockOverviewBackup,
 } from "../../libs/overviewBackup";
@@ -341,7 +346,9 @@ function BackupDialog({ backup, name, summary, groups, onClose, onUnlock }) {
 export default function OverviewBackup() {
   const [dialog, setDialog] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const alert = useAlert();
+  const confirm = useConfirm();
   const i18n = useI18n();
   const importFailed = () => alert.error(i18n("backup_import_failed"));
 
@@ -366,6 +373,25 @@ export default function OverviewBackup() {
     }
   };
 
+  const reset = async () => {
+    const confirmed = await confirm({
+      title: i18n("settings_reset_title"),
+      message: i18n("settings_reset_message"),
+      confirmText: i18n("settings_reset"),
+    });
+    if (!confirmed) return;
+
+    setResetting(true);
+    try {
+      await resetOverviewSettings();
+      alert.success(i18n("settings_reset_success"));
+    } catch {
+      alert.error(i18n("settings_reset_failed"));
+    } finally {
+      setResetting(false);
+    }
+  };
+
   return (
     <Stack
       direction="row"
@@ -375,7 +401,7 @@ export default function OverviewBackup() {
       flexWrap="wrap"
     >
       <UploadButton
-        disabled={loading}
+        disabled={loading || resetting}
         text={i18n("backup_import")}
         handleImport={open}
         onError={importFailed}
@@ -384,10 +410,21 @@ export default function OverviewBackup() {
         loading={loading}
         size="small"
         variant="outlined"
+        disabled={resetting}
         startIcon={<FileDownloadIcon />}
         onClick={() => open()}
       >
         {i18n("backup_export")}
+      </LoadingButton>
+      <LoadingButton
+        loading={resetting}
+        disabled={loading || !!dialog}
+        size="small"
+        variant="outlined"
+        startIcon={<RestartAltRoundedIcon />}
+        onClick={reset}
+      >
+        {i18n("settings_reset")}
       </LoadingButton>
       {dialog && (
         <BackupDialog

@@ -1,5 +1,6 @@
 import {
   CURRENT_SETTINGS_VERSION,
+  DEFAULT_SETTING,
   DEFAULT_RULES,
   KV_RULES_KEY,
   KV_SETTING_KEY,
@@ -28,6 +29,7 @@ import {
   readBackupSummary,
   unlockOverviewBackup,
   restoreOverviewBackup,
+  resetOverviewSettings,
 } from "./overviewBackup";
 
 jest.mock("./client", () => ({ isExt: false, isGm: false }));
@@ -96,6 +98,42 @@ test("reads defaults without creating stored values or sync metadata", async () 
     fab: DEFAULT_FAB,
   });
   expect(localStorage.length).toBe(0);
+});
+
+test("resets the settings backup group and preserves user data and sync credentials", async () => {
+  await createBackup();
+  await storage.setObj(STOKEY_DISABLED_SUB_RULES, {
+    "https://example.org/rules": ["example.org"],
+  });
+  await storage.setObj(STOKEY_SYNC, {
+    syncKey: "sync-token",
+    syncEncryptKey: "sync-passphrase",
+    syncDataTypes: ["setting"],
+    syncMeta: {},
+  });
+  scheduleDataSync.mockClear();
+
+  await resetOverviewSettings();
+
+  const setting = await storage.getObj(STOKEY_SETTING);
+  expect(setting).toMatchObject({
+    version: CURRENT_SETTINGS_VERSION,
+    uiLang: DEFAULT_SETTING.uiLang,
+    prompts: [],
+  });
+  expect(setting.transApis).toEqual(DEFAULT_SETTING.transApis);
+  expect(await storage.getObj(STOKEY_FAB)).toEqual(DEFAULT_FAB);
+  expect(await storage.getObj(STOKEY_DISABLED_SUB_RULES)).toEqual({});
+  expect(await storage.getObj(STOKEY_RULES)).toEqual(rules);
+  expect(await storage.getObj(STOKEY_WORDS)).toEqual(words);
+
+  const sync = await storage.getObj(STOKEY_SYNC);
+  expect(sync).toMatchObject({
+    syncKey: "sync-token",
+    syncEncryptKey: "sync-passphrase",
+  });
+  expect(sync.syncMeta[KV_SETTING_KEY]).toMatchObject({ pendingUpload: true });
+  expect(scheduleDataSync).toHaveBeenCalledWith(["setting"]);
 });
 
 test("includes pending rule edits and background vocabulary synchronization", async () => {

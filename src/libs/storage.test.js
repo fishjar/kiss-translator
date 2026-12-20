@@ -20,6 +20,7 @@ const {
   SETTINGS_VERSION_V3,
   SETTINGS_VERSION_V4,
   CURRENT_SETTINGS_VERSION,
+  DEFAULT_SETTING,
   DEFAULT_VLM_PROMPT_SLUG,
   DEFAULT_SUBTITLE_SETTING,
   DEFAULT_API_LIST,
@@ -1094,5 +1095,37 @@ describe("stored icon appearance normalization", () => {
   test("a null stored setting resolves to the lucide defaults", () => {
     const normalized = normalizeStoredSetting(null);
     expect(normalized.iconStyle).toBe("lucide");
+  });
+
+  test("fills nested section defaults while keeping stored arrays intact", () => {
+    const normalized = normalizeStoredSetting({
+      version: CURRENT_SETTINGS_VERSION,
+      inputRule: { transOpen: false },
+      subtitleSetting: { enabled: false },
+      fileTranslateSetting: {
+        epub: { readerPreferences: { fontSize: 22 } },
+      },
+      skipLangs: ["fr"],
+    });
+
+    expect(normalized.inputRule).toMatchObject({
+      transOpen: false,
+      apiSlug: DEFAULT_SETTING.inputRule.apiSlug,
+    });
+    expect(normalized.subtitleSetting).toMatchObject({
+      enabled: false,
+      toLang: DEFAULT_SETTING.subtitleSetting.toLang,
+    });
+    expect(normalized.fileTranslateSetting.pdf).toEqual(
+      DEFAULT_SETTING.fileTranslateSetting.pdf
+    );
+    expect(
+      normalized.fileTranslateSetting.epub.readerPreferences
+    ).toMatchObject({
+      fontSize: 22,
+      pageWidth:
+        DEFAULT_SETTING.fileTranslateSetting.epub.readerPreferences.pageWidth,
+    });
+    expect(normalized.skipLangs).toEqual(["fr"]);
   });
 });

@@ -480,3 +480,38 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
     globalThis.window?.dispatchEvent(new Event("kiss-terminology-changed"));
   }
 }
+
+/** Restore the same local preference group that overview backup exports. */
+export async function resetOverviewSettings() {
+  await waitForGroups(["setting"]);
+  const changed = [];
+  const sync = await withTransaction(async (tx) => {
+    const setting = normalizeStoredSetting(DEFAULT_SETTING);
+    const receipt = await tx.saveEdit(STOKEY_SETTING, setting);
+    if (receipt.changed) changed.push("setting");
+    await tx.saveEdit(STOKEY_FAB, DEFAULT_FAB);
+    await tx.saveEdit(STOKEY_DISABLED_SUB_RULES, {});
+
+    if (!changed.length) return undefined;
+    return tx.updateSyncState((current) => {
+      const nextMeta = { ...current.syncMeta };
+      let updated = false;
+      for (const type of changed) {
+        const syncKey = SYNC_DATA_KEYS[type];
+        const meta = nextMeta[syncKey];
+        if (meta && !meta.syncAt && !meta.pendingUpload) {
+          nextMeta[syncKey] = { ...meta, pendingUpload: true };
+          updated = true;
+        }
+      }
+      return updated ? { ...current, syncMeta: nextMeta } : undefined;
+    });
+  });
+
+  if (sync?.syncKey && sync.syncEncryptKey) {
+    scheduleDataSync(
+      changed.filter((type) => canSyncDataset(sync, SYNC_DATA_KEYS[type], true))
+    );
+  }
+  return changed;
+}
