@@ -1,12 +1,50 @@
+import { KISS_UI_SELECTOR } from "./kissUi";
 import {
+  getInlineContentRole,
   isInInlineHidden,
   isInlineHidden,
   getInlineVisibleText,
+  getRenderedVisibleText,
   cloneWithoutInlineHidden,
   visitTranslationTargets,
   getNodeLayout,
   hasBlockLayout,
 } from "./translationTargets";
+
+describe("getInlineContentRole", () => {
+  const options = {
+    ignoreSelector: `${KISS_UI_SELECTOR}, .ignored`,
+    kissIgnoreSelector: KISS_UI_SELECTOR,
+    isKeptInline: (element) => element.matches(".kept"),
+  };
+
+  test.each([
+    ["<span></span>", "translate"],
+    ['<span class="ignored"></span>', "skip"],
+    ['<code class="kept"></code>', "keep"],
+    ['<code class="ignored kept"></code>', "keep"],
+    ['<code class="kept" style="display:none"></code>', "skip"],
+    ['<textarea class="kept" style="display:inline"></textarea>', "skip"],
+    ['<code class="kept" data-kiss-ui></code>', "skip"],
+  ])("classifies %s as %s", (html, role) => {
+    document.body.innerHTML = html;
+    expect(getInlineContentRole(document.body.firstElementChild, options)).toBe(
+      role
+    );
+  });
+
+  test("uses the scan layout and skips keep checks for hidden elements", () => {
+    const element = document.createElement("code");
+    const isKeptInline = jest.fn(() => true);
+    const role = getInlineContentRole(element, {
+      ...options,
+      readLayout: () => "hidden",
+      isKeptInline,
+    });
+    expect(role).toBe("skip");
+    expect(isKeptInline).not.toHaveBeenCalled();
+  });
+});
 
 test.each([
   ['<span display="block" style="display:inline"></span>', "inline"],
@@ -174,6 +212,36 @@ test.each(["true", "false"])(
   }
 );
 
+test("auto scan snapshots visible blocks once before a visitor changes the DOM", () => {
+  document.body.innerHTML =
+    '<main>Intro <span>inline</span><p id="first">First</p><p hidden>Hidden</p><p id="last">Last</p></main>';
+  const root = document.querySelector("main");
+  const isBlock = jest.fn((node) => node.tagName === "P");
+  const visited = [];
+  visitTranslationTargets(
+    root,
+    {
+      autoScan: "true",
+      ignoreSelector: "script",
+      isBlock,
+      hasText: () => true,
+    },
+    (node) => {
+      visited.push(node.id || node.tagName);
+      if (node === root) {
+        root.prepend(root.lastElementChild);
+        root.insertAdjacentHTML("beforeend", '<p id="new">New</p>');
+      }
+    }
+  );
+  expect(visited).toEqual(["MAIN", "first", "last"]);
+  expect(isBlock.mock.calls.map(([node]) => node.id || node.tagName)).toEqual([
+    "SPAN",
+    "first",
+    "last",
+  ]);
+});
+
 test("filters stylesheet-hidden source without changing the live DOM", () => {
   document.body.innerHTML =
     '<style>.hidden { display:none }</style><p>Visible<span class="hidden">Secret</span></p>';
@@ -205,4 +273,106 @@ test("skips entire ignored subtrees without consulting their descendants", () =>
   );
   expect(skip.mock.calls.map(([node]) => node.tagName)).toEqual(["P", "SPAN"]);
   expect(document.querySelector("b").textContent).toBe("SECRET");
+});
+
+test.each([
+  ["open", "normal", "pre-wrap", "First line.\n\nSecond paragraph."],
+  ["open", "pre-wrap", "normal", "First line. Second paragraph."],
+  ["closed", "normal", "pre-wrap", "First line.\n\nSecond paragraph."],
+  ["closed", "pre-wrap", "normal", "First line. Second paragraph."],
+])(
+  "getRenderedVisibleText uses %s shadow slot white-space over host (%s host, %s slot)",
+  (mode, hostWhiteSpace, slotWhiteSpace, expected) => {
+    const host = document.createElement("div");
+    host.style.whiteSpace = hostWhiteSpace;
+    host.textContent = "First line.\n\nSecond paragraph.";
+    document.body.replaceChildren(host);
+    const shadow = host.attachShadow({ mode });
+    shadow.innerHTML = `<div style="white-space: ${slotWhiteSpace}"><slot></slot></div>`;
+
+    const prevChrome = globalThis.chrome;
+    if (mode === "closed") {
+      globalThis.chrome = {
+        ...prevChrome,
+        dom: {
+          openOrClosedShadowRoot: (el) => (el === host ? shadow : null),
+        },
+      };
+    }
+
+    try {
+      expect(getRenderedVisibleText(host)).toBe(expected);
+      // getInlineVisibleText 保持源码原样，避免影响长段落长度统计口径
+      expect(getInlineVisibleText(host)).toBe(
+        "First line.\n\nSecond paragraph."
+      );
+    } finally {
+      if (mode === "closed") {
+        globalThis.chrome = prevChrome;
+      }
+    }
+  }
+);
+
+test("getRenderedVisibleText preserves explicit <br> breaks while collapsing source newlines", () => {
+  document.body.innerHTML =
+    "<p>First line\n  wrapped<br>\n  Second line<br style='display:none'>Third</p>";
+  const p = document.querySelector("p");
+  expect(getRenderedVisibleText(p)).toBe(
+    "First line wrapped\nSecond lineThird"
+  );
+});
+
+test("getRenderedVisibleText preserves visible indentation after <br> in pre-wrap but collapses it in pre-line", () => {
+  document.body.innerHTML =
+    '<div id="wrap" style="white-space: pre-wrap">First<br>  Second</div><div id="line" style="white-space: pre-line">First<br>  Second</div>';
+  expect(getRenderedVisibleText(document.getElementById("wrap"))).toBe(
+    "First\n  Second"
+  );
+  expect(getRenderedVisibleText(document.getElementById("line"))).toBe(
+    "First\nSecond"
+  );
+});
+
+test("normalizeRenderedTextNode collapses lone CR to space in pre-line and keeps CRLF as LF", () => {
+  document.body.innerHTML = '<p style="white-space: pre-line"></p>';
+  const p = document.querySelector("p");
+  p.textContent = "First\rSecond\r\nThird";
+  expect(getRenderedVisibleText(p)).toBe("First Second\nThird");
+});
+
+test("hasBlockLayout with a shared cache avoids quadratic layout reads on deep inline trees", () => {
+  const depth = 40;
+  document.body.innerHTML = `${"<span>".repeat(depth)}Deep inline text${"</span>".repeat(depth)}`;
+  const root = document.body.firstElementChild;
+  const readLayout = jest.fn(getNodeLayout);
+  const blockCache = new WeakMap();
+
+  let current = root;
+  while (current) {
+    expect(hasBlockLayout(current, null, null, readLayout, blockCache)).toBe(
+      false
+    );
+    current = current.firstElementChild;
+  }
+
+  expect(readLayout).toHaveBeenCalledTimes(depth);
+});
+
+test("hasBlockLayout caches the path to a block without marking its siblings", () => {
+  const depth = 40;
+  document.body.innerHTML = `<span>${"<span>Text".repeat(depth)}<b style="display:block"></b>${"</span>".repeat(depth)}<i>Sibling</i></span>`;
+  const root = document.body.firstElementChild;
+  const readLayout = jest.fn(getNodeLayout);
+  const blockCache = new WeakMap();
+  const isBlock = (node) =>
+    hasBlockLayout(node, null, null, readLayout, blockCache);
+
+  expect(isBlock(root)).toBe(true);
+  readLayout.mockClear();
+  for (let node = root.firstElementChild; node; node = node.firstElementChild) {
+    expect(isBlock(node)).toBe(true);
+  }
+  expect(readLayout).not.toHaveBeenCalled();
+  expect(isBlock(root.lastElementChild)).toBe(false);
 });

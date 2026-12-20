@@ -61,7 +61,8 @@ description: Perform thorough, high-signal, read-only code and Pull Request revi
 - 涉及 `src/localAi/` 时，是否守住 Webpack 宿主（`src/localAi/runtime/runtimeManager.webpack.js`）与 Vite 子构建（`vite.config.local-ai.ts`）的隔离边界？
 
 ### 3.3 安全与隐私边界
-- 外部接口插件相关改动是否守住网络白名单（`src/providers/packageNetwork.js`、`src/providers/originRules.js`）、Worker 隔离（`src/providers/scriptWorker.js`）及“授权仅存本机不同步”原则？
+- 外部接口插件的 `apiVersion` 是否符合 `src/providers/sdk/version.js` 的兼容表？`src/providers/package.js` 的 `parseProviderJson` 是否只接受单文件声明式 JSON，并通过 `src/providers/declarativeRules.js` 校验内联规则？`src/providers/registry.js` 是否仍拒绝执行旧脚本插件？
+- 插件请求是否受网络白名单约束（`src/providers/packageNetwork.js`、`src/providers/transport.js`、`src/providers/originRules.js`）？如涉及本机授权，授权状态是否排除在同步数据之外？
 - 动态 HTML、译文、字幕、EPUB 或 PDF 渲染是否经过 `dompurify` / `src/libs/trustedTypes.js` 净化，避免 XSS？
 - 新增日志或错误导出是否可能泄露 API Key / Token（参照 `src/libs/diagnostics/privacy.js`）？
 

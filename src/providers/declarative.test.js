@@ -1,5 +1,4 @@
-import { zipSync } from "fflate";
-import { readProviderPackage } from "./package";
+import { parseProviderJson } from "./package";
 import { runDeclarative } from "./declarative";
 import { createServiceInstance, projectInstanceConfig } from "./instances";
 import { createProviderRegistry } from "./registry";
@@ -89,14 +88,13 @@ function fixture() {
 }
 
 function packageBytes({ rules, manifest }) {
-  return zipSync({
-    "manifest.json": new TextEncoder().encode(JSON.stringify(manifest)),
-    "service.json": new TextEncoder().encode(JSON.stringify(rules)),
-  });
+  const cloned = JSON.parse(JSON.stringify(manifest));
+  cloned.services[0].implementation = { kind: "declarative", rules };
+  return new TextEncoder().encode(JSON.stringify(cloned));
 }
 
 function execution(f = fixture()) {
-  const pack = readProviderPackage(packageBytes(f));
+  const pack = parseProviderJson(packageBytes(f));
   const instance = createServiceInstance(
     pack.manifest,
     "text",
@@ -274,7 +272,7 @@ test.each([
 ])("rejects %s at installation and snapshot execution", async (_, mutate) => {
   const f = fixture();
   mutate(f);
-  expect(() => readProviderPackage(packageBytes(f))).toThrow(
+  expect(() => parseProviderJson(packageBytes(f))).toThrow(
     expect.objectContaining({ code: "INVALID_MANIFEST" })
   );
   const { ctx } = execution();

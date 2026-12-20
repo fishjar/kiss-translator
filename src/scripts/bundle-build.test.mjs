@@ -2,10 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { inspectBundle, checkBudget } from "./bundle-audit.mjs";
+import {
+  inspectBundle,
+  checkBudget,
+  measureContentScript,
+  sha256,
+} from "./bundle-audit.mjs";
 import { fingerprint, ensureLocalAi } from "./local-ai-cache.mjs";
 import { preparePaddleAssets, extractOpenCv, OPENCV_WASM_SHA256 } from "./paddle-assets.mjs";
-import { sha256 } from "./bundle-audit.mjs";
 
 test("pinned OCR sources preserve WASM bytes and reject unrecognized binary data", async () => {
   const root = await fixture();
@@ -51,6 +55,24 @@ test("audit catches missing imports, workers, weights and duplicate binaries", a
   }
 });
 
+test("audit catches dormant remote CDN script/WASM references in bundle", async () => {
+  const root = await fixture();
+  try {
+    await fs.writeFile(
+      path.join(root, "offscreen.js"),
+      'const fallback = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.3/dist/";'
+    );
+    const report = await inspectBundle(root, { runtime: true });
+    assert.equal(report.errors.length, 1);
+    assert.match(
+      report.errors[0],
+      /Remote CDN reference in bundle: offscreen\.js -> https:\/\/cdn\.jsdelivr\.net\//
+    );
+  } finally {
+    await fs.rm(root, { recursive: true });
+  }
+});
+
 test("audit resolves relative resources and counts all initial page scripts", async () => {
   const root = await fixture();
   try {
@@ -71,6 +93,95 @@ test("audit resolves relative resources and counts all initial page scripts", as
   } finally {
     await fs.rm(root, { recursive: true });
   }
+});
+
+function contentFixture() {
+  const files = Object.entries({
+    "content.js": 10,
+    "shared.js": 5,
+    "content.css": 100,
+    "lazy.js": 3,
+    "other.mjs": 2,
+    "popup.js": 50,
+    "file-bridge.js": 20,
+  }).map(([name, bytes]) => ({ name, bytes }));
+  const initial = ["content.js", "shared.js", "shared.js", "content.css"];
+  const stats = {
+    target: "chrome",
+    mode: "production",
+    assets: files.map(({ name, bytes }) => ({ name, size: bytes })),
+    entrypoints: {
+      content: { assets: initial.map((name) => ({ name })) },
+    },
+    chunks: [
+      { runtime: ["content"], initial: true, files: ["content.js"] },
+      { runtime: ["content", "popup"], initial: true, files: ["shared.js"] },
+      { runtime: ["content"], initial: false, files: ["lazy.js", "shared.js"] },
+      // Initial for popup, loaded on demand by content.
+      { runtime: ["popup", "content"], initial: true, files: ["other.mjs"] },
+      { runtime: ["popup"], initial: true, files: ["popup.js"] },
+      { runtime: ["file-bridge"], initial: true, files: ["file-bridge.js"] },
+    ],
+  };
+  return { report: { files, dependencies: { react: "18.2.0" } }, stats };
+}
+
+test("content bytes count each emitted script once and separate lazy chunks", () => {
+  const { report, stats } = contentFixture();
+  assert.deepEqual(measureContentScript(report, stats), {
+    target: "chrome",
+    mode: "production",
+    initialScripts: ["content.js", "shared.js"],
+    initialScriptBytes: 15,
+    lazyScripts: ["lazy.js", "other.mjs"],
+    lazyScriptBytes: 5,
+  });
+});
+
+test("content deltas report growth, no change and savings without a size limit", () => {
+  const { report, stats } = contentFixture();
+  for (const previous of [1, 15, 20]) {
+    const baseline = {
+      dependencies: report.dependencies,
+      contentScript: {
+        target: "chrome",
+        mode: "production",
+        initialScriptBytes: previous,
+      },
+    };
+    const result = measureContentScript(report, stats, baseline);
+    assert.equal(result.initialScriptBytesDelta, 15 - previous);
+  }
+});
+
+test("incompatible baselines preserve the current measurement without a delta", () => {
+  const { report, stats } = contentFixture();
+  const content = measureContentScript(report, stats);
+  const baseline = {
+    dependencies: report.dependencies,
+    contentScript: content,
+  };
+  for (const incompatible of [
+    {},
+    { ...baseline, contentScript: { ...content, target: "chrome-lite" } },
+    { ...baseline, contentScript: { ...content, mode: "development" } },
+    { ...baseline, dependencies: { react: "18.3.0" } },
+  ]) {
+    const result = measureContentScript(report, stats, incompatible);
+    assert.equal(result.initialScriptBytes, 15);
+    assert.equal(result.initialScriptBytesDelta, undefined);
+    assert.ok(result.comparisonSkipped);
+  }
+});
+
+test("missing or stale content stats cannot silently produce a partial size", () => {
+  const { report, stats } = contentFixture();
+  assert.match(
+    measureContentScript(report, undefined).unavailable,
+    /build:chrome/
+  );
+  report.files.find((file) => file.name === "shared.js").bytes++;
+  assert.match(measureContentScript(report, stats).unavailable, /shared\.js/);
 });
 
 test("budget uses the larger of one percent and 256 KiB", () => {

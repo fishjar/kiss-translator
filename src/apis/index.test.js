@@ -201,7 +201,7 @@ describe("refresh translation prompt and cache isolation", () => {
           apiType: "Plugin",
           provider: {
             apiVersion: 1,
-            implementation: { kind: "script" },
+            implementation: { kind: "declarative" },
             capabilities: {
               translate: { outputModes: ["text"], batch: { supported: true } },
             },
@@ -298,7 +298,7 @@ describe("selection context cache and batch isolation", () => {
               apiType: "Plugin",
               provider: {
                 apiVersion: 1,
-                implementation: { kind: "script" },
+                implementation: { kind: "declarative" },
                 capabilities: {
                   translate: {
                     outputModes: ["text"],
@@ -1672,6 +1672,217 @@ describe("apiSummarizeVideo and getVideoSummarySignature cache identity", () => 
     expect(combinedRes.summary).toBe("Inflight markdown summary");
     expect(sidebarRes).toBe("Inflight markdown summary");
     expect(handleSummarize).toHaveBeenCalledTimes(2);
+    // force: true 先完成写入后，较早发起的合并请求晚到不得覆盖视频总结缓存。
+    const videoSummaryWrites = putHttpCachePolyfill.mock.calls.filter(
+      ([input]) =>
+        String(input).includes("videoId=vid-inflight") &&
+        String(input).includes("type=video_summary")
+    );
+    expect(videoSummaryWrites).toHaveLength(1);
+    expect(videoSummaryWrites[0][2]).toBe("Forced fresh summary");
+  });
+
+  test("video summary write generation guard retains forced summary across sequential regenerations", async () => {
+    const cacheStore = new Map();
+    getHttpCachePolyfill.mockImplementation(async (input) =>
+      cacheStore.get(input)
+    );
+    putHttpCachePolyfill.mockImplementation(async (input, _init, value) => {
+      cacheStore.set(input, value);
+    });
+    handleSummarize.mockReset();
+
+    const waitForCalls = async (count) => {
+      for (let i = 0; i < 20; i++) {
+        if (handleSummarize.mock.calls.length >= count) return;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      throw new Error(`Expected ${count} handleSummarize calls`);
+    };
+
+    let resolveCombined;
+    const combinedDeferred = new Promise((resolve) => {
+      resolveCombined = resolve;
+    });
+    handleSummarize.mockImplementationOnce(() => combinedDeferred);
+
+    const sharedParams = {
+      videoId: "vid-gen-guard",
+      title: "Guard Title",
+      description: "Guard Desc",
+      transcript: "Guard Transcript",
+      apiSetting: { apiType: "OpenAI", apiSlug: "summary" },
+      to: "zh-CN",
+    };
+
+    const combinedTask = apiSummarizeContextAndVideo({
+      ...sharedParams,
+      summaryPrompt: DEFAULT_SUMMARY_PROMPT,
+    });
+    await waitForCalls(1);
+
+    // 第 1 次 force: true 完成并清理代际键，随后第 2 次 force: true 再次开始并完成。
+    handleSummarize.mockResolvedValueOnce("Forced summary v1");
+    await apiSummarizeVideo({
+      ...sharedParams,
+      prompt: DEFAULT_SUMMARY_PROMPT,
+      force: true,
+    });
+
+    let resolveSecondForce;
+    const secondForceDeferred = new Promise((resolve) => {
+      resolveSecondForce = resolve;
+    });
+    handleSummarize.mockImplementationOnce(() => secondForceDeferred);
+    const secondForceTask = apiSummarizeVideo({
+      ...sharedParams,
+      prompt: DEFAULT_SUMMARY_PROMPT,
+      force: true,
+    });
+    await waitForCalls(3);
+
+    // 旧的后台合并请求在第 2 次 force 请求进行期间晚到，不应覆盖缓存。
+    resolveCombined(
+      "<context>Late ctx</context><summary>Stale combined summary</summary>"
+    );
+    await combinedTask;
+
+    resolveSecondForce("Forced summary v2");
+    await secondForceTask;
+
+    // 验证后续自动读取（force: false）命中最新强制刷新结果。
+    const cachedAfter = await apiSummarizeVideo({
+      ...sharedParams,
+      prompt: DEFAULT_SUMMARY_PROMPT,
+      force: false,
+    });
+    expect(cachedAfter).toBe("Forced summary v2");
+
+    // 模拟 context 缓存命中而 video_summary 缓存缺失的并发路径：
+    // force: true 先完成写入后，旧请求晚到不得覆盖缓存。
+    for (const key of Array.from(cacheStore.keys())) {
+      if (String(key).includes("type=video_summary")) {
+        cacheStore.delete(key);
+      }
+    }
+    let resolveLateCachedCtxTask;
+    const lateCachedCtxDeferred = new Promise((resolve) => {
+      resolveLateCachedCtxTask = resolve;
+    });
+    handleSummarize.mockImplementationOnce(() => lateCachedCtxDeferred);
+    const lateCachedCtxTask = apiSummarizeContextAndVideo({
+      ...sharedParams,
+      summaryPrompt: DEFAULT_SUMMARY_PROMPT,
+    });
+    await waitForCalls(4);
+    handleSummarize.mockResolvedValueOnce("Forced summary v3");
+    await apiSummarizeVideo({
+      ...sharedParams,
+      prompt: DEFAULT_SUMMARY_PROMPT,
+      force: true,
+    });
+    resolveLateCachedCtxTask("Stale summary after cached context");
+    await lateCachedCtxTask;
+
+    const finalCached = await apiSummarizeVideo({
+      ...sharedParams,
+      prompt: DEFAULT_SUMMARY_PROMPT,
+      force: false,
+    });
+    expect(finalCached).toBe("Forced summary v3");
+  });
+
+  test("parseCombinedContextSummaryResponse rejects unclosed, out-of-order, and truncated tags without caching", async () => {
+    expect(
+      parseCombinedContextSummaryResponse(
+        "<context>incomplete <summary>partial</summary>"
+      )
+    ).toEqual({ context: "", summary: "" });
+    expect(
+      parseCombinedContextSummaryResponse(
+        "<summary>early</summary><context>valid ctx</context>"
+      )
+    ).toEqual({ context: "valid ctx", summary: "" });
+    expect(
+      parseCombinedContextSummaryResponse(
+        "<summary>early</summary><context>incomplete"
+      )
+    ).toEqual({ context: "", summary: "" });
+    expect(
+      parseCombinedContextSummaryResponse(
+        "<context>valid ctx</context><summary>truncated without close"
+      )
+    ).toEqual({ context: "valid ctx", summary: "" });
+    expect(
+      parseCombinedContextSummaryResponse("<summary>orphan summary</summary>")
+    ).toEqual({ context: "", summary: "" });
+    expect(parseCombinedContextSummaryResponse("plain context only")).toEqual({
+      context: "plain context only",
+      summary: "",
+    });
+
+    // 验证 apiSummarizeContextAndVideo 不会把未闭合 <context> 后的 <summary> 或带标签残片写入缓存。
+    getHttpCachePolyfill.mockResolvedValue(undefined);
+    putHttpCachePolyfill.mockClear();
+    handleSummarize.mockResolvedValueOnce(
+      "<context>incomplete <summary>partial</summary>"
+    );
+    const malformedRes = await apiSummarizeContextAndVideo({
+      videoId: "vid-malformed-tags",
+      title: "Title",
+      description: "Desc",
+      transcript: "Transcript",
+      apiSetting: { apiType: "OpenAI", apiSlug: "summary" },
+      summaryPrompt: DEFAULT_SUMMARY_PROMPT,
+      to: "zh-CN",
+    });
+    expect(malformedRes).toEqual({ context: "", summary: "" });
+    expect(putHttpCachePolyfill).not.toHaveBeenCalled();
+
+    // 验证标签乱序或 <summary> 截断时不会写入 summary 缓存，但有效闭合的 context 仍可缓存。
+    putHttpCachePolyfill.mockClear();
+    handleSummarize.mockResolvedValueOnce(
+      "<summary>out of order</summary><context>good ctx</context>"
+    );
+    const outOfOrderRes = await apiSummarizeContextAndVideo({
+      videoId: "vid-out-of-order",
+      title: "Title",
+      description: "Desc",
+      transcript: "Transcript",
+      apiSetting: { apiType: "OpenAI", apiSlug: "summary" },
+      summaryPrompt: DEFAULT_SUMMARY_PROMPT,
+      to: "zh-CN",
+    });
+    expect(outOfOrderRes).toEqual({ context: "good ctx", summary: "" });
+    expect(
+      putHttpCachePolyfill.mock.calls.filter(([input]) =>
+        String(input).includes("type=video_summary")
+      )
+    ).toHaveLength(0);
+    expect(putHttpCachePolyfill).toHaveBeenCalledTimes(1);
+    expect(putHttpCachePolyfill.mock.calls[0][2]).toBe("good ctx");
+
+    putHttpCachePolyfill.mockClear();
+    handleSummarize.mockResolvedValueOnce(
+      "<context>good ctx 2</context><summary>truncated"
+    );
+    const truncatedRes = await apiSummarizeContextAndVideo({
+      videoId: "vid-truncated-summary",
+      title: "Title",
+      description: "Desc",
+      transcript: "Transcript",
+      apiSetting: { apiType: "OpenAI", apiSlug: "summary" },
+      summaryPrompt: DEFAULT_SUMMARY_PROMPT,
+      to: "zh-CN",
+    });
+    expect(truncatedRes).toEqual({ context: "good ctx 2", summary: "" });
+    expect(
+      putHttpCachePolyfill.mock.calls.filter(([input]) =>
+        String(input).includes("type=video_summary")
+      )
+    ).toHaveLength(0);
+    expect(putHttpCachePolyfill).toHaveBeenCalledTimes(1);
+    expect(putHttpCachePolyfill.mock.calls[0][2]).toBe("good ctx 2");
   });
 
   test("stripThinkBlocks and parseCombinedContextSummaryResponse preserve literal <think> in body and nested <details><summary>", () => {
@@ -2116,5 +2327,35 @@ describe("terminology at translation boundaries", () => {
       },
     ]);
     expect(events).toEqual([{ start: 1, end: 2, text: "act" }]);
+  });
+
+  test("rejects legacy script plugins with LEGACY_SCRIPT_UNSUPPORTED before capability or network calls", async () => {
+    jest.clearAllMocks();
+    const legacyScriptApi = {
+      apiSlug: "legacy-script",
+      apiName: "Legacy Script",
+      apiType: "custom-plugin",
+      provider: {
+        apiVersion: 1,
+        implementation: { kind: "script" },
+        capabilities: { translate: { outputModes: ["final"] } },
+      },
+    };
+    await expect(
+      apiTranslate({
+        text: "Hello world",
+        fromLang: "en",
+        toLang: "zh-CN",
+        apiSetting: legacyScriptApi,
+      })
+    ).rejects.toMatchObject({
+      code: "LEGACY_SCRIPT_UNSUPPORTED",
+      message: expect.stringContaining(
+        "Legacy script plugins are no longer supported"
+      ),
+    });
+    expect(getHttpCachePolyfill).not.toHaveBeenCalled();
+    expect(handleTranslate).not.toHaveBeenCalled();
+    expect(fetchData).not.toHaveBeenCalled();
   });
 });

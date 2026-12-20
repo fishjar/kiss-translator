@@ -26,7 +26,7 @@ const manifest = {
     {
       id: "text",
       name: "Text",
-      implementation: { kind: "script", entry: "text.js" },
+      implementation: { kind: "declarative", entry: "text.js" },
       settings: [],
       capabilities: { translate: { handler: "translate" } },
     },

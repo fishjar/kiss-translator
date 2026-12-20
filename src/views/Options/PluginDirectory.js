@@ -59,9 +59,21 @@ function PluginCapabilityChips({ capabilities, i18n }) {
   );
 }
 
+function githubRepoFullName(repoUrl) {
+  if (!repoUrl) return "";
+  try {
+    const url = new URL(repoUrl);
+    if (url.hostname !== "github.com") return "";
+    return url.pathname.replace(/^\/+|\/+$/g, "");
+  } catch {
+    return "";
+  }
+}
+
 function previewImageSrc(url, refreshVersion) {
   // A new request also bypasses a cached error response for the same image.
-  return url && refreshVersion ? `${url}?kt-refresh=${refreshVersion}` : url;
+  if (!url || !refreshVersion || url.startsWith("data:")) return url;
+  return `${url}?kt-refresh=${refreshVersion}`;
 }
 
 function CommunityPluginCard({
@@ -151,6 +163,7 @@ export default function PluginDirectory({
   const [community, setCommunity] = useState(() => initial("community"));
   const [communityReady, setCommunityReady] = useState(false);
   const [communityRefresh, setCommunityRefresh] = useState({ version: 0 });
+  const [communityMetadata, setCommunityMetadata] = useState({});
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState({});
   const [errors, setErrors] = useState({});
@@ -220,6 +233,44 @@ export default function PluginDirectory({
   const installedRepos = new Set(
     installed.map((item) => item.source?.repoUrl?.toLowerCase()).filter(Boolean)
   );
+  const installedGithubRepos = [
+    ...new Map(
+      installed
+        .filter(
+          (item) => item.source?.kind === "github" && item.source?.repoUrl
+        )
+        .map((item) => [
+          item.source.repoUrl.toLowerCase(),
+          githubRepoFullName(item.source.repoUrl),
+        ])
+        .filter(([, fullName]) => Boolean(fullName))
+    ).entries(),
+  ];
+  const installedGithubReposKey = installedGithubRepos
+    .map(([repoKey]) => repoKey)
+    .sort()
+    .join("\n");
+
+  // 已安装的外部 GitHub 插件同样读取远端 manifest 摘要，以便显示“有更新 · 版本号”与“更新插件 · 版本号”
+  useEffect(() => {
+    if (!communityReady || !installedGithubRepos.length) return;
+    let ignore = false;
+    const force = communityRefresh.version > 0;
+    installedGithubRepos.forEach(([repoKey, fullName]) => {
+      loadCommunityPluginMetadata(fullName, { force }).then((summary) => {
+        if (ignore) return;
+        setCommunityMetadata((previous) =>
+          previous[repoKey] === summary
+            ? previous
+            : { ...previous, [repoKey]: summary }
+        );
+      });
+    });
+    return () => {
+      ignore = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [communityReady, communityRefresh.version, installedGithubReposKey]);
   const header = (kind, label) => (
     <Stack
       direction="row"
@@ -317,7 +368,7 @@ export default function PluginDirectory({
         </Typography>
         {importControls}
         {status("community")}
-        {renderInstalled(entries, false)}
+        {renderInstalled(entries, false, communityMetadata)}
         {(community?.items || [])
           .filter((repo) => !installedRepos.has(repo.html_url.toLowerCase()))
           .map((repo) => (

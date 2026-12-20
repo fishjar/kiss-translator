@@ -1,4 +1,3 @@
-import Sval from "sval";
 import { Blob as NodeBlob } from "buffer";
 import { PROVIDER_CAPABILITIES } from "./capabilities";
 import { protocolCapabilities } from "./protocolCapabilities";
@@ -153,43 +152,6 @@ function fixture(task, kind) {
     createContext: (_, invocation) => ({ ...ctx, ...invocation }),
     runners: {
       declarative: runDeclarative,
-      script: async (_, handler, input, context) => {
-        const interpreter = new Sval({ ecmaVer: "latest", sandBox: true });
-        // These examples use the same public SDK entry points documented for authors.
-        interpreter.run(`exports.run = async function(input, config, ctx, task, descriptor) {
-          var sdk = ctx.helpers.openai.chatCompletions;
-          if (task === "transcribe") return ctx.helpers.openai.audio.parseTranscription(await ctx.http.request(ctx.helpers.openai.audio.buildTranscriptionRequest(Object.assign({}, input, config))));
-          if (task === "synthesizeSpeech") { var response = await ctx.http.request(ctx.helpers.openai.audio.buildSpeechRequest(Object.assign({}, input, config))); return { audio: response.body, mimeType: response.body.mimeType }; }
-          var messages = task === "chat" ? input.messages : task === "translate" ? ctx.helpers.translation.buildMessages(input) : ctx.helpers.textTasks.buildMessages(task, input, descriptor);
-          messages = await sdk.prepareMessages(messages, ctx.assets.read);
-          var request = sdk.buildRequest(Object.assign({}, config, { messages: messages, stream: Boolean(ctx.options.streaming) }));
-          var result;
-          if (ctx.options.streaming) {
-            var parser = sdk.createStreamParser();
-            var translation = task === "translate" ? await ctx.helpers.translation.createStreamParser(input) : null;
-            for await (var frame of ctx.http.stream(request)) {
-              if (frame.type !== "sse") continue;
-              for (var event of parser.push(frame.data)) {
-                if (!translation) await ctx.emit(event);
-                else if (event.type === "text.delta") for (var item of translation.push(event.text)) await ctx.emit(item);
-              }
-            }
-            result = parser.finish();
-            if (translation) return translation.finish();
-          } else result = sdk.parseResponse(await ctx.http.request(request));
-          return task === "chat" ? result : task === "translate" ? ctx.helpers.translation.parseResult(result.text, input) : ctx.helpers.textTasks.parseResult(task, result.text, input, Object.assign({}, descriptor, {model: config.model, usage: result.usage}));
-        };`);
-        return interpreter.exports.run(
-          input,
-          context.config,
-          {
-            ...context,
-            assets: { read: (ref) => context.assets.get(ref).arrayBuffer() },
-          },
-          handler,
-          descriptor
-        );
-      },
     },
   });
   return {
@@ -211,7 +173,7 @@ test("every registered network capability has a standard protocol and execution 
 
 test.each(
   Object.keys(protocolCapabilities).flatMap((task) =>
-    ["declarative", "script"].map((kind) => [task, kind])
+    ["declarative"].map((kind) => [task, kind])
   )
 )(
   "%s executes through %s and the registry validates its final result",
@@ -293,7 +255,7 @@ test.each(Object.keys(protocolCapabilities))(
 
 test.each(
   ["chat", "translate", "summarize", "dictionary"].flatMap((task) =>
-    ["declarative", "script"].map((kind) => [task, kind])
+    ["declarative"].map((kind) => [task, kind])
   )
 )(
   "%s streams through %s and rejects a missing terminal frame",
@@ -358,7 +320,7 @@ test("HTTP format rejects streaming, and external system speech never reaches a 
       { chat: { handler: "run", outputModes: ["stream"] } }
     )
   ).toThrow("HTTP");
-  const f = fixture("chat", "script");
+  const f = fixture("chat", "declarative");
   f.snapshot.capabilities.speak = { handler: "speak" };
   await expect(
     f.registry.invoke("one", "speak", { text: "hello" }).result

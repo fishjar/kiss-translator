@@ -17,7 +17,7 @@ const preset = {
   protocol: "text",
 };
 const plugin = {
-  implementation: { kind: "script" },
+  implementation: { kind: "declarative" },
   capabilities: {
     translate: { outputModes: ["text"] },
     dictionary: { outputModes: ["text"] },

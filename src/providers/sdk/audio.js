@@ -9,16 +9,57 @@ const url = (baseUrl, path) =>
     path
   );
 
+const AUDIO_EXTENSIONS = {
+  "audio/wav": "wav",
+  "audio/wave": "wav",
+  "audio/x-wav": "wav",
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3",
+  "audio/mp4": "m4a",
+  "audio/m4a": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/flac": "flac",
+  "audio/x-flac": "flac",
+  "audio/ogg": "ogg",
+  "audio/webm": "webm",
+  "audio/aac": "aac",
+};
+
+export function resolveAudioFormat(mimeType) {
+  const mime = String(mimeType || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  return AUDIO_EXTENSIONS[mime];
+}
+
+function withAudioFilename(audio) {
+  if (audio.filename && /\.[A-Za-z0-9]+$/.test(audio.filename)) return audio;
+  const ext = resolveAudioFormat(audio.mimeType);
+  return ext ? { ...audio, filename: `audio.${ext}` } : audio;
+}
+
 export function buildTranscriptionRequest({
   baseUrl,
   model,
   audio,
   language,
   requireTimestamps = false,
+  responseFormat = "default",
+  includeTimestampGranularities = true,
+  includeLanguage = true,
   auth,
 }) {
   if (!model || !audio?.assetId)
     throw providerError("INVALID_INPUT", "Model and audio asset are required.");
+  const resolvedFormat =
+    responseFormat === "omit"
+      ? undefined
+      : responseFormat === "default"
+        ? requireTimestamps
+          ? "verbose_json"
+          : "json"
+        : responseFormat;
   return {
     url: url(baseUrl, "audio/transcriptions"),
     method: "POST",
@@ -26,11 +67,16 @@ export function buildTranscriptionRequest({
     bodyType: "multipart",
     responseType: "text",
     body: {
-      file: audio,
+      file: withAudioFilename(audio),
       model,
-      response_format: requireTimestamps ? "verbose_json" : "json",
-      ...(requireTimestamps && { "timestamp_granularities[]": "segment" }),
-      ...(language && language !== "auto" && { language: toIso6391(language) }),
+      ...(resolvedFormat && { response_format: resolvedFormat }),
+      ...(requireTimestamps &&
+        includeTimestampGranularities && {
+          "timestamp_granularities[]": "segment",
+        }),
+      ...(includeLanguage &&
+        language &&
+        language !== "auto" && { language: toIso6391(language) }),
     },
   };
 }
@@ -51,6 +97,8 @@ export function parseTranscription(response) {
       "PROVIDER_ERROR",
       data.error.message || "Transcription failed."
     );
+  if (typeof data?.text !== "string" && typeof data?.message === "string")
+    throw providerError("PROVIDER_ERROR", data.message);
   if (typeof data?.text !== "string")
     throw providerError("INVALID_RESPONSE", "Missing transcription text.");
   const result = { text: data.text };

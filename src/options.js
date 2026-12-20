@@ -2,14 +2,18 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import Options from "./views/Options";
 import { registerI18n } from "./config/i18n";
-import { LOCAL_AI_I18N } from "./config/locales/localAi";
 import { RULE_EDITOR_I18N } from "./config/i18n.ruleEditor";
 import { SUBTITLE_PLAYGROUND_I18N } from "./config/locales/subtitlePlayground";
 import { TERMINOLOGY_PLAYGROUND_I18N } from "./config/locales/terminologyPlayground";
 import { FILE_TRANSLATE_I18N } from "./config/locales/fileTranslate";
 import { CUSTOM_API_HELP_I18N } from "./config/locales/customApiHelp";
 
-registerI18n(LOCAL_AI_I18N);
+if (process.env.REACT_APP_LITE === "true") {
+  document.title = `${process.env.REACT_APP_NAME || "KISS Translator"} Lite v${process.env.REACT_APP_VERSION}`;
+  registerI18n(require("./config/locales/lite").LITE_I18N);
+} else {
+  registerI18n(require("./config/locales/localAi").LOCAL_AI_I18N);
+}
 registerI18n(RULE_EDITOR_I18N);
 registerI18n(SUBTITLE_PLAYGROUND_I18N);
 registerI18n(TERMINOLOGY_PLAYGROUND_I18N);

@@ -4,7 +4,7 @@
  */
 
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { hslToHex } from "../../styles/m3";
+import { hexToHsl, hslToHex } from "../../styles/m3";
 import { useIconAccent } from "../../hooks/useIconAccent";
 import {
   TranslateRoundedIcon,
@@ -34,11 +34,10 @@ export default function DualActionButton({
   visible = true,
   i18n = (k, d) => d || k,
 }) {
-  // 悬浮操作栏游离于 M3Theme 之外（挂在宿主页面 body），无 CSS 变量可消费：
-  // 恒浅口径主色族取自 useIconAccent；hover 为同色相 L=28 深化
-  // （hslToHex(hue, 32, 28) 相对 light 主色 hslToHex(hue, 32, 34) 的加深档）。
-  const { hue: accentHue, accent } = useIconAccent();
-  const accentHover = hslToHex(accentHue, 32.0, 28.0);
+  // Preserve the selected saturation and darken the rendered color on hover.
+  const { accent } = useIconAccent();
+  const { h, s, l } = hexToHsl(accent.primary);
+  const accentHover = hslToHex(h, s, l - 6);
 
   const containerRef = useRef(null);
   const downloadPending = useRef(false);

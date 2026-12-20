@@ -60,7 +60,12 @@ const loadLogger = {
 
 function ensureEngine(): Wllama {
   if (!wllama) {
-    wllama = new Wllama({ default: wasmUrl }, { logger: loadLogger });
+    wllama = new Wllama(
+      { default: wasmUrl },
+      { logger: loadLogger, allowOffline: true }
+    );
+    // 遵循 Chrome MV3 禁止远程托管代码要求，显式关闭 wllama 默认的 jsDelivr 兼容层 CDN 回退
+    wllama.setCompat(null);
   }
   return wllama;
 }

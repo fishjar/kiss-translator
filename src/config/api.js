@@ -60,10 +60,9 @@ export const defaultNobatchPrompt = `You are a professional, authentic machine t
 Title: ${INPUT_PLACE_TITLE}
 Description: ${INPUT_PLACE_DESCRIPTION}
 Summary: ${INPUT_PLACE_SUMMARY}
-${INPUT_PLACE_CONTEXT}
+Context: ${INPUT_PLACE_CONTEXT}
 Tone: ${INPUT_PLACE_TONE}
 
-# Glossary:
 ${INPUT_PLACE_GLOSSARY}`;
 export const defaultNobatchUserPrompt = `# Task
 Translate the Source Text below to ${INPUT_PLACE_TO}.
@@ -628,16 +627,23 @@ export function parseCombinedContextSummaryResponse(raw = "") {
   const text = stripThinkBlocks(raw);
   if (!text) return { context: "", summary: "" };
   const contextMatch = text.match(/<context>([\s\S]*?)<\/context>/i);
-  // 从闭合 </context> 之后的切片中贪婪匹配至最后一个 </summary>，
-  // 避免 <context> 正文提及 <summary> 或总结内嵌 <details><summary>...</summary></details> 导致截断。
-  const afterContext = contextMatch
-    ? text.slice(contextMatch.index + contextMatch[0].length)
-    : text;
-  const summaryMatch = afterContext.match(/<summary>([\s\S]*)<\/summary>/i);
-  if (contextMatch || summaryMatch) {
+  if (contextMatch) {
+    // 仅在闭合 </context> 之后的切片中贪婪匹配至最后一个 </summary>，
+    // 避免 <context> 正文提及 <summary>、标签乱序或总结内嵌 <details><summary>...</summary></details> 导致错提与截断。
+    const afterContext = text.slice(
+      contextMatch.index + contextMatch[0].length
+    );
+    const summaryMatch = afterContext.match(/<summary>([\s\S]*)<\/summary>/i);
     return {
-      context: (contextMatch?.[1] || "").trim(),
+      context: (contextMatch[1] || "").trim(),
       summary: (summaryMatch?.[1] || "").trim(),
+    };
+  }
+  // 存在未闭合或乱序的 <context>/<summary> 标签时，不得提取 summary，也不得把带标签残片当作纯文本 context 缓存。
+  if (/<\/?(?:context|summary)\b[^>]*>/i.test(text)) {
+    return {
+      context: "",
+      summary: "",
     };
   }
   return {

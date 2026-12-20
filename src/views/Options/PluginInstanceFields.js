@@ -476,7 +476,7 @@ export default function PluginInstanceFields({
           >
             {i18n("plugin_discard_changes")}
           </MenuItem>
-          {copyApi && (
+          {copyApi && api.provider?.implementation?.kind !== "script" && (
             <MenuItem onClick={action(() => copyApi(api))}>
               {i18n("plugin_copy_service")}
             </MenuItem>

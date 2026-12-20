@@ -15,7 +15,7 @@ const instance = (id, origins = [A], overrides = {}) => ({
   provider: {
     apiVersion: 1,
     source: { external: true, pluginId: id },
-    implementation: { kind: "script" },
+    implementation: { kind: "declarative" },
     capabilities: { chat: { handler: "chat", outputModes: ["complete"] } },
     settings: [],
     permissions: { network: origins, originRewrite: origins },

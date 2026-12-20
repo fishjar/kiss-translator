@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { endpoint, preview, scrub } from "./privacy";
+import { endpoint, networkFields, preview, scrub } from "./privacy";
 
 test.each([
   ["audio", new Float32Array([0.125, 0.25])],
@@ -51,3 +51,33 @@ test.each(["ab", "@", 'long key\nwith quotes"'])(
     ).not.toContain(encodeURIComponent(secret));
   }
 );
+
+test("scrub redacts longer secrets before shorter overlapping prefixes", () => {
+  expect(scrub("echo sk-live-secret999", ["sk", "sk-live-secret999"])).toBe(
+    "echo [redacted]"
+  );
+  expect(scrub("value=abcdef", ["ab", "abcdef"])).toBe("value=[redacted]");
+});
+
+test("endpoint preserves repeated query parameters while redacting sensitive ones", () => {
+  expect(
+    endpoint(
+      "https://example.com/translate?text=hello&text=world&api_key=s1&api_key=s2",
+      ["s1", "s2"],
+      true
+    )
+  ).toBe(
+    "https://example.com/translate?text=hello&text=world&api_key=%5Bredacted%5D&api_key=%5Bredacted%5D"
+  );
+  expect(
+    endpoint("https://example.com/translate?q=first&q=second", [], false)
+  ).toBe("https://example.com/translate?q=%5Bredacted%5D&q=%5Bredacted%5D");
+});
+
+test("networkFields uppercases lowercase HTTP methods instead of stripping them", () => {
+  expect(
+    networkFields({
+      request: { url: "https://example.com/v1/chat", method: "post" },
+    }).request.method
+  ).toBe("POST");
+});

@@ -6,7 +6,6 @@ import { supportedCapabilities } from "./capabilities";
 import { providerHelpers } from "./sdk";
 import { createTranslationHelpers } from "./sdk/translation";
 import { runDeclarative } from "./declarative";
-import { createScriptExecutor } from "./scriptExecutor";
 import { importExecutionResources } from "./resources";
 
 /** Runs in an extension document. Cross-context callers must use the host bridge. */
@@ -57,7 +56,7 @@ export function invokeInstance(
         },
       };
     },
-    runners: { declarative: runDeclarative, script: createScriptExecutor() },
+    runners: { declarative: runDeclarative },
   });
   return registry.invoke(instance.apiSlug, capability, input, options);
 }

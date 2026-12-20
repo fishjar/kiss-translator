@@ -32,7 +32,7 @@
   "image_screenshot_command": {
     "message": "Перевод снимка экрана"
   },
-  "image_screenshot": {
-    "message": "Перевод снимка экрана"
+  "translate_image": {
+    "message": "Перевести изображение"
   }
 }

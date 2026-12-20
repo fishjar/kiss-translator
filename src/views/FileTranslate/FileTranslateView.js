@@ -108,11 +108,13 @@ import {
   createDocumentSession,
 } from "../../fileTranslation/documentSession";
 import { readEpubEntry } from "../../libs/epub/epubArchive";
+import { finishEpubChapterTranslation } from "../../libs/epub/epubChapterTranslationState";
 import {
   EPUB_DISK_CACHE_ENABLED,
   epubDiskCachePaths,
   prepareEpubDiskCache,
 } from "../../libs/epub/epubDiskCache";
+import { getEpubExportChapterSnapshot } from "../../libs/epub/epubExportSnapshot";
 import {
   LARGE_EPUB_CHAPTER,
   epubPartMarkup,
@@ -130,6 +132,7 @@ import {
   MAX_ENTIRE_TEXT,
 } from "../../fileTranslation/textSections";
 import LargeTextWorkspace from "./LargeTextWorkspace";
+import { startTextTranslationTask } from "./textTranslationTask";
 import FileTranslateToolbar from "./FileTranslateToolbar";
 import FileTranslateSettings from "./FileTranslateSettings";
 import LocalServiceNotice from "../../components/LocalServiceNotice";
@@ -139,7 +142,13 @@ import { isPluginPromptSlug } from "../../providers/defaultPrompts";
 import ImageViewerDialog from "./ImageViewerDialog";
 import ImageSourcePreview, { hasImagePolygon } from "./ImageSourcePreview";
 import { recognizeImageWithLayout } from "../../fileTranslation/imageLayout";
-import { availableApiForScene } from "../../config/serviceSelection";
+import {
+  canReuseImageRecognition,
+  clearImageFallbackTranslations,
+  fileTranslationKeyFor,
+  imageLayoutApi,
+  imageRecognitionSettings,
+} from "../../fileTranslation/resultSettings";
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 function getFileMode(file) {
@@ -176,52 +185,6 @@ function getRawStyleCode(styleSlug, allTextStyles) {
 }
 
 /**
- * 提取当前 EPUB 各章节实际导出正文与状态的快照，用于导出结果精确缓存与失效比对
- */
-function getEpubExportChapterSnapshot(
-  epubBookOrSpine,
-  chapterStates,
-  mode,
-  currentToLang,
-  navItemHref,
-  ncxItemHref
-) {
-  const isBook =
-    epubBookOrSpine &&
-    !Array.isArray(epubBookOrSpine) &&
-    epubBookOrSpine.spineItems;
-  const spineItems = isBook
-    ? epubBookOrSpine.spineItems
-    : epubBookOrSpine || [];
-  const navHref = navItemHref || (isBook ? epubBookOrSpine.navItemHref : null);
-  const ncxHref = ncxItemHref || (isBook ? epubBookOrSpine.ncxItemHref : null);
-
-  const snapshot = {};
-  const allPaths = new Set(spineItems.map((s) => s.fullPath));
-  if (navHref) allPaths.add(navHref);
-  if (ncxHref) allPaths.add(ncxHref);
-
-  for (const path of allPaths) {
-    const state = chapterStates?.[path];
-    const isLangMatch =
-      !state?.targetLang ||
-      !currentToLang ||
-      state.targetLang === currentToLang;
-    const isDone = state?.status === "done" && isLangMatch;
-    const content = isDone
-      ? mode === "target"
-        ? state?.targetXhtml || state?.targetHtml || ""
-        : state?.bilingualXhtml || state?.bilingualHtml || ""
-      : "";
-    snapshot[path] = {
-      status: isLangMatch ? state?.status || "idle" : "idle",
-      content,
-    };
-  }
-  return snapshot;
-}
-
-/**
  * 触发纯文本文件下载
  */
 function downloadText(name, content) {
@@ -255,77 +218,6 @@ function formatFileSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function imageLayoutApi(scene, context) {
-  const api = availableApiForScene(
-    scene,
-    context.services,
-    "analyzeLayout",
-    {
-      installedModels: new Set(
-        context.models
-          .filter((model) => model.state === "installed")
-          .map((model) => model.id)
-      ),
-    },
-    "layoutApiSlug"
-  );
-  return api?.layoutAvailable !== false ? api : undefined;
-}
-
-function fileTranslationKeyFor(scene, context, kind = "image") {
-  return JSON.stringify({
-    fromLang: scene.fromLang,
-    toLang: scene.toLang,
-    apiSlug: scene.apiSlug,
-    promptSlug: scene.promptSlug,
-    terms: scene.terms,
-    aiTerms: scene.aiTerms,
-    termsList: scene.termsList,
-    terminologySignature: context.terminologySignatures?.[kind],
-    hasRichText: kind === "epub" ? scene.hasRichText : undefined,
-    serviceSignature: context.services.find(
-      (api) => api.apiSlug === scene.apiSlug
-    )?.translationSignature,
-    prompt: context.prompts?.find((prompt) => prompt.slug === scene.promptSlug),
-  });
-}
-
-function imageRecognitionSettings(scene, context) {
-  const selection = scene.recognitionService;
-  const service = context.services.find(
-    (api) => api.apiSlug === selection?.apiSlug
-  );
-  const includesLayout =
-    recognitionFeature(service, selection?.capability)?.includesLayout === true;
-  const layoutApi =
-    !includesLayout && scene.layoutApiSlug
-      ? imageLayoutApi(scene, context)
-      : undefined;
-  const promptSlug = scene.vlmPromptSlug || service?.vlmPromptSlug || "";
-  return {
-    selection,
-    service,
-    layoutApi,
-    includesLayout,
-    promptSlug,
-    signature: JSON.stringify({
-      layoutService: layoutApi?.recognitionSignature || layoutApi,
-      layoutApiSlug: includesLayout ? "" : scene.layoutApiSlug,
-      selection,
-      service: service?.recognitionSignature || service,
-      fromLang: scene.fromLang,
-      toLang: scene.toLang,
-      terminology:
-        context.visualSignatures?.image || context.terminologySignatures?.image,
-      terms: scene.terms,
-      aiTerms: scene.aiTerms,
-      termsList: scene.termsList,
-      promptSlug,
-      prompt: context.prompts?.find((prompt) => prompt.slug === promptSlug),
-    }),
-  };
 }
 
 export default function FileTranslateView() {
@@ -669,27 +561,16 @@ export default function FileTranslateView() {
     setBusy(false);
     setImageStage("");
     setImageFailure(null);
-    setRows((previous) =>
-      previous.map((row) =>
-        row.translationFromImage
-          ? row
-          : {
-              ...row,
-              target: "",
-              translated: false,
-              translationKey: undefined,
-              error: undefined,
-            }
-      )
-    );
+    setRows(clearImageFallbackTranslations);
     setTranslatedImageBlob(null);
     setTranslatedImageUrl("");
   }, [mode, imageTranslationKey]);
   const { signature: imageRecognitionSignature } = renderedImageRecognition;
-  const hasCurrentImageRecognition =
-    imageRecognition.current?.ready &&
-    imageRecognition.current.file === file &&
-    imageRecognition.current.signature === imageRecognitionSignature;
+  const hasCurrentImageRecognition = canReuseImageRecognition(
+    imageRecognition.current,
+    file,
+    imageRecognitionSignature
+  );
   useEffect(() => {
     const previous = imageRecognition.current;
     if (
@@ -1865,24 +1746,25 @@ export default function FileTranslateView() {
     if (!connected || !epubBook || busy) return;
     const currentChapter = epubBook.spineItems[currentChapterIndex];
     if (!currentChapter) return;
+    const path = currentChapter.fullPath;
 
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
     const currentTaskId = ++taskIdRef.current;
+    const isCurrent = () => taskIdRef.current === currentTaskId;
+    const canUpdate = () =>
+      isCurrent() && controller.current === abort && !abort.signal.aborted;
     setBusy(true);
     setError("");
 
     setChapterStates((prev) => ({
       ...prev,
-      [currentChapter.fullPath]: {
-        ...(prev[currentChapter.fullPath] || {}),
-        status: "busy",
-      },
+      [path]: { ...prev[path], status: "busy" },
     }));
 
+    let completedResult;
     try {
-      if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
       const localContext = {
         kind: mode,
         cacheMode: ignoreCache ? "refresh" : undefined,
@@ -1890,35 +1772,29 @@ export default function FileTranslateView() {
       if (epubBook.archive) epubStore.current ||= createDocumentSession();
 
       const result = await translateEpubChapter(
-        currentChapter.fullPath,
+        path,
         epubBook.archive ? epubBook : epubBook.filesMap,
         scene,
         setting,
         abort.signal,
         (done, total, detail) => {
-          if (abort.signal.aborted || taskIdRef.current !== currentTaskId)
-            return;
+          if (!canUpdate()) return;
           setProgress([done, total]);
           if (detail?.partialBilingualHtml || detail?.partialTargetHtml) {
             setChapterStates((prev) => {
-              if (taskIdRef.current !== currentTaskId) return prev;
+              if (!isCurrent()) return prev;
+              const chapter = prev[path];
               return {
                 ...prev,
-                [currentChapter.fullPath]: {
-                  ...(prev[currentChapter.fullPath] || {}),
+                [path]: {
+                  ...chapter,
                   status: "busy",
                   bilingualHtml:
-                    detail.partialBilingualHtml ||
-                    prev[currentChapter.fullPath]?.bilingualHtml,
-                  targetHtml:
-                    detail.partialTargetHtml ||
-                    prev[currentChapter.fullPath]?.targetHtml,
+                    detail.partialBilingualHtml || chapter?.bilingualHtml,
+                  targetHtml: detail.partialTargetHtml || chapter?.targetHtml,
                   bilingualXhtml:
-                    detail.partialBilingualHtml ||
-                    prev[currentChapter.fullPath]?.bilingualXhtml,
-                  targetXhtml:
-                    detail.partialTargetHtml ||
-                    prev[currentChapter.fullPath]?.targetXhtml,
+                    detail.partialBilingualHtml || chapter?.bilingualXhtml,
+                  targetXhtml: detail.partialTargetHtml || chapter?.targetXhtml,
                 },
               };
             });
@@ -1928,53 +1804,27 @@ export default function FileTranslateView() {
         { compare: !epubBook.archive, store: epubStore.current }
       );
 
-      if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-      if (epubBook.archive) {
-        if (!result.parts)
-          await epubStore.current.put(currentChapter.fullPath, result);
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
+      if (!canUpdate()) return;
+      if (epubBook.archive && !result.parts) {
+        await epubStore.current.put(path, result);
+        if (!canUpdate()) return;
       }
-
-      setChapterStates((prev) => {
-        if (taskIdRef.current !== currentTaskId) return prev;
-        return {
-          ...prev,
-          [currentChapter.fullPath]: {
-            status: "done",
-            targetLang: scene.toLang,
-            ...(epubBook.archive
-              ? { stored: true }
-              : {
-                  sourceHtml: result.sourceHtml,
-                  targetHtml: result.targetHtml,
-                  bilingualHtml: result.bilingualHtml,
-                  targetXhtml: result.targetXhtml || result.targetHtml,
-                  bilingualXhtml: result.bilingualXhtml || result.bilingualHtml,
-                }),
-          },
-        };
-      });
+      completedResult = result;
     } catch (err) {
-      if (taskIdRef.current !== currentTaskId) return;
-      if (!abort.signal.aborted) {
-        setError(err?.message || String(err));
-      }
-      setChapterStates((prev) => {
-        if (taskIdRef.current !== currentTaskId) return prev;
-        const previousState = prev[currentChapter.fullPath];
-        if (previousState?.status === "done") {
-          return prev;
-        }
-        return {
-          ...prev,
-          [currentChapter.fullPath]: {
-            status: "idle",
-            sourceHtml: previousState?.sourceHtml || "",
-          },
-        };
-      });
+      if (canUpdate()) setError(err?.message || String(err));
     } finally {
-      if (taskIdRef.current === currentTaskId) {
+      // Cancellation can also resolve normally. Only the original task may
+      // settle its chapter, even if the next book uses the same path.
+      if (isCurrent()) {
+        setChapterStates((prev) =>
+          isCurrent()
+            ? finishEpubChapterTranslation(prev, path, {
+                result: completedResult,
+                targetLang: scene.toLang,
+                stored: Boolean(epubBook.archive),
+              })
+            : prev
+        );
         setBusy(false);
       }
       if (controller.current === abort) {
@@ -2272,10 +2122,11 @@ export default function FileTranslateView() {
         promptSlug,
         signature,
       } = imageRecognitionSettings(taskScene, snapshot);
-      const reusableRecognition =
-        imageRecognition.current?.ready &&
-        imageRecognition.current.file === file &&
-        imageRecognition.current.signature === signature;
+      const reusableRecognition = canReuseImageRecognition(
+        imageRecognition.current,
+        file,
+        signature
+      );
       if (action === "translate" && !reusableRecognition) {
         imageRecognition.current = null;
         setRows([]);
@@ -2625,23 +2476,21 @@ export default function FileTranslateView() {
   const run = async (scope = "paragraph") => {
     if (!connected || !file || busy) return;
     setInputNotices([]);
-    controller.current?.abort();
-    const abort = new AbortController();
-    controller.current = abort;
-    const currentTaskId = ++taskIdRef.current;
+    const task = startTextTranslationTask(taskIdRef, controller);
+    const nextRows = [];
     let progressTimer;
     let pendingProgress;
-    const report = (done, total, item, items) => {
-      if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-      if (item) items[item.index] = item;
+    const report = (done, total, item) => {
+      if (!task.canUpdate()) return;
+      if (item) nextRows[item.index] = item;
       pendingProgress = () => {
         setProgress([done, total]);
-        setRows(items.filter(Boolean));
+        setRows(nextRows.filter(Boolean));
       };
       if (!progressTimer) {
         progressTimer = setTimeout(() => {
           progressTimer = undefined;
-          if (taskIdRef.current === currentTaskId) pendingProgress?.();
+          if (task.isCurrent()) pendingProgress?.();
           pendingProgress = undefined;
         }, 60);
       }
@@ -2659,7 +2508,7 @@ export default function FileTranslateView() {
     }
     setProgress([0, 0]);
     try {
-      if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
+      if (!task.canUpdate()) return;
       const localContext = {
         kind: mode,
         cacheMode: ignoreCache ? "refresh" : undefined,
@@ -2667,10 +2516,9 @@ export default function FileTranslateView() {
       if (largeText) {
         setResultViewMode(scope === "paragraph" ? "bilingual" : "target");
         await largeTextWorkspace.current?.translate(
-          abort.signal,
+          task.signal,
           (done, total) => {
-            if (abort.signal.aborted || taskIdRef.current !== currentTaskId)
-              return;
+            if (!task.canUpdate()) return;
             setProgress([done, total]);
             setLargeTextReady(true);
           },
@@ -2678,102 +2526,62 @@ export default function FileTranslateView() {
         );
         return;
       }
-      if (scope === "segmented") setResultViewMode("target");
+      if (mode !== "txt" && mode !== "markdown") return;
+      const markdown = mode === "markdown";
+      const entire = scope === "entire";
+      setIsEntireTranslated(entire);
+      if (entire || scope === "segmented") setResultViewMode("target");
 
-      if (scope === "entire" && (mode === "txt" || mode === "markdown")) {
-        setIsEntireTranslated(true);
-        setResultViewMode("target"); // 整篇翻译自动切换为译文视图
-        const content = sourceText || (await readTxtFile(file));
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
+      const content = sourceText || (await readTxtFile(file));
+      if (!task.canUpdate()) return;
 
-        if (mode === "txt") {
-          const result = await translateEntireTxt(
+      const translateEntire = markdown
+        ? translateEntireMarkdown
+        : translateEntireTxt;
+      const translateParagraphs = markdown ? translateMarkdown : translateTxt;
+      const result = entire
+        ? await translateEntire(
             content,
             scene,
             setting,
-            abort.signal,
+            task.signal,
             localContext
-          );
-          if (abort.signal.aborted || taskIdRef.current !== currentTaskId)
-            return;
-          setRows([]);
-          setResultText(result.text);
-          setProgress([1, 1]);
-        } else {
-          const result = await translateEntireMarkdown(
+          )
+        : await translateParagraphs(
             content,
             scene,
             setting,
-            abort.signal,
+            task.signal,
+            report,
             localContext
           );
-          if (abort.signal.aborted || taskIdRef.current !== currentTaskId)
-            return;
-          setRows([]);
-          setResultText(result.translatedMd);
-          setBilingualMd("");
-          setTranslatedHtml(result.translatedHtml);
-          setBilingualHtml("");
-          setSourceHtml(result.sourceHtml);
-          setMdBlocks(result.blocks || []);
-          setProgress([1, 1]);
-        }
-      } else if (mode === "txt") {
-        setIsEntireTranslated(false);
-        const content = sourceText || (await readTxtFile(file));
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-        const nextRows = [];
-        const result = await translateTxt(
-          content,
-          scene,
-          setting,
-          abort.signal,
-          (done, total, item) => report(done, total, item, nextRows),
-          localContext
-        );
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-        setRows(result.comparisons);
-        setResultText(result.text);
-      } else if (mode === "markdown") {
-        setIsEntireTranslated(false);
-        const content = sourceText || (await readTxtFile(file));
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-        const nextRows = [];
-        const result = await translateMarkdown(
-          content,
-          scene,
-          setting,
-          abort.signal,
-          (done, total, item) => report(done, total, item, nextRows),
-          localContext
-        );
-        if (abort.signal.aborted || taskIdRef.current !== currentTaskId) return;
-        setRows(result.comparisons);
+      if (!task.canUpdate()) return;
+
+      setRows(entire ? [] : result.comparisons);
+      if (entire) setProgress([1, 1]);
+      if (markdown) {
         setResultText(result.translatedMd);
-        setBilingualMd(result.bilingualMd);
+        setBilingualMd(entire ? "" : result.bilingualMd);
         setTranslatedHtml(result.translatedHtml);
-        setBilingualHtml(result.bilingualHtml);
+        setBilingualHtml(entire ? "" : result.bilingualHtml);
         setSourceHtml(result.sourceHtml);
         setMdBlocks(result.blocks || []);
+      } else {
+        setResultText(result.text);
       }
     } catch (err) {
-      if (taskIdRef.current !== currentTaskId) return;
-      if (err?.name === "AbortError" || abort.signal.aborted) {
-        // 用户主动取消
-      } else {
+      if (task.canUpdate() && err?.name !== "AbortError") {
         setError(
           i18n("translate_failed", "翻译失败：") + (err?.message || String(err))
         );
       }
     } finally {
       clearTimeout(progressTimer);
-      if (taskIdRef.current === currentTaskId) {
-        if (abort.signal.aborted) pendingProgress?.();
+      if (task.isCurrent()) {
+        if (task.signal.aborted) pendingProgress?.();
         setBusy(false);
       }
-      if (controller.current === abort) {
-        controller.current = null;
-      }
+      task.release();
     }
   };
 
@@ -3757,7 +3565,7 @@ export default function FileTranslateView() {
         }
       />
 
-      {connected && (
+      {connected && context.features?.localAi !== false && (
         <LocalServiceNotice
           apis={(setting?.transApis || []).filter((api) =>
             [

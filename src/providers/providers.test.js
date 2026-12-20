@@ -171,7 +171,7 @@ test("shared settings and code are independent snapshots, secrets are removed fr
       {
         id: "chat",
         name: "Chat",
-        implementation: { kind: "script", entry: "chat.js" },
+        implementation: { kind: "declarative", entry: "chat.js" },
         capabilities: { chat: { handler: "chat" } },
         settings: [],
       },

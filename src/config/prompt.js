@@ -22,12 +22,11 @@ import {
   defaultDictUserPrompt,
   defaultSubtitlePrompt,
   API_SPE_TYPES,
-  GEMINI_GENERATE_CONTENT_URL,
-  OPT_TRANS_GEMINI,
   DEFAULT_API_LIST,
   OPT_TRANS_SYSTEM_TTS,
   OPT_TRANS_LOCALAI,
 } from "./api";
+import { migrateGeminiUrlToV3 } from "./migrations/v3";
 import { normalizeApiCapabilities } from "./serviceSelection";
 import { supportsServiceFeature } from "../providers/features";
 import { withBuiltinProvider } from "../builtin-plugins";
@@ -1006,9 +1005,6 @@ export function migrateSettingPromptsToV2(setting = {}) {
   return nextSetting;
 }
 
-/**
- * 从Interactions API改回generateContent API的补救
- */
 export function migrateSettingToV3(setting = {}) {
   if (!setting || typeof setting !== "object") {
     return setting;
@@ -1023,24 +1019,7 @@ export function migrateSettingToV3(setting = {}) {
   }
 
   const transApis = Array.isArray(v2Setting.transApis)
-    ? v2Setting.transApis.map((apiSetting) => {
-        if (apiSetting?.apiType !== OPT_TRANS_GEMINI) {
-          return apiSetting;
-        }
-
-        const url = apiSetting.url || "";
-        if (
-          url.includes("generativelanguage.googleapis.com") &&
-          url.includes("interactions")
-        ) {
-          return {
-            ...apiSetting,
-            url: GEMINI_GENERATE_CONTENT_URL,
-          };
-        }
-
-        return apiSetting;
-      })
+    ? v2Setting.transApis.map(migrateGeminiUrlToV3)
     : v2Setting.transApis;
 
   return {
@@ -1057,9 +1036,12 @@ export function migrateSettingToV4(setting = {}) {
   const apis = Array.isArray(previous.transApis)
     ? previous.transApis.map(normalizeApiCapabilities)
     : previous.transApis;
-  const added = [OPT_TRANS_SYSTEM_TTS, OPT_TRANS_LOCALAI]
-    .filter((type) => !apis?.some((api) => api.apiType === type))
-    .map((type) => DEFAULT_API_LIST.find((api) => api.apiType === type));
+  // Lite 的默认列表不含 LocalAI，迁移仅补入当前版本提供的预设。
+  const added = DEFAULT_API_LIST.filter(
+    ({ apiType }) =>
+      [OPT_TRANS_SYSTEM_TTS, OPT_TRANS_LOCALAI].includes(apiType) &&
+      !apis?.some((api) => api.apiType === apiType)
+  );
   const migrated = {
     ...previous,
     version: SETTINGS_VERSION_V4,

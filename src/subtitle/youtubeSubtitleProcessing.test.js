@@ -5,6 +5,7 @@ import {
   formatSubtitles,
   getFromLang,
   prepareTimedTextEvents,
+  processSubtitles,
   runBuiltinSegmentation,
   splitEventsIntoChunks,
 } from "./youtubeSubtitleProcessing.js";
@@ -453,6 +454,62 @@ describe("youtubeSubtitleProcessing", () => {
     expect(chunks[0].map((item) => item.text)).toEqual(["hello", "world."]);
   });
 
+  test("does not end a chunk at a bare closing parenthesis", () => {
+    const chunks = splitEventsIntoChunks(
+      [
+        { text: "Suppose", start: 0, end: 100 },
+        { text: "that", start: 100, end: 200 },
+        { text: "f(x)", start: 200, end: 300 },
+        { text: "=0.", start: 300, end: 400 },
+        { text: "Next", start: 400, end: 500 },
+      ],
+      18
+    );
+
+    expect(chunks.map((chunk) => chunk.map((item) => item.text))).toEqual([
+      ["Suppose", "that", "f(x)", "=0."],
+      ["Next"],
+    ]);
+  });
+
+  test("ends a chunk at sentence punctuation followed by a closing quote", () => {
+    const chunks = splitEventsIntoChunks(
+      [
+        { text: "he", start: 0, end: 100 },
+        { text: "said", start: 100, end: 200 },
+        { text: '"obviously."', start: 200, end: 300 },
+        { text: "But", start: 300, end: 400 },
+        { text: "no", start: 400, end: 500 },
+      ],
+      22
+    );
+
+    expect(chunks.map((chunk) => chunk.map((item) => item.text))).toEqual([
+      ["he", "said", '"obviously."'],
+      ["But", "no"],
+    ]);
+  });
+
+  test.each(["。)", "！）"])(
+    "ends a chunk at CJK sentence punctuation followed by a closing parenthesis (%s)",
+    (ending) => {
+      const lastText = `下次再见吧朋友们${ending}`;
+      const chunks = splitEventsIntoChunks(
+        [
+          { text: "我们今天就讲到这里", start: 0, end: 100 },
+          { text: lastText, start: 100, end: 200 },
+          { text: "好", start: 200, end: 300 },
+        ],
+        20
+      );
+
+      expect(chunks.map((chunk) => chunk.map((item) => item.text))).toEqual([
+        ["我们今天就讲到这里", lastText],
+        ["好"],
+      ]);
+    }
+  );
+
   test("treats chunkLength as a hard limit except for one oversized event", () => {
     const chunks = splitEventsIntoChunks(
       [
@@ -510,6 +567,149 @@ describe("youtubeSubtitleProcessing", () => {
     ).toEqual([{ text: "hello.", start: 0, end: 1000, translation: "" }]);
   });
 
+  test.each([
+    ["(where x ≠ 0),", "(where x ≠ 0),".split(" ")],
+    ["(x ≠ 0 ⇒ ∃y∈ℝ, xy = 1)", ["(x ≠ 0 ⇒ ∃y∈ℝ, xy = 1)"]],
+    ...["(-1)", "(-x)", "(x^2)"].map((term) => [term, [term]]),
+    ...["/", "*", "-"].map((operator) => [
+      `(x ${operator} 2)`,
+      ["(x", operator, "2)"],
+    ]),
+  ])(
+    "keeps the inline expression %s in the same rule subtitle",
+    (text, parts) => {
+      const words = ["For", "every", "x", ...parts, "y", "exists."];
+      const prepared = prepareTimedTextEvents([
+        {
+          tStartMs: 0,
+          dDurationMs: 2200,
+          segs: words.map((utf8, index) => ({ utf8, tOffsetMs: index * 200 })),
+        },
+      ]);
+
+      expect(
+        runBuiltinSegmentation({ ...prepared, fromLang: "en", mode: "rule" })
+      ).toEqual([
+        {
+          start: 0,
+          end: 2200,
+          text: `For every x ${text} y exists.`,
+          translation: "",
+        },
+      ]);
+    }
+  );
+
+  test.each([
+    [
+      ["The variable", "(x)", "is positive."],
+      false,
+      ["The variable (x) is positive."],
+    ],
+    ...[
+      "(laughs)",
+      "(porte fermée)",
+      "(笑)",
+      "(door-bell)",
+      "(laughter/applause)",
+      "(laughter + applause)",
+      "(door (distant) slams)",
+      "(unfinished",
+      "[Applause] Thank you!",
+      "♪ singing",
+    ].map((label) => [["Hello", label], false, ["Hello", label]]),
+    [["Hello", "(door slams)"], true, ["Hello", "(door slams)"]],
+    ...["(laughs),", "[Applause],", "(sighs)，"].map((label) => [
+      ["Hello", label, "thank you."],
+      false,
+      ["Hello", `${label} thank you.`],
+    ]),
+    [
+      ["Hello", "(door slams)", ", who is there?"],
+      true,
+      ["Hello", "(door slams) , who is there?"],
+    ],
+    ...[false, true].map((isAsr) => [
+      ["Take", "(f(x) = 0), then continue."],
+      isAsr,
+      ["Take (f(x) = 0), then continue."],
+    ]),
+    [
+      ["Take", "(f", "(theta)", "= 0), then continue."],
+      false,
+      ["Take (f (theta) = 0), then continue."],
+    ],
+    [
+      ["We are live", "[Announcer]: Final call."],
+      false,
+      ["We are live", "[Announcer]: Final call."],
+    ],
+    ...[
+      "[A]: Final call.",
+      "[Alex + Sam]: Final call.",
+      "[α]：Final call.",
+    ].map((text) => [["We are live", text], true, ["We are live", text]]),
+    ...[false, true].flatMap((isAsr) => [
+      ...[
+        "[2] I will take it from here.",
+        "[A] Thanks.",
+        "[2] 42 people came.",
+        "[2] …I see.",
+        "[2] ...I see.",
+        "[A] ¿Qué tal?",
+        "[2] 今日は。",
+        "[A] ǅuro!",
+      ].map((speech) => [
+        ["Thanks for joining", speech],
+        isAsr,
+        ["Thanks for joining", speech],
+      ]),
+      ...["[2] != 3.", "[2] % 3.", "[2] (x + 1)."].map((expression) => [
+        ["Evaluate", expression],
+        isAsr,
+        [`Evaluate ${expression}`],
+      ]),
+      [
+        ["We found that", "[A] and [B] differ."],
+        isAsr,
+        ["We found that [A] and [B] differ."],
+      ],
+      [
+        ["Results from reference", "[2] show the effect."],
+        isAsr,
+        ["Results from reference [2] show the effect."],
+      ],
+      [["Simplify", "(2x + 1)", "first."], isAsr, ["Simplify (2x + 1) first."]],
+    ]),
+    [["Evaluate", "[x] first."], true, ["Evaluate [x] first."]],
+    [["Add", "[2] + 3."], true, ["Add [2] + 3."]],
+    [["Multiply", "[2]x."], false, ["Multiply [2]x."]],
+    [["See", "[2] …"], false, ["See [2] …"]],
+    [
+      ["Hello", "[2A] Everyone ready?"],
+      true,
+      ["Hello", "[2A] Everyone ready?"],
+    ],
+    [["Hello", "[12] «Bonjour.»"], true, ["Hello", "[12] «Bonjour.»"]],
+  ])(
+    "preserves rule subtitle boundaries for %j (ASR %s)",
+    (texts, isAsr, expected) => {
+      const events = texts.map((utf8, index) => ({
+        tStartMs: index * 500,
+        dDurationMs: 500,
+        segs: [{ utf8 }],
+      }));
+      const prepared = prepareTimedTextEvents(events, "en", { isAsr });
+      const cues = runBuiltinSegmentation({
+        ...prepared,
+        fromLang: "en",
+        mode: "rule",
+      });
+
+      expect(cues.map((cue) => cue.text)).toEqual(expected);
+    }
+  );
+
   test("reprocesses overlong space-separated subtitles with pause rules", () => {
     const flatEvents = Array.from({ length: 18 }, (_, index) => ({
       text: index === 0 ? "First," : `word${index}`,
@@ -523,6 +723,317 @@ describe("youtubeSubtitleProcessing", () => {
 
     expect(subtitles.length).toBeGreaterThan(1);
     expect(subtitles[0].text).toContain("First,");
+  });
+
+  test("splits overlong unpunctuated speech at pause words instead of a hard character cut", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      "well yeah obviously",
+      "but I don't want you to be one of those people the problem is that",
+      "symbolic logic",
+    ]);
+    expect(subtitles.every((s) => s.text.length <= 85)).toBe(true);
+  });
+
+  test("keeps zero-duration words when reprocessing an overlong sentence", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+    // 语音识别的对齐词可能没有时长，句末词的开始时间会等于整句的结束时间。
+    flatEvents.push({ text: "today", start: 6300, end: 6300 });
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text).join(" ")).toBe(
+      [...words, "today"].join(" ")
+    );
+  });
+
+  test("does not emit an empty line for leading whitespace-only words before an overlong sentence", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    const flatEvents = [" ", " ", ...words].map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      "well yeah obviously",
+      "but I don't want you to be one of those people the problem is that",
+      "symbolic logic",
+    ]);
+  });
+
+  test("does not emit an empty line for a whitespace-only word before an overlong sentence", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    // 语音识别的对齐词可能只含空白，它不应被算进下一句并在二次切分后变成空行。
+    const flatEvents = [
+      { text: "Hi", start: 0, end: 300 },
+      { text: " ", start: 300, end: 400 },
+      ...words.map((text, index) => ({
+        text,
+        start: 5000 + index * 300,
+        end: 5300 + index * 300,
+      })),
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      "Hi",
+      "well yeah obviously",
+      "but I don't want you to be one of those people the problem is that",
+      "symbolic logic",
+    ]);
+  });
+
+  test("does not emit an empty line for whitespace-only words inside an overlong sentence", () => {
+    const words = [
+      ...Array(15).fill("one"),
+      " ",
+      " ",
+      ..."but the rest continues today".split(" "),
+    ];
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      Array(15).fill("one").join(" "),
+      "but the rest continues today",
+    ]);
+  });
+
+  test("does not split non-English overlong sentences at English pause words", () => {
+    const words =
+      "das ist so schön und ich möchte noch lange hier bleiben".split(" ");
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "de", {
+      longSentenceThreshold: 40,
+    });
+
+    expect(subtitles.map((s) => s.text)).toEqual([
+      "das ist so schön und ich möchte noch",
+      "lange hier bleiben",
+    ]);
+  });
+
+  test("matches pause words in aligned ASR words with leading whitespace", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    // 语音识别的对齐词常带前导空格，例如 " but"。
+    const flatEvents = words.map((text, index) => ({
+      text: ` ${text}`,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 100,
+    });
+
+    expect(subtitles[1].text.trimStart().startsWith("but ")).toBe(true);
+    expect(subtitles[1].start).toBe(flatEvents[3].start);
+    expect(subtitles[0].text.trim().split(/\s+/)).toEqual(words.slice(0, 3));
+  });
+
+  test("counts aligned ASR words with leading whitespace as one word each", () => {
+    const flatEvents = Array.from({ length: 20 }, (_, index) => ({
+      text: " one",
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles.map((s) => s.text.trim().split(/\s+/).length)).toEqual([
+      15, 5,
+    ]);
+  });
+
+  test("keeps a trailing zero-duration pause word with the previous line", () => {
+    const words =
+      "well yeah obviously but I don't want you to be one of those people the problem is that symbolic logic".split(
+        " "
+      );
+    const flatEvents = words.map((text, index) => ({
+      text,
+      start: index * 300,
+      end: (index + 1) * 300,
+    }));
+    // 句末零时长的连词不能单独成行，否则会产生 start === end 的字幕。
+    flatEvents.push({ text: "and", start: 6300, end: 6300 });
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 85,
+    });
+
+    expect(subtitles[subtitles.length - 1].text).toBe("symbolic logic and");
+    expect(subtitles.every((s) => s.end > s.start)).toBe(true);
+  });
+
+  test("keeps a trailing zero-duration word when it exceeds the character limit", () => {
+    const flatEvents = [
+      { text: "We can", start: 0, end: 500 },
+      { text: "keep working", start: 500, end: 1000 },
+      { text: "but the office closes at six", start: 1000, end: 4800 },
+      { text: " today", start: 4800, end: 4800 },
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 30,
+    });
+
+    expect(subtitles.every((s) => s.end > s.start)).toBe(true);
+    expect(subtitles).toEqual([
+      { text: "We can keep working", start: 0, end: 1000 },
+      { text: "but the office closes at six  today", start: 1000, end: 4800 },
+    ]);
+  });
+
+  test("keeps a zero-duration pause word inside the sentence with the previous line", () => {
+    // 句中零时长的连词先触发连词断行，随后又被字符数检查单独切出，不能成为 start === end 的字幕。
+    const flatEvents = [
+      { text: "We can", start: 0, end: 500 },
+      { text: "keep working", start: 500, end: 1000 },
+      { text: "and", start: 1000, end: 1000 },
+      { text: "then decide how to finish the rest", start: 1000, end: 2000 },
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 34,
+    });
+
+    expect(subtitles).toEqual([
+      { text: "We can keep working and", start: 0, end: 1000 },
+      { text: "then decide how to finish the rest", start: 1000, end: 2000 },
+    ]);
+  });
+
+  test("keeps a leading zero-duration word with the next line", () => {
+    const flatEvents = [
+      { text: "So", start: 0, end: 0 },
+      { text: "then decide how to finish the rest", start: 0, end: 1000 },
+      { text: "and we go home", start: 1000, end: 1500 },
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 34,
+    });
+
+    expect(subtitles).toEqual([
+      { text: "So then decide how to finish the rest", start: 0, end: 1000 },
+      { text: "and we go home", start: 1000, end: 1500 },
+    ]);
+  });
+
+  test("moves a zero-duration word to the next line when the previous line is full", () => {
+    // 零时长的词放不进上一行（超出字符数）时，留给下一行，不撑破字符上限。
+    const flatEvents = [
+      { text: "We can keep working", start: 0, end: 500 },
+      { text: "for fourteen h", start: 500, end: 1000 },
+      { text: "and", start: 1000, end: 1000 },
+      { text: "go", start: 1000, end: 2000 },
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 34,
+    });
+
+    expect(subtitles).toEqual([
+      { text: "We can keep working for fourteen h", start: 0, end: 1000 },
+      { text: "and go", start: 1000, end: 2000 },
+    ]);
+  });
+
+  test("splits a run of zero-duration words between the previous and the next line", () => {
+    const numbers =
+      "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(
+        " "
+      );
+    const flatEvents = [
+      { text: "we start here", start: 0, end: 500 },
+      ...numbers.map((text) => ({ text, start: 500, end: 500 })),
+      { text: "and finish there", start: 500, end: 1500 },
+    ];
+
+    const subtitles = formatSubtitles(flatEvents, "en", {
+      longSentenceThreshold: 34,
+    });
+
+    expect(subtitles.map((s) => s.text).join(" ")).toBe(
+      flatEvents.map((e) => e.text).join(" ")
+    );
+    expect(subtitles[0]).toEqual({
+      text: "we start here one two three four",
+      start: 0,
+      end: 500,
+    });
+    expect(subtitles.every((s) => s.end > s.start)).toBe(true);
+  });
+
+  test("does not stretch a line across a silence to keep a zero-duration word", () => {
+    const sentences = processSubtitles({
+      flatEvents: [
+        { text: "We can", start: 0, end: 500 },
+        { text: "and", start: 15000, end: 15000 },
+        { text: "go", start: 15000, end: 16000 },
+      ],
+      usePause: true,
+    });
+
+    expect(sentences).toEqual([
+      { text: "We can", start: 0, end: 500 },
+      { text: "and go", start: 15000, end: 16000 },
+    ]);
   });
 
   test.each([

@@ -1,7 +1,8 @@
 import { createClient } from "webdav";
 import { fetchPatcher } from "./fetch";
 import { syncData } from "./sync";
-import { KV_WORDS_KEY, OPT_SYNCTYPE_WEBDAV } from "../config";
+import { storage } from "./storage";
+import { KV_WORDS_KEY, OPT_SYNCTYPE_WEBDAV, STOKEY_SYNC } from "../config";
 
 jest.mock("./client", () => ({ isExt: false, isGm: false }));
 jest.mock("./browser", () => ({ isOptions: () => true }));
@@ -38,6 +39,7 @@ test("webdav requests bypass the browser HTTP cache so a stale copy is never dec
     putFileContents: jest.fn(async () => {}),
   });
 
+  await storage.setObj(STOKEY_SYNC, { syncEncryptKey: "passphrase" });
   await syncData(
     KV_WORDS_KEY,
     {},

@@ -2,16 +2,19 @@ import {
   calculateAdaptiveAccentFamilies,
   calculateAdaptiveIconColor,
   calculateAdaptivePrimaryFamily,
-  createM3CssVariableDeclarations,
   createM3CssVariables,
+  DEFAULT_ICON_COLOR,
   FOCUS_SILENT_CSS,
   hexToHsl,
   hslToHex,
   ICON_COLOR_PRESETS,
+  ICON_RING_L,
+  ICON_SATURATION_LEVELS,
   M3_BRAND_COLORS,
   M3_GLOBAL_CSS,
   resolveIconColor,
   resolveIconColorHex,
+  resolveIconColorSettings,
   resolveM3Colors,
   resolveM3ThemeMode,
 } from "./m3";
@@ -38,10 +41,8 @@ describe("M3 brand colors", () => {
   });
 
   test("generates CSS variables from the same resolved token object", () => {
-    // primary 与 accent 两族 12 键由用户色相家族覆盖（缺省 iconColor 回落
-    // 默认 hue 191.4）；brand 通道的 primary/secondaryContainer 均被派生
-    // 家族遮蔽，仅剩语义色等键直通 CSS 变量。
-    const colors = resolveM3Colors("dark", "cyan");
+    // Pin the original lake palette to verify that stored hues override the brand.
+    const colors = resolveM3Colors("dark", "cyan", "#90b2ba");
     expect(createM3CssVariables(colors)).toEqual(
       expect.objectContaining({
         "--kt-secc": "#384143",
@@ -78,7 +79,7 @@ describe("M3 global motion", () => {
 describe("M3 resizable textareas", () => {
   test("keeps the scrollbar width rules, drops the native resizer restyle, and ships the locked-height CSS", () => {
     expect(M3_GLOBAL_CSS).toMatch(
-      /textarea\.kt-resizable-textarea:not\(\[aria-hidden="true"\]\)::\-webkit-scrollbar\s*\{[^}]*width:\s*16px;[^}]*height:\s*16px;/
+      /textarea\.kt-resizable-textarea:not\(\[aria-hidden="true"\]\)::-webkit-scrollbar\s*\{[^}]*width:\s*16px;[^}]*height:\s*16px;/
     );
     expect(M3_GLOBAL_CSS).not.toContain(
       "@supports selector(textarea::-webkit-resizer)"
@@ -391,17 +392,12 @@ describe("MUI-managed focus exemptions", () => {
     const hasFocusVisible = (block) =>
       selectorLines(block).some((line) => line.includes(":focus-visible"));
     const blocks = parseBlocks(FOCUS_SILENT_CSS);
-    const fallbackBlocks = blocks.filter(
-      (block) => hasStandaloneFocus(block) && !hasFocusVisible(block)
-    );
+    const fallbackBlocks = blocks.filter(hasStandaloneFocus);
     expect(fallbackBlocks.length).toBeGreaterThan(0);
-    for (const block of blocks) {
-      if (hasStandaloneFocus(block)) {
-        // 旧内核对含 :focus-visible 的选择器列表整条丢弃，同一规则块内
-        // standalone :focus 与 :focus-visible 成员混排即令回退失效。
-        expect(hasFocusVisible(block)).toBe(false);
-        expect(block).toContain("outline: none !important;");
-      }
+    for (const block of fallbackBlocks) {
+      // Older engines discard the entire selector list if it includes :focus-visible.
+      expect(hasFocusVisible(block)).toBe(false);
+      expect(block).toContain("outline: none !important;");
     }
     // 混排反例自证：standalone 块混入 :focus-visible 成员须被判为混排，
     // 锁定本解析的检出能力（反例为测试内本地字符串，实现本体不改）。
@@ -461,33 +457,42 @@ describe("icon style keys and icon color palette", () => {
     expect(resolveIconColorHex("#90b2ba")).toBe("#90b2ba");
     expect(resolveIconColorHex(" #90B2BA ")).toBe("#90b2ba");
     expect(resolveIconColorHex("#123abc")).toBe("#123abc");
-    expect(resolveIconColorHex("nope")).toBe("#90b2ba");
-    expect(resolveIconColorHex("#fff")).toBe("#90b2ba");
-    expect(resolveIconColorHex(undefined)).toBe("#90b2ba");
+    expect(resolveIconColorHex("nope")).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex("#fff")).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex(undefined)).toBe(DEFAULT_ICON_COLOR);
     // 非字符串类型一律回落默认色（类型守卫回归锁）：数字、对象、null
     // 不进正则校验即回落，不抛错也不产生伪 hex。
-    expect(resolveIconColorHex(null)).toBe("#90b2ba");
-    expect(resolveIconColorHex(123456)).toBe("#90b2ba");
-    expect(resolveIconColorHex({ hex: "#00ff00" })).toBe("#90b2ba");
-    expect(resolveIconColorHex(["#00ff00"])).toBe("#90b2ba");
-    expect(resolveIconColorHex(true)).toBe("#90b2ba");
+    expect(resolveIconColorHex(null)).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex(123456)).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex({ hex: "#00ff00" })).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex(["#00ff00"])).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex(true)).toBe(DEFAULT_ICON_COLOR);
   });
 
   test("achromatic hex falls back to the default color instead of reading as red hue", () => {
     // hexToHsl 对 r=g=b 恒返回 h=0；若原样接受，下游只取色相的消费方
     //（自适应强调色、滑轨反解）会把黑白灰读成红色相。
-    expect(resolveIconColorHex("#808080")).toBe("#90b2ba");
-    expect(resolveIconColorHex("#FFFFFF")).toBe("#90b2ba");
-    expect(resolveIconColorHex("#000000")).toBe("#90b2ba");
+    expect(resolveIconColorHex("#808080")).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex("#FFFFFF")).toBe(DEFAULT_ICON_COLOR);
+    expect(resolveIconColorHex("#000000")).toBe(DEFAULT_ICON_COLOR);
     expect(hexToHsl(resolveIconColorHex("#808080")).h).not.toBe(0);
     // 格式校验与彩度非零的合法值处理不变。
     expect(resolveIconColorHex("#00ff00")).toBe("#00ff00");
     expect(resolveIconColorHex("#90b2ba")).toBe("#90b2ba");
-    expect(resolveIconColorHex("#12345")).toBe("#90b2ba");
+    expect(resolveIconColorHex("#12345")).toBe(DEFAULT_ICON_COLOR);
   });
 });
 
 describe("morandi icon hue ring color math", () => {
+  test("KISS Blue defaults to the logo hue on the soft ring", () => {
+    const preset = ICON_COLOR_PRESETS.find(({ id }) => id === "kiss");
+    const { hue, level } = resolveIconColorSettings(DEFAULT_ICON_COLOR);
+    expect(preset.darkHex).toBe(DEFAULT_ICON_COLOR);
+    expect(level.id).toBe("soft");
+    expect(Math.abs(hue - hexToHsl("#209cee").h)).toBeLessThan(0.5);
+    expect(resolveIconColor(DEFAULT_ICON_COLOR, "light")).toBe(preset.lightHex);
+  });
+
   test("ICON_COLOR_PRESETS canonical ring hexes reproduce the morandi ring", () => {
     for (const preset of ICON_COLOR_PRESETS) {
       expect(hslToHex(preset.hue, 23.3, 64.7)).toBe(preset.darkHex);
@@ -534,10 +539,51 @@ describe("morandi icon hue ring color math", () => {
     expect(resolveIconColor("#ba9090", "light")).toBe("#723b3b");
     expect(resolveIconColor("#90b2ba", "dark")).toBe("#a5bfc5");
     expect(resolveIconColor("  #90B2BA  ", "light")).toBe("#3b6872");
-    // 非法/缺省回落默认（默认 hue 191.4 的模式自适应色）。
-    expect(resolveIconColor(undefined, "dark")).toBe("#a5bfc5");
-    expect(resolveIconColor("nope", "light")).toBe("#3b6872");
+    expect(resolveIconColor(undefined, "dark")).toBe("#a5b8c5");
+    expect(resolveIconColor("nope", "light")).toBe("#3b5c72");
   });
+});
+
+describe("theme saturation", () => {
+  test("keeps the original palette for old, imported and invalid colors", () => {
+    for (const value of [undefined, "nope", "#808080", "#00ff00", "#123abc"]) {
+      const { hue, level } = resolveIconColorSettings(value);
+      expect(level.id).toBe("soft");
+      expect(resolveIconColor(value, "light")).toBe(
+        calculateAdaptiveIconColor(hue, "light")
+      );
+    }
+  });
+
+  test.each(["light", "dark"])(
+    "increases saturation without changing preset hues in %s mode",
+    (theme) => {
+      for (const preset of ICON_COLOR_PRESETS) {
+        const colors = ICON_SATURATION_LEVELS.map((level) => {
+          const hex = hslToHex(preset.hue, level.storage, ICON_RING_L);
+          const selection = resolveIconColorSettings(hex);
+          expect(selection.level).toBe(level);
+          expect(selection.hue).toBeCloseTo(hexToHsl(preset.darkHex).h, 6);
+          const palette = resolveM3Colors(theme, "blue", hex);
+          expect(palette.icon).toBe(palette.primary);
+          expect(palette.icon).toBe(resolveIconColor(hex, theme));
+          return palette;
+        });
+        for (const key of [
+          "primary",
+          "primaryContainer",
+          "secondaryContainer",
+        ]) {
+          const [soft, balanced, vivid] = colors.map(
+            (color) => hexToHsl(color[key]).s
+          );
+          expect(balanced).toBeGreaterThan(soft);
+          expect(vivid).toBeGreaterThan(balanced);
+          expect(vivid).toBeLessThan(70);
+        }
+      }
+    }
+  );
 });
 
 describe("adaptive primary family theming", () => {
@@ -724,7 +770,6 @@ describe("adaptive accent families theming", () => {
   });
 
   test("unwritten snapshot falls back to the default icon color hue", () => {
-    // 缺省/非法输入单点收敛默认 hue 191.4（快照未写入窗口的守门断言）。
     expect(resolveM3Colors("dark").secondaryContainer).toBe(
       calculateAdaptiveAccentFamilies(
         hexToHsl(resolveIconColorHex(undefined)).h,
@@ -766,109 +811,102 @@ describe("icon hue WCAG contrast envelope", () => {
     }
   });
 
-  test("light secondaryContainer stays readable against both neutral tracks", () => {
-    // 选中片（secondaryContainer，浅档 S18/L86）对两条轨道的对比下限闸：
-    // 轨道实测分布为 surface #FFFFFF（设置/popup 分段）与
-    // surfaceContainer #F0F4F9（MUI 通用 Tabs 轨道）。选中片与浅色轨道
-    // 易混同，故此处锁填充色与轨道的对比下限本身。
-    const gateHues = [];
-    for (let h = 0; h <= 360; h += 5) gateHues.push(h);
-    gateHues.push(59, 59.5, 60, 65, 44.3, 92.9, 191.4, 270, 337.1);
-    for (const h of gateHues) {
-      const { secondaryContainer, onSecondaryContainer } =
-        calculateAdaptiveAccentFamilies(h, "light");
-      expect(
-        contrastRatio(secondaryContainer, "#FFFFFF")
-      ).toBeGreaterThanOrEqual(1.26);
-      expect(
-        contrastRatio(secondaryContainer, "#F0F4F9")
-      ).toBeGreaterThanOrEqual(1.14);
-      expect(
-        contrastRatio(secondaryContainer, onSecondaryContainer)
-      ).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-
-  test("selected hover composite keeps WCAG AA contrast with onSurface foreground", () => {
-    // 选中行悬停合成底＝color-mix(in srgb, secondaryContainer 92%,
-    // currentColor 8%)，悬停前景换 onSurface（M3Theme hover 前景杠杆）。
-    // 合成底对 onSurface 须在两主题全域 ≥4.5；旧口径（前景
-    // onSecondaryContainer）dark 最小 3.954 即缺陷面。sRGB 逐通道插值
-    // 与 CSS color-mix(in srgb) 语义一致。
-    const colorMix = (a, b, ratio) => {
-      const channels = (hex) =>
-        [1, 3, 5].map((offset) =>
-          Number.parseInt(hex.slice(offset, offset + 2), 16)
-        );
-      const [ca, cb] = [channels(a), channels(b)];
-      const mixed = ca.map((channel, index) =>
-        Math.round(channel * ratio + cb[index] * (1 - ratio))
-      );
-      return `#${mixed.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
-    };
-    const familyHues = [];
-    for (let h = 0; h <= 360; h += 5) familyHues.push(h);
-    familyHues.push(59, 59.5, 60, 93.5, 0, 44.3, 92.9, 191.4, 270, 337.1);
-    let darkFloor = Infinity;
-    for (const h of familyHues) {
-      for (const theme of ["light", "dark"]) {
-        const f = calculateAdaptiveAccentFamilies(h, theme);
-        const { onSurface } = resolveM3Colors(theme);
-        const hoverBackground = colorMix(f.secondaryContainer, onSurface, 0.92);
-        const ratio = contrastRatio(hoverBackground, onSurface);
-        if (theme === "dark") darkFloor = Math.min(darkFloor, ratio);
-        expect(ratio).toBeGreaterThanOrEqual(4.5);
-      }
-    }
-    // dark 域实测极小点（hue0 邻域）显式闸：合成底对 onSurface 下限
-    // 6.35 量级，远离 4.5 破线区。
-    expect(darkFloor).toBeGreaterThanOrEqual(6);
-  });
-
-  test("primary and accent families keep WCAG AA contrast across the full hue ring", () => {
-    // 三级强调色 12 组配对（primary 4 + accent 8）全域包络；5° 步长 73 点 +
-    // 连续域 0.5° 实测极小点密采（59/60/35/91/93.5/100.5/102.5 等），
-    // 连续域真值下限 4.5279（dark tertiaryContainer，h=35，满足 AA），下限 4.5 守门。
-    const familyHues = [];
-    for (let h = 0; h <= 360; h += 5) familyHues.push(h);
-    familyHues.push(
-      59,
-      59.5,
-      60,
-      240,
-      35,
-      91,
-      93.5,
-      100.5,
-      102.5,
-      44.3,
-      92.9,
-      191.4,
-      270,
-      337.1
-    );
-    for (const h of familyHues) {
-      for (const theme of ["light", "dark"]) {
-        const p = calculateAdaptivePrimaryFamily(h, theme);
-        expect(contrastRatio(p.primary, p.onPrimary)).toBeGreaterThanOrEqual(
-          4.5
-        );
+  test.each(ICON_SATURATION_LEVELS)(
+    "light $id secondaryContainer stays readable against both neutral tracks",
+    ({ strength }) => {
+      // The active segment must remain distinct on both white and tinted tabs.
+      const gateHues = [];
+      for (let h = 0; h <= 360; h += 5) gateHues.push(h);
+      gateHues.push(59, 59.5, 60, 65, 44.3, 92.9, 191.4, 270, 337.1);
+      for (const h of gateHues) {
+        const { secondaryContainer, onSecondaryContainer } =
+          calculateAdaptiveAccentFamilies(h, "light", strength);
         expect(
-          contrastRatio(p.primaryContainer, p.onPrimaryContainer)
-        ).toBeGreaterThanOrEqual(4.5);
-        const f = calculateAdaptiveAccentFamilies(h, theme);
+          contrastRatio(secondaryContainer, "#FFFFFF")
+        ).toBeGreaterThanOrEqual(1.26);
         expect(
-          contrastRatio(f.secondary, f.onSecondary)
-        ).toBeGreaterThanOrEqual(4.5);
+          contrastRatio(secondaryContainer, "#F0F4F9")
+        ).toBeGreaterThanOrEqual(1.14);
         expect(
-          contrastRatio(f.secondaryContainer, f.onSecondaryContainer)
-        ).toBeGreaterThanOrEqual(4.5);
-        expect(
-          contrastRatio(f.tertiaryContainer, f.onTertiaryContainer)
+          contrastRatio(secondaryContainer, onSecondaryContainer)
         ).toBeGreaterThanOrEqual(4.5);
       }
     }
-  });
+  );
+
+  test.each(ICON_SATURATION_LEVELS)(
+    "$id selected hover composite keeps WCAG AA contrast with onSurface foreground",
+    ({ strength }) => {
+      // 选中行悬停合成底＝color-mix(in srgb, secondaryContainer 92%,
+      // currentColor 8%)，悬停前景换 onSurface（M3Theme hover 前景杠杆）。
+      // 合成底对 onSurface 须在两主题全域 ≥4.5；旧口径（前景
+      // onSecondaryContainer）dark 最小 3.954 即缺陷面。sRGB 逐通道插值
+      // 与 CSS color-mix(in srgb) 语义一致。
+      const colorMix = (a, b, ratio) => {
+        const channels = (hex) =>
+          [1, 3, 5].map((offset) =>
+            Number.parseInt(hex.slice(offset, offset + 2), 16)
+          );
+        const [ca, cb] = [channels(a), channels(b)];
+        const mixed = ca.map((channel, index) =>
+          Math.round(channel * ratio + cb[index] * (1 - ratio))
+        );
+        return `#${mixed.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+      };
+      const familyHues = [];
+      for (let h = 0; h <= 360; h += 5) familyHues.push(h);
+      familyHues.push(59, 59.5, 60, 93.5, 0, 44.3, 92.9, 191.4, 270, 337.1);
+      let darkFloor = Infinity;
+      for (const h of familyHues) {
+        for (const theme of ["light", "dark"]) {
+          const f = calculateAdaptiveAccentFamilies(h, theme, strength);
+          const { onSurface } = resolveM3Colors(theme);
+          const hoverBackground = colorMix(
+            f.secondaryContainer,
+            onSurface,
+            0.92
+          );
+          const ratio = contrastRatio(hoverBackground, onSurface);
+          if (theme === "dark") darkFloor = Math.min(darkFloor, ratio);
+          expect(ratio).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      expect(darkFloor).toBeGreaterThanOrEqual(6);
+    }
+  );
+
+  test.each(ICON_SATURATION_LEVELS)(
+    "$id colors keep AA contrast before and after hex storage",
+    ({ storage, strength, id }) => {
+      // Include both slider previews and the slightly different hues restored
+      // from storage, especially near the yellow and blue contrast minima.
+      const hues = new Set(ICON_COLOR_PRESETS.map(({ hue }) => hue));
+      for (let h = 0; h <= 360; h += 0.5) {
+        const selection = resolveIconColorSettings(
+          hslToHex(h, storage, ICON_RING_L)
+        );
+        expect(selection.level.id).toBe(id);
+        hues.add(h).add(selection.hue);
+      }
+      for (const h of hues) {
+        for (const theme of ["light", "dark"]) {
+          const p = calculateAdaptivePrimaryFamily(h, theme, strength);
+          const f = calculateAdaptiveAccentFamilies(h, theme, strength);
+          const panel = theme === "light" ? "#F0F4F9" : "#37393B";
+          expect(
+            Math.min(
+              contrastRatio(p.primary, panel),
+              contrastRatio(p.primary, p.onPrimary),
+              contrastRatio(p.primaryContainer, p.onPrimaryContainer),
+              contrastRatio(f.secondary, f.onSecondary),
+              contrastRatio(f.secondaryContainer, f.onSecondaryContainer),
+              contrastRatio(f.tertiaryContainer, f.onTertiaryContainer)
+            )
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  );
 });
 
 describe("m3 global css legacy focus-visible fallback", () => {

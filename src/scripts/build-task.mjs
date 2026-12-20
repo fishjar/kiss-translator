@@ -1,6 +1,7 @@
 import { argv, quote, $, ProcessOutput, fs, path, chalk } from "zx";
 import { ensureLocalAi } from "./local-ai-cache.mjs";
 import { copySubtitleSamplesToWeb } from "./subtitle-samples.mjs";
+import { generatePrivacyContent } from "./gen-privacy-html.mjs";
 
 // 在 Windows 上使用 cmd.exe，避免 zx 默认使用 WSL bash 导致 node not found
 if (process.platform === "win32") {
@@ -20,7 +21,12 @@ if (!target) {
 }
 
 const buildRoot = "build";
-const targetDir = path.join(buildRoot, target);
+const lite = argv.lite === true;
+if (lite && !["chrome", "edge", "firefox"].includes(target)) {
+  throw new Error("--lite is supported for Chrome, Edge and Firefox.");
+}
+const suffix = lite ? "-lite" : "";
+const targetDir = path.join(buildRoot, target + suffix);
 
 // 辅助：获取构建目录下的文件路径
 const inDest = (file) => path.join(targetDir, file);
@@ -34,10 +40,10 @@ try {
   // 2. 【构建】 区分普通构建和特殊构建（如 Edge）
   if (target === "edge") {
     // Edge 特殊逻辑：直接复制 Chrome 构建结果
-    const chromeDir = path.join(buildRoot, "chrome");
+    const chromeDir = path.join(buildRoot, "chrome" + suffix);
     if (!(await fs.pathExists(chromeDir))) {
       throw new Error(
-        'Chrome build not found! Please run "pnpm build:chrome" first.'
+        `Chrome build not found! Run pnpm build:chrome${lite ? " --lite" : ""} first.`
       );
     }
     await fs.copy(chromeDir, targetDir);
@@ -55,6 +61,7 @@ try {
 
     process.env.BUILD_PATH = `./${targetDir}`;
     process.env.REACT_APP_CLIENT = clientEnv;
+    process.env.REACT_APP_LITE = lite ? "true" : "false";
     process.env.REACT_APP_WEB_APP = target === "homepage" ? "homepage" : "";
     process.env.REACT_APP_FILE_BRIDGE_DEV =
       target === "edge-dev" ? "true" : "false";
@@ -65,6 +72,10 @@ try {
     ]
       .filter(Boolean)
       .join(" ");
+
+    if (target === "homepage") {
+      await generatePrivacyContent();
+    }
 
     console.log(chalk.gray(`Running react-app-rewired build...`));
     await $({ stdio: "inherit" })`react-app-rewired build`;
@@ -166,7 +177,7 @@ try {
     );
   }
 
-  if (["chrome", "edge-dev", "firefox"].includes(target)) {
+  if (!lite && ["chrome", "edge-dev", "firefox"].includes(target)) {
     const runtimeDir = await ensureLocalAi({
       force:
         Boolean(argv["rebuild-local-ai"]) ||
@@ -195,6 +206,19 @@ try {
 
   if (["chrome", "edge-dev", "firefox"].includes(target)) {
     const manifest = await fs.readJson(inDest("manifest.json"));
+    if (lite) {
+      if (target === "firefox") {
+        manifest.background = { scripts: ["background.js"] };
+      }
+      for (const locale of await fs.readdir(inDest("_locales"))) {
+        const messagesPath = inDest(
+          path.join("_locales", locale, "messages.json")
+        );
+        const messages = await fs.readJson(messagesPath);
+        messages.app_name.message += " Lite";
+        await fs.writeJson(messagesPath, messages, { spaces: 2 });
+      }
+    }
     const pages = process.env.REACT_APP_FILE_TRANSLATE_URL
       ? [process.env.REACT_APP_FILE_TRANSLATE_URL]
       : await fs.readJson("src/config/fileTranslationSites.json");
@@ -228,6 +252,7 @@ try {
       "api",
     ])
       await fs.remove(inDest(name));
+    await fs.copy(inDest("index.html"), inDest("privacy.html"));
   }
   if (target === "web") {
     await $({
@@ -237,6 +262,7 @@ try {
     for (const name of [
       "index.html",
       "file-translate.html",
+      "privacy.html",
       "404.html",
       "robots.txt",
       "sitemap.xml",

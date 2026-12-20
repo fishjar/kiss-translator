@@ -251,7 +251,7 @@ test("layout instance routing preserves real polygons and never trusts webpage m
           apiVersion: 1,
           source: { pluginId: "test-plugin" },
           settings: [],
-          implementation: { kind: "script" },
+          implementation: { kind: "declarative" },
           capabilities: {
             analyzeLayout: { handler: "layout", outputModes: ["complete"] },
           },
@@ -380,7 +380,7 @@ test("file context exposes plugin preset identities without prompt bodies or cre
     apiVersion: 1,
     id: "vision",
     source: { pluginId: "test-plugin", serviceId: "vision" },
-    implementation: { kind: "script" },
+    implementation: { kind: "declarative" },
     capabilities: { parseImage: { handler: "parseImage" } },
     settings: [],
     defaultPrompts: {
@@ -778,7 +778,7 @@ function imageService(id, capabilities) {
     provider: {
       apiVersion: 1,
       source: { pluginId: "test-plugin" },
-      implementation: { kind: "script" },
+      implementation: { kind: "declarative" },
       settings: [],
       capabilities,
     },

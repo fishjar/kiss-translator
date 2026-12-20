@@ -130,6 +130,44 @@ describe.each(["document", "shadow root"])(
 
     const wrapper = () => fab().closest('[style*="position: fixed"]');
 
+    const clickWithMoves = (...moves) => {
+      const button = fab();
+      button.setPointerCapture = jest.fn();
+      const pointer = (type, clientX, clientY) =>
+        act(() =>
+          button.dispatchEvent(
+            new MouseEvent(type, {
+              bubbles: true,
+              composed: true,
+              clientX,
+              clientY,
+            })
+          )
+        );
+      pointer("pointerdown", 20, 120);
+      for (const point of moves) pointer("pointermove", ...point);
+      pointer("pointerup", ...moves.at(-1));
+      click(button);
+    };
+
+    test("opens the menu on the first click despite small pointer movements", () => {
+      render({ halfHide: false });
+
+      clickWithMoves([20, 120], [22, 122], [20, 123]);
+
+      expect(menu()).not.toBeNull();
+      expect(wrapper().style.transform).toBe("translate(0px, 100px)");
+    });
+
+    test("keeps dragging when the pointer returns close to its starting point", () => {
+      render({ halfHide: false });
+
+      clickWithMoves([20, 124], [20, 121]);
+
+      expect(menu()).toBeNull();
+      expect(wrapper().style.transform).toBe("translate(0px, 101px)");
+    });
+
     test("preserves the legacy appearance when preferences are missing", () => {
       render();
 

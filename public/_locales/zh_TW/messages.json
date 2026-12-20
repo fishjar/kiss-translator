@@ -32,7 +32,7 @@
   "image_screenshot_command": {
     "message": "截圖翻譯"
   },
-  "image_screenshot": {
-    "message": "截圖翻譯"
+  "translate_image": {
+    "message": "翻譯圖片"
   }
 }

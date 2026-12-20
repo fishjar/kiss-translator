@@ -1,12 +1,67 @@
 import { downloadProviderPackage } from "./package";
 import { providerError } from "./capabilities";
 
+const RAW_GITHUB = "https://raw.githubusercontent.com";
+const GITHUB_API = "https://api.github.com/repos";
+const MAX_GITHUB_METADATA_BYTES = 1024 * 1024;
+
+// 使用统一的截止时间与响应体上限读取 GitHub JSON 元数据，防止响应头返回后正文挂起
+async function fetchGithubJson(url, fetchImpl, signal, timeoutPromise) {
+  let reader;
+  try {
+    const response = await Promise.race([
+      fetchImpl(url, {
+        credentials: "omit",
+        redirect: "error",
+        signal,
+        headers: { Accept: "application/vnd.github+json" },
+      }),
+      timeoutPromise,
+    ]);
+    if (!response.ok)
+      throw providerError(
+        "HTTP_ERROR",
+        `GitHub metadata request failed: ${response.status}`
+      );
+    reader = response.body?.getReader?.();
+    if (!reader) {
+      return await Promise.race([response.json(), timeoutPromise]);
+    }
+    let size = 0;
+    const chunks = [];
+    for (;;) {
+      const { value, done } = await Promise.race([
+        reader.read(),
+        timeoutPromise,
+      ]);
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_GITHUB_METADATA_BYTES)
+        throw providerError(
+          "RESOURCE_BUDGET_EXCEEDED",
+          "GitHub metadata exceeds 1 MiB."
+        );
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } finally {
+    void reader?.cancel?.().catch(() => {});
+    reader?.releaseLock?.();
+  }
+}
+
 export function parsePackageSource(address) {
   let url;
   try {
     url = new URL(address);
   } catch {
-    throw providerError("INVALID_URL", "请输入 GitHub 项目或 HTTPS ZIP 地址");
+    throw providerError("INVALID_URL", "请输入 GitHub 项目或 HTTPS JSON 地址");
   }
   if (url.protocol !== "https:" || url.username || url.password || url.hash)
     throw providerError("INVALID_URL", "安装地址必须为不含凭据的 HTTPS 地址");
@@ -25,130 +80,106 @@ export function parsePackageSource(address) {
   if (url.hostname === "github.com" && /\/(tree|blob)\//.test(url.pathname))
     throw providerError(
       "INVALID_URL",
-      "请输入 GitHub 项目根地址，不支持分支或子目录安装"
+      "请输入 GitHub 项目根地址或单文件 Raw JSON 地址"
     );
-  return { kind: "zip", url: url.href };
+  return { kind: "json", url: url.href };
 }
 
-/** One deadline covers lookup and archive bytes. Restore never follows the latest branch. */
+/**
+ * 下载声明式单文件 JSON 插件。
+ * GitHub 仓库地址通过元数据 API 解析默认分支不可变 commit SHA，
+ * 再拉取该提交下的纯 JSON 声明文件，确保跨设备恢复按原版本还原且不下载 ZIP 归档。
+ */
 export async function downloadProviderSource(
   input,
   fetchImpl = globalThis.fetch,
   { signal, timeoutMs = 60000, restore = false } = {}
 ) {
   const source = typeof input === "string" ? parsePackageSource(input) : input;
-  if (!source || !["github", "zip"].includes(source.kind))
-    throw providerError("INVALID_URL", "请重新导入原 ZIP 文件");
+  if (!source || !["github", "json"].includes(source.kind))
+    throw providerError("INVALID_URL", "请重新导入单文件声明式 JSON 插件");
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
     throw providerError("INVALID_TIMEOUT", "Invalid download timeout");
-  const controller = new AbortController();
-  let abortReason;
-  const abort = (reason) => {
-    abortReason = reason;
-    controller.abort(reason);
-  };
-  const cancel = () =>
-    abort(providerError("REQUEST_CANCELLED", "插件安装已取消"));
-  signal?.addEventListener("abort", cancel, { once: true });
-  if (signal?.aborted) cancel();
-  const timer = setTimeout(
-    () => abort(providerError("REQUEST_TIMEOUT", "插件下载超时")),
-    timeoutMs
-  );
-  let rejectAbort;
-  const aborted = new Promise((_, reject) => {
-    rejectAbort = reject;
-  });
-  const onAbort = () => rejectAbort(abortReason);
-  controller.signal.addEventListener("abort", onAbort, { once: true });
-  if (controller.signal.aborted) onAbort();
-  aborted.catch(() => {});
-  const json = async (url) => {
-    if (controller.signal.aborted) throw abortReason;
-    const response = await fetchImpl(url, {
-      credentials: "omit",
-      redirect: "error",
-      signal: controller.signal,
-      headers: { Accept: "application/vnd.github+json" },
+
+  if (source.kind === "json") {
+    return downloadProviderPackage(source.url, fetchImpl, {
+      signal,
+      timeoutMs,
+      archiveSha256: source.archiveSha256,
     });
-    if (!response.ok)
-      throw providerError(
-        "HTTP_ERROR",
-        response.status === 403 || response.status === 429
-          ? "GitHub 请求受限，请稍后重试"
-          : `GitHub 项目查询失败：${response.status}`
-      );
-    const reader = response.body?.getReader();
-    if (!reader) throw providerError("INVALID_RESPONSE", "GitHub 响应不可读取");
-    const chunks = [];
-    let size = 0;
-    try {
-      for (;;) {
-        const { done, value } = await Promise.race([reader.read(), aborted]);
-        if (done) break;
-        size += value.byteLength;
-        if (size > 1024 * 1024)
-          throw providerError(
-            "RESOURCE_BUDGET_EXCEEDED",
-            "GitHub 元数据超过限制"
-          );
-        chunks.push(value);
-      }
-      const bytes = new Uint8Array(size);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.length;
-      }
-      return JSON.parse(new TextDecoder().decode(bytes));
-    } finally {
-      void reader.cancel().catch(() => {});
-      reader.releaseLock?.();
-    }
-  };
-  try {
-    return await Promise.race([
-      (async () => {
-        if (controller.signal.aborted) throw abortReason;
-        if (source.kind === "zip")
-          return downloadProviderPackage(source.url, fetchImpl, {
-            signal: controller.signal,
-            timeoutMs,
-            archiveSha256: source.archiveSha256,
-          });
-        const canonical = parsePackageSource(source.repoUrl);
-        if (canonical.kind !== "github")
-          throw providerError("INVALID_URL", "无效 GitHub 项目地址");
-        const path = new URL(canonical.repoUrl).pathname;
-        let commitSha = restore ? source.commitSha : undefined;
-        if (!restore) {
-          const repository = await json(`https://api.github.com/repos${path}`);
-          if (repository.private || !repository.default_branch)
-            throw providerError(
-              "INVALID_PACKAGE",
-              "仅支持有默认分支的公开仓库"
-            );
-          const branch = await json(
-            `https://api.github.com/repos${path}/branches/${encodeURIComponent(repository.default_branch)}`
-          );
-          commitSha = branch.commit?.sha;
-        }
-        if (!/^[0-9a-f]{40}$/.test(commitSha || ""))
-          throw providerError("INVALID_PACKAGE", "缺少有效的 GitHub 提交 SHA");
-        const pack = await downloadProviderPackage(
-          `https://codeload.github.com${path}/zip/${commitSha}`,
-          fetchImpl,
-          { signal: controller.signal, timeoutMs, githubArchive: true }
-        );
-        return { ...pack, source: { ...canonical, commitSha } };
-      })(),
-      aborted,
-    ]);
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", cancel);
-    controller.signal.removeEventListener("abort", onAbort);
   }
+
+  const canonical = parsePackageSource(source.repoUrl);
+  if (canonical.kind !== "github")
+    throw providerError("INVALID_URL", "无效 GitHub 项目地址");
+  const path = new URL(canonical.repoUrl).pathname;
+
+  if (signal?.aborted)
+    throw providerError("REQUEST_CANCELLED", "插件安装已取消");
+
+  const deadline = Date.now() + timeoutMs;
+  let commitSha = restore ? source.commitSha : undefined;
+
+  if (!restore) {
+    const controller = new AbortController();
+    let timer;
+    let onAbort;
+    let abortError;
+    const guardPromise = new Promise((_, reject) => {
+      const failWith = (error) => {
+        if (!abortError) abortError = error;
+        // 先拒绝 guardPromise 再中止 controller，避免底层 transport 在 abort 监听中同步 reject 抢先赢得 Promise.race
+        reject(abortError);
+        controller.abort(abortError);
+      };
+      timer = setTimeout(() => {
+        failWith(providerError("REQUEST_TIMEOUT", "插件下载超时"));
+      }, timeoutMs);
+      onAbort = () => {
+        failWith(providerError("REQUEST_CANCELLED", "插件安装已取消"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    // 防止在元数据请求早于超时/取消结束时产生未处理拒绝
+    guardPromise.catch(() => {});
+
+    try {
+      const repo = await fetchGithubJson(
+        `${GITHUB_API}${path}`,
+        fetchImpl,
+        controller.signal,
+        guardPromise
+      );
+      if (repo?.private || !repo?.default_branch)
+        throw providerError("INVALID_PACKAGE", "仅支持有默认分支的公开仓库");
+      const branch = await fetchGithubJson(
+        `${GITHUB_API}${path}/branches/${encodeURIComponent(repo.default_branch)}`,
+        fetchImpl,
+        controller.signal,
+        guardPromise
+      );
+      commitSha = branch?.commit?.sha;
+    } catch (error) {
+      if (abortError) throw abortError;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  if (!/^[0-9a-f]{40}$/.test(commitSha || ""))
+    throw providerError("INVALID_PACKAGE", "缺少有效的 GitHub 提交 SHA");
+
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) throw providerError("REQUEST_TIMEOUT", "插件下载超时");
+
+  const pack = await downloadProviderPackage(
+    `${RAW_GITHUB}${path}/${commitSha}/manifest.json`,
+    fetchImpl,
+    { signal, timeoutMs: remainingMs }
+  );
+  return { ...pack, source: { ...canonical, commitSha } };
 }
 
 export function checkPackageReplacement(previous, incoming) {
@@ -157,14 +188,23 @@ export function checkPackageReplacement(previous, incoming) {
   const old = previous.manifest.version.split(".").map(Number);
   const next = incoming.manifest.version.split(".").map(Number);
   const diff =
-    next
-      .map((value, index) => value - old[index])
-      .find((value) => value !== 0) || 0;
-  if (diff === 0 && previous.integrity === incoming.integrity) return false;
-  if (diff <= 0)
+    next.map((value, index) => value - (old[index] || 0)).find(Boolean) || 0;
+  if (diff < 0)
     throw providerError(
       "INVALID_PACKAGE",
-      "更新必须提高 Manifest 版本，不能覆盖同版本内容或降级"
+      "不能降级插件版本，请先提高 Manifest 版本"
     );
+  if (diff === 0) {
+    if (
+      previous.integrity &&
+      incoming.integrity &&
+      previous.integrity !== incoming.integrity
+    )
+      throw providerError(
+        "INVALID_PACKAGE",
+        "不能覆盖同版本内容，请先提高 Manifest 版本"
+      );
+    return false;
+  }
   return true;
 }

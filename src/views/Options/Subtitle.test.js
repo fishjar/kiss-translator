@@ -197,7 +197,7 @@ describe("YouTube ASR settings", () => {
               enabledCapabilities: ["transcribe"],
               provider: {
                 apiVersion: 1,
-                implementation: { kind: "script" },
+                implementation: { kind: "declarative" },
                 capabilities: {
                   transcribe: {
                     handler: "transcribe",
@@ -249,7 +249,7 @@ describe("YouTube ASR settings", () => {
             reason === "capability-off" ? [] : ["transcribe"],
           provider: {
             apiVersion: 1,
-            implementation: { kind: "script" },
+            implementation: { kind: "declarative" },
             capabilities: {
               transcribe: { handler: "transcribe", outputModes: ["complete"] },
             },
