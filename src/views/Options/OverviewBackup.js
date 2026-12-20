@@ -18,9 +18,16 @@ import {
   FileDownloadIcon,
   RestartAltRoundedIcon,
 } from "../../components/icons";
+import {
+  DEFAULT_SETTING,
+  MSG_CONTEXT_MENUS,
+  MSG_UPDATE_CSP,
+} from "../../config";
 import { useAlert } from "../../hooks/Alert";
 import { useConfirm } from "../../hooks/Confirm";
 import { useI18n } from "../../hooks/I18n";
+import { isExt } from "../../libs/client";
+import { sendBgMsg } from "../../libs/msg";
 import {
   BACKUP_GROUPS,
   backupGroups,
@@ -376,14 +383,32 @@ export default function OverviewBackup() {
   const reset = async () => {
     const confirmed = await confirm({
       title: i18n("settings_reset_title"),
-      message: i18n("settings_reset_message"),
+      message: (
+        <Box sx={{ whiteSpace: "pre-line" }}>
+          {i18n("settings_reset_message")}
+        </Box>
+      ),
       confirmText: i18n("settings_reset"),
+      focusCancel: true,
     });
     if (!confirmed) return;
 
     setResetting(true);
     try {
       await resetOverviewSettings();
+      if (isExt) {
+        // These browser registrations outlive the options page. A messaging
+        // failure after commit must not invite a second destructive reset.
+        try {
+          await Promise.all([
+            sendBgMsg(MSG_CONTEXT_MENUS, DEFAULT_SETTING.contextMenuType),
+            sendBgMsg(MSG_UPDATE_CSP, { csplist: DEFAULT_SETTING.csplist }),
+          ]);
+        } catch {
+          alert.warning(i18n("settings_reset_refresh_failed"));
+          return;
+        }
+      }
       alert.success(i18n("settings_reset_success"));
     } catch {
       alert.error(i18n("settings_reset_failed"));
