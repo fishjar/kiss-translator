@@ -400,6 +400,7 @@ describe("getS3Object & putS3Object", () => {
     expect(opts).toEqual({
       expect: "text",
       diagnosticSecrets: ["AK_TRIM"],
+      omitDiagnosticBody: true,
     });
     expect(JSON.stringify(init)).not.toContain("SK_TRIM");
 
@@ -516,6 +517,16 @@ describe("getS3Object & putS3Object", () => {
     const netErr = new Error("Failed to fetch");
     fetchData.mockRejectedValueOnce(netErr);
     await expect(getS3Object(BASE_CONFIG, "k.json")).rejects.toBe(netErr);
+
+    const controller = new AbortController();
+    fetchData.mockResolvedValueOnce('{"ok":true}');
+    await getS3Object(BASE_CONFIG, "k.json", { signal: controller.signal });
+    expect(fetchData.mock.calls[1][2]).toEqual({
+      expect: "text",
+      diagnosticSecrets: [BASE_CONFIG.accessKeyId],
+      omitDiagnosticBody: true,
+      signal: controller.signal,
+    });
 
     await expect(
       getS3Object({ ...BASE_CONFIG, bucket: "   " }, "k.json")

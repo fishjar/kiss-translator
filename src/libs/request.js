@@ -282,6 +282,7 @@ export const fetchHandle = async ({ input, init, opts = {} }) => {
   const diagnostic = await startHttpDiagnostic(input, init, {
     context: opts.diagnostic,
     secrets: opts.diagnosticSecrets,
+    omitBody: Boolean(opts.omitDiagnosticBody),
   });
   try {
     const res = await fetchPatcher(input, init, opts);
