@@ -101,7 +101,13 @@ test("reads defaults without creating stored values or sync metadata", async () 
 });
 
 test("resets the settings backup group and preserves user data and sync credentials", async () => {
-  await createBackup();
+  const backup = await createBackup();
+  await storage.setObj(STOKEY_SETTING, {
+    ...backup.setting,
+    transApis: [{ apiSlug: "custom", key: "fixture" }],
+    prompts: [{ slug: "custom-prompt" }],
+    customStyles: [{ styleSlug: "custom-style" }],
+  });
   await storage.setObj(STOKEY_DISABLED_SUB_RULES, {
     "https://example.org/rules": ["example.org"],
   });
@@ -118,8 +124,10 @@ test("resets the settings backup group and preserves user data and sync credenti
   const setting = await storage.getObj(STOKEY_SETTING);
   expect(setting).toMatchObject({
     version: CURRENT_SETTINGS_VERSION,
-    uiLang: DEFAULT_SETTING.uiLang,
+    uiLang: "zh",
     prompts: [],
+    customStyles: DEFAULT_SETTING.customStyles,
+    subrulesList: DEFAULT_SETTING.subrulesList,
   });
   expect(setting.transApis).toEqual(DEFAULT_SETTING.transApis);
   expect(await storage.getObj(STOKEY_FAB)).toEqual(DEFAULT_FAB);
@@ -134,6 +142,59 @@ test("resets the settings backup group and preserves user data and sync credenti
   });
   expect(sync.syncMeta[KV_SETTING_KEY]).toMatchObject({ pendingUpload: true });
   expect(scheduleDataSync).toHaveBeenCalledWith(["setting"]);
+  await resetOverviewSettings();
+  expect(await storage.getObj(STOKEY_SYNC)).toEqual(sync);
+  expect(scheduleDataSync).toHaveBeenCalledTimes(1);
+});
+
+test("keeps a cleared recognition service until an explicit reset", async () => {
+  await storage.setObj(STOKEY_SETTING, {
+    version: CURRENT_SETTINGS_VERSION,
+    imageTranslateSetting: { recognitionService: null },
+  });
+  const backup = parseOverviewBackup(await exportOverviewBackup(["setting"]));
+  expect(backup.setting.imageTranslateSetting.recognitionService).toBeNull();
+  await resetOverviewSettings();
+  expect((await storage.getObj(STOKEY_SETTING)).imageTranslateSetting).toEqual(
+    DEFAULT_SETTING.imageTranslateSetting
+  );
+});
+
+test("resetting only local preferences does not mark equivalent settings for upload", async () => {
+  const stored = { version: CURRENT_SETTINGS_VERSION, uiLang: "ja" };
+  await storage.setObj(STOKEY_SETTING, stored);
+  await storage.setObj(STOKEY_FAB, fab);
+  await resetOverviewSettings();
+  expect(await storage.getObj(STOKEY_SETTING)).toEqual(stored);
+  expect(await storage.getObj(STOKEY_FAB)).toEqual(DEFAULT_FAB);
+  expect(await storage.getObj(STOKEY_SYNC)).toBeNull();
+});
+
+test("reset refuses a newer settings version before changing any preferences", async () => {
+  const newer = { version: CURRENT_SETTINGS_VERSION + 1, futureField: true };
+  await storage.setObj(STOKEY_SETTING, newer);
+  await storage.setObj(STOKEY_FAB, fab);
+  await expect(resetOverviewSettings()).rejects.toThrow();
+  expect(await storage.getObj(STOKEY_SETTING)).toEqual(newer);
+  expect(await storage.getObj(STOKEY_FAB)).toEqual(fab);
+  expect(await storage.getObj(STOKEY_SYNC)).toBeNull();
+});
+
+test("reset respects disabled automatic sync for a selected dataset", async () => {
+  await createBackup();
+  await storage.setObj(STOKEY_SYNC, {
+    autoSync: false,
+    syncKey: "fixture",
+    syncEncryptKey: "fixture",
+    syncDataTypes: ["setting"],
+    syncMeta: { [KV_SETTING_KEY]: { syncAt: 10, updateAt: 5 } },
+  });
+  scheduleDataSync.mockClear();
+  await resetOverviewSettings();
+  expect(scheduleDataSync).not.toHaveBeenCalled();
+  const { syncMeta } = await storage.getObj(STOKEY_SYNC);
+  expect(syncMeta[KV_SETTING_KEY].syncAt).toBe(10);
+  expect(syncMeta[KV_SETTING_KEY].updateAt).toBeGreaterThan(5);
 });
 
 test("includes pending rule edits and background vocabulary synchronization", async () => {

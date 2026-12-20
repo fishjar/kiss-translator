@@ -27,6 +27,9 @@ import {
   SETTINGS_VERSION_V2,
   SETTINGS_VERSION_V4,
   CURRENT_SETTINGS_VERSION,
+  DEFAULT_TRANBOX_SETTING,
+  DEFAULT_IMAGE_TRANSLATE_SETTING,
+  DEFAULT_MOUSE_HOVER_SETTING,
   OPT_STYLE_ALL,
   normalizeApiThinkingSettings,
   KV_SETTING_KEY,
@@ -51,26 +54,6 @@ const SYNC_KEYS = {
   [STOKEY_WORDS]: KV_WORDS_KEY,
 };
 const sameValue = isSameStorageValue;
-const isPlainObject = (value) =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-function mergeSettingDefaults(defaults, stored) {
-  if (!isPlainObject(defaults)) return stored === undefined ? defaults : stored;
-
-  const values = isPlainObject(stored) ? stored : {};
-  // 按默认对象结构递归补齐；数组仍按完整值处理，保留用户选择。
-  return Object.fromEntries(
-    [...new Set([...Object.keys(defaults), ...Object.keys(values)])].map(
-      (key) => [
-        key,
-        isPlainObject(defaults[key])
-          ? mergeSettingDefaults(defaults[key], values[key])
-          : values[key] === undefined
-            ? defaults[key]
-            : values[key],
-      ]
-    )
-  );
-}
 const EDIT_DEFAULTS = {
   [STOKEY_SETTING]: DEFAULT_SETTING,
   [STOKEY_RULES]: DEFAULT_RULES,
@@ -557,8 +540,26 @@ export const getSettingOld = () => getObj(STOKEY_SETTING_OLD);
 const writeSettingBackupBeforeV2 = (setting) =>
   setObj(STOKEY_SETTING_BACKUP_V1_BEFORE_V2, setting);
 const mergeSettingWithDefault = (setting) => {
-  const mergedSetting = mergeSettingDefaults(DEFAULT_SETTING, setting);
-  mergedSetting.version = setting?.version ?? DEFAULT_SETTING.version;
+  const mergedSetting = {
+    ...DEFAULT_SETTING,
+    ...(setting || {}),
+    tranboxSetting: {
+      ...DEFAULT_TRANBOX_SETTING,
+      ...(setting?.tranboxSetting || {}),
+    },
+    imageTranslateSetting: {
+      ...DEFAULT_IMAGE_TRANSLATE_SETTING,
+      ...(setting?.imageTranslateSetting || {}),
+    },
+    // 悬停/按住翻译的子设置同样补齐默认值：旧版本升级上来的设置缺少
+    // 新增键（如按住触发按键、屏蔽右键菜单）时，运行时与设置界面必须
+    // 得到同一个默认值，否则会出现开关显示与实际行为不一致。
+    mouseHoverSetting: {
+      ...DEFAULT_MOUSE_HOVER_SETTING,
+      ...(setting?.mouseHoverSetting || {}),
+    },
+    version: setting?.version ?? DEFAULT_SETTING.version,
+  };
 
   const styleCycle = Array.isArray(mergedSetting.styleCycle)
     ? mergedSetting.styleCycle
