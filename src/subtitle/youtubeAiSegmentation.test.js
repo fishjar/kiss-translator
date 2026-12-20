@@ -860,6 +860,124 @@ describe("aiSegment recovery", () => {
     expect(onRuleFallback).toHaveBeenCalledTimes(1);
   });
 
+  test("marks partial tail rule fallback silently without calling onFallback", async () => {
+    const events = [
+      { start: 0, end: 1000, text: "hello" },
+      { start: 1000, end: 2000, text: "world" },
+    ];
+    const apiSubtitle = jest
+      .fn()
+      // 首次仅覆盖第 0 条事件，返回可用前缀
+      .mockResolvedValueOnce([
+        {
+          start: 0,
+          end: 1000,
+          text: "hello",
+          translation: "你好",
+          _si: 0,
+          _ei: 0,
+        },
+      ])
+      // 尾部补全失败，由规则断句补齐剩余事件
+      .mockRejectedValueOnce(new Error("Request timed out"));
+    const formatSubtitles = jest.fn((evs) =>
+      evs.map((e) => ({ ...e, translation: "" }))
+    );
+    const onFallback = jest.fn();
+    const onRuleFallback = jest.fn();
+
+    const result = await aiSegment({
+      videoId: "video-partial-tail-fallback",
+      fromLang: "en",
+      toLang: "zh-CN",
+      chunkEvents: events,
+      segApiSetting: { apiSlug: "openai" },
+      apiSubtitle,
+      docInfo: {},
+      formatSubtitles,
+      clearSegmentTranslation: false,
+      onFallback,
+      onRuleFallback,
+      setting: {},
+      retryDelayMs: 0,
+    });
+
+    expect(apiSubtitle).toHaveBeenCalledTimes(2);
+    expect(formatSubtitles).toHaveBeenCalledWith([events[1]], "en");
+    expect(result).toEqual([
+      {
+        start: 0,
+        end: 1000,
+        text: "hello",
+        translation: "你好",
+        _si: 0,
+        _ei: 0,
+      },
+      { start: 1000, end: 2000, text: "world", translation: "" },
+    ]);
+    expect(onFallback).not.toHaveBeenCalled();
+    expect(onRuleFallback).toHaveBeenCalledTimes(1);
+  });
+
+  test("propagates isFallback: true silently for partial tail fallback in eventsToSubtitles", async () => {
+    const events = [
+      { start: 0, end: 1000, text: "hello" },
+      { start: 1000, end: 2000, text: "world" },
+    ];
+    const showNotification = jest.fn();
+    const onChunkComplete = jest.fn();
+    const apiSubtitle = jest
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          start: 0,
+          end: 1000,
+          text: "hello",
+          translation: "你好",
+          _si: 0,
+          _ei: 0,
+        },
+      ])
+      .mockRejectedValueOnce(new Error("Request timed out"));
+
+    const [subtitles, progressed] = await eventsToSubtitles({
+      videoId: "video-partial-tail-events",
+      events: [],
+      flatEvents: events,
+      fromLang: "en",
+      setting: {
+        segSlug: "openai",
+        apiSlug: "openai",
+        toLang: "zh-CN",
+        chunkLength: 100,
+        transApis: [{ apiSlug: "openai", apiType: "openai" }],
+      },
+      processingVersion: 1,
+      isStaleProcessing: () => false,
+      showNotification,
+      i18n: (key) => key,
+      apiSubtitle,
+      docInfo: {},
+      builtinSegment: jest.fn(() => []),
+      formatSubtitles: (evs) => evs.map((e) => ({ ...e, translation: "" })),
+      onAppendSubtitles: jest.fn(),
+      onChunkComplete,
+      getCurrentVideoId: () => "video-partial-tail-events",
+    });
+
+    expect(progressed).toBe(100);
+    expect(subtitles).toHaveLength(2);
+    expect(onChunkComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ isFallback: true })
+    );
+    const fallbackCalls = showNotification.mock.calls.filter(
+      ([msg]) =>
+        msg === "ai_segmentation_failed_fallback" ||
+        msg === "ai_segmentation_timeout_fallback"
+    );
+    expect(fallbackCalls).toHaveLength(0);
+  });
+
   test("stops retrying immediately when signal aborts during retry backoff", async () => {
     const events = [{ start: 0, end: 2000, text: "hello world" }];
     const controller = new AbortController();

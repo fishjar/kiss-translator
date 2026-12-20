@@ -197,6 +197,8 @@ jest.mock("./youtubeSubtitleProcessing.js", () => ({
   getFromLang: () => "en",
   isAsrCaptionTrack: jest.requireActual("./youtubeSubtitleProcessing.js")
     .isAsrCaptionTrack,
+  splitEventsIntoChunks: jest.requireActual("./youtubeSubtitleProcessing.js")
+    .splitEventsIntoChunks,
   prepareTimedTextEvents: jest.fn(),
 }));
 
@@ -1987,5 +1989,71 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
 
     expect(eventsToSubtitles).toHaveBeenCalledTimes(2);
     expect(persistedEntry?.bilingual?.complete).toBe(true);
+  });
+
+  test("keeps cached bilingual.complete false on silent partial tail fallback via real eventsToSubtitles", async () => {
+    const actualSegmentation = jest.requireActual("./youtubeAiSegmentation");
+    let persistedEntry = null;
+    captionSegmentationSignature.mockResolvedValue("seg-sig-ai");
+    captionTranslationSignature.mockResolvedValue("trans-sig-1");
+    captionCacheRequest.mockImplementation(async (action, payload) => {
+      if (action === "lookup") {
+        return persistedEntry
+          ? { entry: persistedEntry, generation: 0 }
+          : { entry: null, generation: 0 };
+      }
+      if (action === "put") {
+        persistedEntry = payload.entry;
+      }
+      return true;
+    });
+    prepareTimedTextEvents.mockReturnValue({
+      events: [
+        { tStartMs: 0, dDurationMs: 1000, segs: [{ utf8: "hello" }] },
+        { tStartMs: 1000, dDurationMs: 1000, segs: [{ utf8: "world" }] },
+      ],
+      flatEvents: [
+        { start: 0, end: 1000, text: "hello" },
+        { start: 1000, end: 2000, text: "world" },
+      ],
+    });
+    apiSubtitle
+      .mockResolvedValueOnce([
+        {
+          start: 0,
+          end: 1000,
+          text: "hello",
+          translation: "你好",
+          _si: 0,
+          _ei: 0,
+        },
+      ])
+      .mockRejectedValueOnce(new Error("Request timed out"));
+    eventsToSubtitles.mockImplementationOnce((params) =>
+      actualSegmentation.eventsToSubtitles({
+        ...params,
+        formatSubtitles: (evs) => evs.map((e) => ({ ...e, translation: "" })),
+      })
+    );
+
+    create({
+      segSlug: apiA.apiSlug,
+      apiSetting: apiA,
+      transApis: [apiA],
+    });
+    await flushPromises();
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 1100));
+    await flushPromises();
+
+    expect(apiSubtitle).toHaveBeenCalledTimes(2);
+    expect(persistedEntry?.bilingual?.complete).toBe(false);
+    const fallbackNotifications =
+      mockUiInstances
+        .at(-1)
+        ?.showNotification.mock.calls.filter(([msg]) =>
+          /ai_segmentation_.*_fallback/.test(String(msg))
+        ) || [];
+    expect(fallbackNotifications).toHaveLength(0);
   });
 });

@@ -482,13 +482,19 @@ export async function aiSegment({
         const fallbackCues = fallbackEvents.length
           ? formatSubtitles(fallbackEvents, fromLang)
           : [];
+        const hasPartialTailFallback = fallbackEvents.length > 0;
+        if (hasPartialTailFallback) {
+          // 尾部仍有事件依赖规则断句兜底时保持静默（不弹 onFallback 提示），
+          // 但必须标记规则降级，避免缓存被标为 complete 而永久跳过 AI 断句。
+          onRuleFallback?.();
+        }
         return finalizeAiCues(
           [...initial.cues, ...acceptedTail, ...fallbackCues],
           segmentEvents,
           fromLang,
           formatSubtitles,
           notifyValidationFallback,
-          onRuleFallback
+          hasPartialTailFallback ? undefined : onRuleFallback
         );
       }
     }
