@@ -190,7 +190,7 @@ jest.mock("./youtubeCaptionTracks.js", () => ({
 jest.mock("./youtubeSubtitleProcessing.js", () => ({
   builtinSegment: jest.fn(),
   formatSubtitles: jest.fn(),
-  getFromLang: () => "en",
+  getFromLang: (code) => code || "en",
   isAsrCaptionTrack: jest.requireActual("./youtubeSubtitleProcessing.js")
     .isAsrCaptionTrack,
   prepareTimedTextEvents: jest.fn(),
@@ -2229,5 +2229,101 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(sentTranscript).toContain(middleMarker);
     expect(sentTranscript).toContain(tailMarker);
     expect(sentTranscript).toContain("\n...\n");
+  });
+
+  test("auto-swaps to toLang2 when caption language matches toLang", async () => {
+    const prev = mockIsSameLang.getMockImplementation();
+    mockIsSameLang.mockImplementation((a, b) => {
+      const norm = (v) => String(v || "").toLowerCase().split("-")[0];
+      return norm(a) === norm(b);
+    });
+    try {
+      create({
+        toLang: "en",
+        toLang2: "es",
+        showList: "on",
+      });
+      await flushPromises();
+      await flushPromises();
+
+      expect(mockUiInstances[0].showNotification).not.toHaveBeenCalledWith(
+        "subtitle_same_lang"
+      );
+      expect(captionSegmentationSignature).toHaveBeenCalledWith(
+        expect.objectContaining({ toLang: "es" })
+      );
+      expect(captionTranslationSignature).toHaveBeenCalledWith(
+        expect.objectContaining({ toLang: "es" })
+      );
+      expect(eventsToSubtitles).toHaveBeenCalledWith(
+        expect.objectContaining({
+          setting: expect.objectContaining({ toLang: "es" }),
+        })
+      );
+      expect(mockManagers[0].setting.toLang).toBe("es");
+
+      const listOptions = YouTubeSubtitleList.mock.calls.at(-1)[2];
+      expect(listOptions.getSummaryConfig().to).toBe("es");
+
+      const putCall = captionCacheRequest.mock.calls.find(
+        ([action, payload]) => action === "put" && payload?.entry?.bilingual
+      );
+      if (putCall) {
+        expect(putCall[1].entry.bilingual.toLang).toBe("es");
+      }
+    } finally {
+      mockIsSameLang.mockImplementation(prev || (() => false));
+    }
+  });
+
+  test.each([
+    ["toLang2 is empty", { toLang: "en", toLang2: "" }],
+    ["toLang2 also matches caption language", { toLang: "en", toLang2: "en-US" }],
+  ])("skips same-lang subtitles when %s", async (_case, overrides) => {
+    const prev = mockIsSameLang.getMockImplementation();
+    mockIsSameLang.mockImplementation((a, b) => {
+      const norm = (v) => String(v || "").toLowerCase().split("-")[0];
+      return norm(a) === norm(b);
+    });
+    try {
+      create(overrides);
+      await flushPromises();
+      await flushPromises();
+
+      expect(eventsToSubtitles).not.toHaveBeenCalled();
+      expect(mockUiInstances[0].showNotification).toHaveBeenCalledWith(
+        "subtitle_same_lang"
+      );
+    } finally {
+      mockIsSameLang.mockImplementation(prev || (() => false));
+    }
+  });
+
+  test("keeps toLang when caption language is auto even if toLang2 is set", async () => {
+    const prev = mockIsSameLang.getMockImplementation();
+    mockIsSameLang.mockImplementation((a, b) => {
+      const norm = (v) => String(v || "").toLowerCase().split("-")[0];
+      return norm(a) === norm(b);
+    });
+    try {
+      mockAcquire.mockImplementationOnce(async () => ({
+        ...mockResult("video-1"),
+        track: { ...mockTrack, languageCode: "auto" },
+      }));
+      create({
+        toLang: "en",
+        toLang2: "es",
+      });
+      await flushPromises();
+      await flushPromises();
+
+      expect(eventsToSubtitles).toHaveBeenCalledWith(
+        expect.objectContaining({
+          setting: expect.objectContaining({ toLang: "en" }),
+        })
+      );
+    } finally {
+      mockIsSameLang.mockImplementation(prev || (() => false));
+    }
   });
 });

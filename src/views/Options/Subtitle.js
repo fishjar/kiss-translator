@@ -1446,7 +1446,7 @@ export default function SubtitleSetting() {
                 name="toLang2"
                 value={toLang2}
                 label={i18n("to_lang2")}
-                helperText={i18n("to_lang2_helper")}
+                helperText={i18n("subtitle_to_lang2_helper")}
                 onChange={handleChange}
               >
                 <MenuItem value="">{i18n("disable")}</MenuItem>

@@ -1505,8 +1505,8 @@ export class YouTubeCaptionProvider {
     }
 
     try {
-      const toLang = this.#resolveTargetLang(fromLang);
-      const effectiveSetting = { ...this.#setting, toLang };
+      const effectiveSetting = this.#effectiveSetting(fromLang);
+      const { toLang } = effectiveSetting;
       this.#fullDescription = fullDescription || "";
       this.#rawSubtitleEvents = events;
       this.#subtitleListManager?.updateRawSubtitleEvents?.(events);
@@ -1632,17 +1632,12 @@ export class YouTubeCaptionProvider {
   }
 
   /**
-   * 核心断句分句渲染调度器。
-   * 负责将展平后的 flatEvents 传递给断句流程，并启动 BilingualSubtitleManager 实例。
+   * Resolve the effective target language for a subtitle source language,
+   * falling back to `toLang2` when the caption language matches `toLang`.
    *
    * @private
-   * @param {object} param0 参数对象。
-   * @param {string} param0.videoId 当前视频 ID。
-   * @param {Array<object>} param0.flatEvents 展平清洗后的单词节点流。
-   * @param {string} param0.fromLang 字幕源语言代码。
-   * @param {number} param0.processingVersion 当前异步任务的版本号快照。
-   * @param {AbortSignal} param0.signal 当前字幕处理生命周期的取消信号。
-   * @returns {Promise<void>}
+   * @param {string} [fromLang=this.#fromLang] Subtitle source language code.
+   * @returns {string} Effective target language code.
    */
   #resolveTargetLang(fromLang = this.#fromLang) {
     const { toLang, toLang2, translateVariants = true } = this.#setting;
@@ -1658,6 +1653,30 @@ export class YouTubeCaptionProvider {
     return toLang;
   }
 
+  /**
+   * Build a shallow setting copy with the resolved target language for a source track.
+   *
+   * @private
+   * @param {string} [fromLang=this.#fromLang] Subtitle source language code.
+   * @returns {object} Setting snapshot with effective `toLang`.
+   */
+  #effectiveSetting(fromLang = this.#fromLang) {
+    return { ...this.#setting, toLang: this.#resolveTargetLang(fromLang) };
+  }
+
+  /**
+   * 核心断句分句渲染调度器。
+   * 负责将展平后的 flatEvents 传递给断句流程，并启动 BilingualSubtitleManager 实例。
+   *
+   * @private
+   * @param {object} param0 参数对象。
+   * @param {string} param0.videoId 当前视频 ID。
+   * @param {Array<object>} param0.flatEvents 展平清洗后的单词节点流。
+   * @param {string} param0.fromLang 字幕源语言代码。
+   * @param {number} param0.processingVersion 当前异步任务的版本号快照。
+   * @param {AbortSignal} param0.signal 当前字幕处理生命周期的取消信号。
+   * @returns {Promise<void>}
+   */
   async #processEvents({
     videoId,
     flatEvents,
@@ -1666,8 +1685,7 @@ export class YouTubeCaptionProvider {
     signal,
   }) {
     try {
-      const effectiveToLang = this.#resolveTargetLang(fromLang);
-      const effectiveSetting = { ...this.#setting, toLang: effectiveToLang };
+      const effectiveSetting = this.#effectiveSetting(fromLang);
       if (
         !(await this.#prepareTerminology()) ||
         this.#isStaleProcessing(processingVersion)
@@ -1888,7 +1906,7 @@ export class YouTubeCaptionProvider {
           segmentationSignature,
           translationSignature,
           complete,
-          toLang: this.#resolveTargetLang(this.#fromLang),
+          toLang: this.#resolveTargetLang(),
           cues: [...this.#captionFinalCues.values()].sort(
             (a, b) => a.start - b.start
           ),
@@ -2192,17 +2210,16 @@ export class YouTubeCaptionProvider {
     logger.child("subtitle").debug("Youtube Provider: Starting manager...");
 
     const processingVersion = this.#processingVersion;
+    const toLang = this.#resolveTargetLang();
     this.#managerInstance = new BilingualSubtitleManager({
       videoEl,
       formattedSubtitles: this.#subtitles,
       setting: {
         ...this.#setting,
-        toLang: this.#resolveTargetLang(this.#fromLang),
+        toLang,
         managedTranslations: !!this.#asr?.active,
         ...(this.#asr?.active && {
-          toLang:
-            this.#asrState.translationLanguage ||
-            this.#resolveTargetLang(this.#fromLang),
+          toLang: this.#asrState.translationLanguage || toLang,
         }),
         fromLang: this.#fromLang,
         docInfo: this.#docInfo,
@@ -2275,7 +2292,7 @@ export class YouTubeCaptionProvider {
       getSummaryConfig: () => ({
         summaryApiSlug: this.#setting.summaryApiSlug,
         summaryPromptSlug: this.#setting.summaryPromptSlug,
-        to: this.#resolveTargetLang(this.#fromLang) || this.#setting.to || "zh-CN",
+        to: this.#resolveTargetLang() || this.#setting.to || "zh-CN",
         transApis: this.#setting.transApis || [],
         prompts: this.#setting.prompts || [],
       }),
