@@ -53,6 +53,7 @@ import {
   normalizeLanguageCode,
 } from "../libs/language";
 import { getCacheDigest } from "../libs/cacheDigest";
+import { normalizeLegacyTranslationResult } from "./legacyTranslationResult";
 import {
   handleTranslate,
   handleDict,
@@ -695,6 +696,14 @@ const executeApiTranslate = async ({
     throw new DOMException("The operation was aborted.", "AbortError");
   }
 
+  if (apiSetting?.provider?.implementation?.kind === "script")
+    throw Object.assign(
+      new Error(
+        "Legacy script plugins are no longer supported. Update the plugin to its declarative version and upgrade this service."
+      ),
+      { code: "LEGACY_SCRIPT_UNSUPPORTED" }
+    );
+
   if (!supportsApiCapability(apiSetting, "translate"))
     throw Object.assign(
       new Error("Translation capability is disabled or unsupported."),
@@ -894,22 +903,10 @@ const executeApiTranslate = async ({
   }
 
   // 3. 对翻译引擎返回的数据格式进行规范化处理
-  let trText = "";
-  let srLang = "";
-  let srCode = "";
-  if (Array.isArray(translation)) {
-    [trText, srLang = ""] = translation;
-    if (srLang) {
-      srCode =
-        OPT_LANGS_TO_CODE[apiType]?.get(srLang) ||
-        (apiSetting.provider &&
-        apiSetting.provider.implementation?.kind !== "native"
-          ? normalizeLanguageCode(srLang)
-          : "");
-    }
-  } else if (typeof translation === "string") {
-    trText = translation;
-  }
+  const { trText, srLang, srCode } = normalizeLegacyTranslationResult(
+    translation,
+    apiSetting
+  );
 
   if (!trText) {
     throw new Error("translate api got empty trtext");

@@ -2,6 +2,12 @@ import IconButton from "@mui/material/IconButton";
 import { VolumeUpIcon, StopIcon, PauseIcon } from "../../components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useAudio } from "../../hooks/Audio";
+import { logger } from "../../libs/log";
+import {
+  closeAudioContext,
+  createAudioSession,
+  createWebAudioContext,
+} from "../../libs/audioPlayer";
 import { canSpeak, speak, stopSpeech } from "../../libs/speech";
 import queryString from "query-string";
 
@@ -102,31 +108,27 @@ function CloudTtsBtn({ text, lang, title, stopTitle = "Stop", serviceId }) {
   const active = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState("");
+  const cleanupJob = (current) => {
+    if (!current) return;
+    current.call?.cancel();
+    current.player?.dispose();
+    // 合成阶段取消或走系统语音能力时，audioContext 尚未移交给 player，需主动释放
+    if (!current.player && current.audioContext) {
+      closeAudioContext(current.audioContext);
+    }
+    current.call?.assets.clear();
+  };
   const stop = () => {
     const current = active.current;
     active.current = null;
-    current?.call?.cancel();
-    if (current?.audio) {
-      current.audio.onended = null;
-      current.audio.onerror = null;
-    }
-    current?.audio?.pause();
-    current?.call?.assets.clear();
-    if (current?.url) URL.revokeObjectURL(current.url);
+    cleanupJob(current);
     setPlaying(false);
   };
   useEffect(
     () => () => {
       const current = active.current;
       active.current = null;
-      if (current?.audio) {
-        current.audio.onended = null;
-        current.audio.onerror = null;
-      }
-      current?.call?.cancel();
-      current?.audio?.pause();
-      current?.call?.assets.clear();
-      if (current?.url) URL.revokeObjectURL(current.url);
+      cleanupJob(current);
     },
     [serviceId, text, lang]
   );
@@ -139,7 +141,10 @@ function CloudTtsBtn({ text, lang, title, stopTitle = "Stop", serviceId }) {
       stop();
       return;
     }
-    const job = {};
+    const job = {
+      // 在用户点击的同步调用栈内预先创建 AudioContext，避免异步 TTS 返回后触发自动播放限制
+      audioContext: createWebAudioContext(),
+    };
     active.current = job;
     setPlaying(true);
     setError("");
@@ -170,21 +175,25 @@ function CloudTtsBtn({ text, lang, title, stopTitle = "Stop", serviceId }) {
         stop();
         return;
       }
-      job.url = URL.createObjectURL(job.call.assets.get(result.audio));
-      job.audio = new Audio(job.url);
-      job.audio.onended = () => {
-        if (active.current === job) stop();
-      };
-      job.audio.onerror = () => {
-        if (active.current === job) {
-          setError("音频播放失败");
-          stop();
-        }
-      };
-      await job.audio.play();
+      const audioBlob = job.call.assets.get(result.audio);
+      job.player = createAudioSession(audioBlob, {
+        audioContext: job.audioContext,
+        onEnded: () => {
+          if (active.current === job) stop();
+        },
+        onError: (err) => {
+          if (active.current === job) {
+            logger.child("audio").error("Cloud TTS playback failed:", err);
+            setError(err?.message || "音频播放失败");
+            stop();
+          }
+        },
+      });
+      await job.player.play();
     } catch (err) {
       if (active.current === job) {
-        setError(err.message);
+        logger.child("audio").error("Cloud TTS playback failed:", err);
+        setError(err?.message || "音频播放失败");
         stop();
       }
     }
@@ -196,7 +205,7 @@ function CloudTtsBtn({ text, lang, title, stopTitle = "Stop", serviceId }) {
       title={playing ? stopTitle : error || title}
       aria-label={playing ? stopTitle : title}
       aria-pressed={playing}
-      color={playing ? "primary" : "default"}
+      color={playing ? "primary" : error ? "error" : "default"}
       onClick={play}
     >
       {playing ? (

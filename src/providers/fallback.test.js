@@ -1,6 +1,5 @@
-import { zipSync, strToU8 } from "fflate";
 import { runDeclarative } from "./declarative";
-import { readProviderPackage } from "./package";
+import { parseProviderJson } from "./package";
 import { providerHelpers } from "./sdk";
 
 jest.mock("@streamparser/json", () =>
@@ -56,26 +55,19 @@ function fixture(
     },
   };
   const importPackage = () =>
-    readProviderPackage(
-      zipSync({
-        "manifest.json": strToU8(
-          JSON.stringify({
-            apiVersion: 1,
-            id: "fallback-test",
-            version: "1.0.0",
-            services: [
-              {
-                id: "chat",
-                settings: fields,
-                capabilities: snapshot.capabilities,
-                implementation: { kind: "declarative", entry: "chat.json" },
-              },
-            ],
-          })
-        ),
-        "chat.json": strToU8(JSON.stringify(snapshot.rules)),
-      })
-    );
+    parseProviderJson({
+      apiVersion: 1,
+      id: "fallback-test",
+      version: "1.0.0",
+      services: [
+        {
+          id: "chat",
+          settings: fields,
+          capabilities: snapshot.capabilities,
+          implementation: { kind: "declarative", rules: snapshot.rules },
+        },
+      ],
+    });
   const invoke = (input = {}) =>
     runDeclarative(
       snapshot,

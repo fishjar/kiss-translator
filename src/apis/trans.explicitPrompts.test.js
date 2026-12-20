@@ -88,7 +88,7 @@ test("inserted fields are never scanned again and dollars are literal", async ()
     nobatchPrompt: "{{title}}",
     docInfo: { title },
   });
-  expect(messages[0].content).toBe(title);
+  expect(messages[0].content).toBe(`Title: ${title}\n\n`);
   expect(messages[1].content).toBe(`Title: ${title}\n\n`);
 });
 test.each(["line", "xml", "json"])(
@@ -235,7 +235,9 @@ test.each(["line", "xml", "json"])(
       batchUserPrompt: "Fixed",
       docInfo: { title: "literal {{segments}} {{glossary}} $$ $&" },
     });
-    expect(messages[0].content).toBe("literal {{segments}} {{glossary}} $$ $&");
+    expect(messages[0].content).toBe(
+      "Title: literal {{segments}} {{glossary}} $$ $&\n\n"
+    );
     expect(messages[1].content).toBe("Fixed");
   }
 );
@@ -415,41 +417,24 @@ describe.each([
     expect(JSON.stringify(messages.at(-1))).toContain("Source");
   });
 
-  test("hook-returned empty conversation preserves INVALID_INPUT", async () => {
+  test("legacy reqHook is rejected with LEGACY_HOOK_UNSUPPORTED", async () => {
     await expect(
       genTransReq({
         ...options,
         nobatchUserPrompt: "{{text}}",
         reqHook: `(args, req) => ({ ...req, body: { ...req.body, ${field}: [] } })`,
       })
-    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    ).rejects.toMatchObject({ code: "LEGACY_HOOK_UNSUPPORTED" });
   });
 
-  test("hook exceptions retain their wrapper", async () => {
-    await expect(
-      genTransReq({
-        ...options,
-        nobatchUserPrompt: "{{text}}",
-        reqHook: '() => { throw new Error("hook failed"); }',
-      })
-    ).rejects.toThrow("Request hook error: hook failed");
+  test("explicit customBody input is validated after history is excluded", async () => {
+    const body = { [field]: [previous] };
+    const [, init] = await genTransReq({
+      ...options,
+      customBody: JSON.stringify(body),
+    });
+    expect(JSON.parse(init.body)[field]).toEqual([previous]);
   });
-
-  test.each(["customBody", "reqHook"])(
-    "explicit %s input is validated after history is excluded",
-    async (override) => {
-      const body = { [field]: [previous] };
-      const [, init] = await genTransReq({
-        ...options,
-        ...(override === "customBody"
-          ? { customBody: JSON.stringify(body) }
-          : {
-              reqHook: `(args, req) => ({ ...req, body: { ...req.body, ...${JSON.stringify(body)} } })`,
-            }),
-      });
-      expect(JSON.parse(init.body)[field]).toEqual([previous]);
-    }
-  );
 });
 
 test.each([
@@ -458,14 +443,9 @@ test.each([
   ["前端库", "前端库"],
   ["literal {{text}} $$ $& $'", "literal {{text}} $$ $& $'"],
 ])(
-  "dictionary renderers agree on glossary value %p",
+  "native glossary block keeps value %p literal and single-pass",
   async (value, expected) => {
     const glossary = { React: value };
-    const sdk = buildTextTaskMessages("dictionary", {
-      instructions: "{{glossary}}",
-      glossary,
-    });
-    expect(sdk[0].content).toBe(`- React: ${expected}`);
     expect(
       (
         await request({
@@ -475,7 +455,9 @@ test.each([
           glossary,
         })
       )[0].content
-    ).toBe(sdk[0].content);
+    ).toBe(
+      `Reference the following translations:\nReact translates to ${expected}\n\n`
+    );
   }
 );
 

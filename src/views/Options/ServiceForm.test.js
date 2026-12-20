@@ -336,7 +336,7 @@ test("external ASR over localhost can override timestamp support and restores th
     sourceType: "local",
     url: "http://localhost:9000",
     provider: {
-      implementation: { kind: "script" },
+      implementation: { kind: "declarative" },
       capabilities: { transcribe: {} },
     },
   };

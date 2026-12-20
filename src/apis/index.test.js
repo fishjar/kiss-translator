@@ -194,7 +194,7 @@ describe("refresh translation prompt and cache isolation", () => {
           apiType: "Plugin",
           provider: {
             apiVersion: 1,
-            implementation: { kind: "script" },
+            implementation: { kind: "declarative" },
             capabilities: {
               translate: { outputModes: ["text"], batch: { supported: true } },
             },
@@ -291,7 +291,7 @@ describe("selection context cache and batch isolation", () => {
               apiType: "Plugin",
               provider: {
                 apiVersion: 1,
-                implementation: { kind: "script" },
+                implementation: { kind: "declarative" },
                 capabilities: {
                   translate: {
                     outputModes: ["text"],
@@ -1679,5 +1679,35 @@ describe("terminology at translation boundaries", () => {
       },
     ]);
     expect(events).toEqual([{ start: 1, end: 2, text: "act" }]);
+  });
+
+  test("rejects legacy script plugins with LEGACY_SCRIPT_UNSUPPORTED before capability or network calls", async () => {
+    jest.clearAllMocks();
+    const legacyScriptApi = {
+      apiSlug: "legacy-script",
+      apiName: "Legacy Script",
+      apiType: "custom-plugin",
+      provider: {
+        apiVersion: 1,
+        implementation: { kind: "script" },
+        capabilities: { translate: { outputModes: ["final"] } },
+      },
+    };
+    await expect(
+      apiTranslate({
+        text: "Hello world",
+        fromLang: "en",
+        toLang: "zh-CN",
+        apiSetting: legacyScriptApi,
+      })
+    ).rejects.toMatchObject({
+      code: "LEGACY_SCRIPT_UNSUPPORTED",
+      message: expect.stringContaining(
+        "Legacy script plugins are no longer supported"
+      ),
+    });
+    expect(getHttpCachePolyfill).not.toHaveBeenCalled();
+    expect(handleTranslate).not.toHaveBeenCalled();
+    expect(fetchData).not.toHaveBeenCalled();
   });
 });

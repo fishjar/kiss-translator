@@ -42,6 +42,9 @@ function raceWithAbort(promise, signal) {
   });
 }
 const MAX_REMOTE_CHUNK_SPLIT_DEPTH = 3;
+const NON_SPLITTABLE_HTTP_STATUSES = new Set([401, 402, 403, 404, 429]);
+const LEGACY_NON_SPLITTABLE_HTTP_STATUS_RE =
+  /(?:HTTP(?:\s+error!?)?\s*(?:status)?[:\s]*|status[:=\s]+)(401|402|403|404|429)\b/i;
 const REMOTE_SPLIT_SIZE_OR_TIMEOUT_RE =
   /\b(408|413|504|524)\b|payload\s+too\s+large|request\s+entity\s+too\s+large|file\s+too\s+large|audio\s+too\s+long|exceed(?:s|ed)?\s+(?:the\s+)?(?:max(?:imum)?\s+)?(?:size|length|duration|limit)|too\s+large|too\s+long|duration\s+limit|size\s+limit|timed?\s*out|timeout/i;
 const slots = new Map();
@@ -259,8 +262,18 @@ export class AsrVideoSession {
       ].includes(code)
     )
       return false;
+    const rawStatus = cause?.status ?? cause?.httpStatus;
+    const status =
+      rawStatus === undefined || rawStatus === null || rawStatus === ""
+        ? NaN
+        : Number(rawStatus);
+    const hasStatus = Number.isFinite(status) && status > 0;
+    if (hasStatus && NON_SPLITTABLE_HTTP_STATUSES.has(status)) return false;
     const msg = [cause?.message, cause?.details].filter(Boolean).join(" ");
-    if (/\b(401|402|403|404|429)\b/.test(msg)) return false;
+    // 仅在缺失结构化 HTTP 状态码时回退匹配状态前缀，避免把正文里的 "audio 401 seconds" 误判为 HTTP 401。
+    if (!hasStatus && LEGACY_NON_SPLITTABLE_HTTP_STATUS_RE.test(msg)) {
+      return false;
+    }
     if (
       [
         "AUDIO_EXPORT_TOO_LARGE",
@@ -273,6 +286,7 @@ export class AsrVideoSession {
     }
     // 仅在 HTTP/服务错误明确指向体积超限、时长超限或超时时才拆块，避免 500/鉴权/网络异常放大请求次数。
     if (["HTTP_ERROR", "PROVIDER_ERROR", "ASR_FAILED"].includes(code)) {
+      if (status === 413) return true;
       return REMOTE_SPLIT_SIZE_OR_TIMEOUT_RE.test(msg);
     }
     return false;
@@ -1200,12 +1214,22 @@ export class AsrVideoSession {
         chunk.startSample,
         chunk.endSample
       );
-      // 完全未覆盖或完全被已落盘 blocks 覆盖时保留原索引项，避免破坏失败重试与既有索引不变量。
+      if (gaps.length === 0) {
+        // 与 block 起点对齐的项仍需保留以兼容失败重试与语言回填；
+        // 仅移除未与任何 block 起点对齐、却被已有 blocks 完全吞没的重叠区间。
+        if (
+          !this.blocks.has(chunk.startSample) &&
+          !this.recognitionRetries.has(chunk.startSample)
+        ) {
+          this.chunkIndex.delete(key);
+        }
+        continue;
+      }
+      // 完全未覆盖时保留原索引项，避免破坏既有索引字段。
       if (
-        gaps.length === 0 ||
-        (gaps.length === 1 &&
-          gaps[0].startSample === chunk.startSample &&
-          gaps[0].endSample === chunk.endSample)
+        gaps.length === 1 &&
+        gaps[0].startSample === chunk.startSample &&
+        gaps[0].endSample === chunk.endSample
       ) {
         continue;
       }
@@ -1285,6 +1309,7 @@ export class AsrVideoSession {
     const signal = this.audioController.signal;
     const download = this.download;
     let lastBlock,
+      lastIndexStart,
       decodedEnd = 0,
       nextIndex,
       decoder,
@@ -1335,28 +1360,34 @@ export class AsrVideoSession {
           chunk.startSample,
           chunk.endSample
         );
-        const isPartial =
-          gaps.length > 0 &&
-          !(
-            gaps.length === 1 &&
-            gaps[0].startSample === chunk.startSample &&
-            gaps[0].endSample === chunk.endSample
-          );
-        const targets = isPartial
-          ? gaps.map((gap) => ({
-              startSample: gap.startSample,
-              endSample: gap.endSample,
+        // 已被已落盘 blocks 完全覆盖的区间不再入队也不上报 waiting，避免边界不对齐时重复识别产生重叠字幕；
+        // 若起点恰好命中已有 block，则仅保留原索引位置以维持既有重试与回填语义。
+        if (gaps.length === 0) {
+          if (this.blocks.has(chunk.startSample)) {
+            this.chunkIndex.set(chunk.startSample, {
+              startSample: chunk.startSample,
+              endSample: chunk.endSample,
               silent: chunk.silent,
-            }))
-          : [
-              {
-                startSample: chunk.startSample,
-                endSample: chunk.endSample,
-                silent: chunk.silent,
-              },
-            ];
+            });
+            lastIndexStart = chunk.startSample;
+          } else {
+            lastIndexStart = undefined;
+            if (!this.recognitionRetries.has(chunk.startSample)) {
+              this.chunkIndex.delete(chunk.startSample);
+            }
+          }
+          this.emit();
+          this.wake();
+          return;
+        }
+        const targets = gaps.map((gap) => ({
+          startSample: gap.startSample,
+          endSample: gap.endSample,
+          silent: chunk.silent,
+        }));
         for (const indexed of targets) {
           this.chunkIndex.set(indexed.startSample, indexed);
+          lastIndexStart = indexed.startSample;
           if (!this.blocks.has(indexed.startSample))
             this.onTask({
               id: `block-${indexed.startSample}`,
@@ -1624,12 +1655,27 @@ export class AsrVideoSession {
         if (Math.abs(decodedEnd - this.total) > ASR_SAMPLE_RATE / 10)
           throw fail("AUDIO_DURATION_MISMATCH");
         if (indexOnly) {
-          const indexed = [...this.chunkIndex.values()].pop();
+          const indexed =
+            lastIndexStart !== undefined
+              ? this.chunkIndex.get(lastIndexStart)
+              : undefined;
           if (indexed) {
             indexed.endOfMedia = true;
             const saved = this.blocks.get(indexed.startSample);
             if (saved && saved.stage !== "failed")
               await this.saveBlock({ ...saved, endOfMedia: true });
+          } else {
+            // 尾块已被已有缓存 block 完全覆盖时，仅在缺失 endOfMedia 标记的情况下补标该覆盖块，避免误标更早的未识别块。
+            const coveringTail = [...this.blocks.values()]
+              .filter(
+                (block) =>
+                  block.stage !== "failed" &&
+                  block.endSample >=
+                    Math.max(0, this.total - ASR_SAMPLE_RATE / 10)
+              )
+              .sort((a, b) => b.endSample - a.endSample)[0];
+            if (coveringTail && !coveringTail.endOfMedia)
+              await this.saveBlock({ ...coveringTail, endOfMedia: true });
           }
         }
         const tail = this.blocks.get(lastBlock);

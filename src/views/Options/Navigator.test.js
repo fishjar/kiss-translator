@@ -39,7 +39,7 @@ beforeEach(() => {
   mockOpenFileTranslatePage.mockReset();
 });
 
-function renderSearchNavigator() {
+function renderSearchNavigator(props = {}) {
   mockUiLang = "zh";
   mockLabels = Object.fromEntries(
     Object.entries(I18N).map(([key, translations]) => [key, translations.zh])
@@ -51,7 +51,7 @@ function renderSearchNavigator() {
     act(() =>
       root.render(
         <MemoryRouter>
-          <Navigator open />
+          <Navigator open {...props} />
         </MemoryRouter>
       )
     );
@@ -85,6 +85,56 @@ function renderSearchNavigator() {
     },
   };
 }
+
+test.each([
+  ["chrome", true],
+  ["edge", true],
+  ["firefox", true],
+  ["thunderbird", false],
+  ["userscript", false],
+  ["web", false],
+])(
+  "Local AI navigation follows the %s client independently of clipboard support",
+  (client, visible) => {
+    const original = process.env.REACT_APP_CLIENT;
+    process.env.REACT_APP_CLIENT = client;
+    const view = renderSearchNavigator();
+    try {
+      expect(Boolean(view.nav.querySelector('a[href="/local-ai"]'))).toBe(
+        visible
+      );
+      expect(
+        view.nav.querySelector('button[aria-haspopup="dialog"]')
+      ).toBeNull();
+    } finally {
+      view.unmount();
+      if (original === undefined) delete process.env.REACT_APP_CLIENT;
+      else process.env.REACT_APP_CLIENT = original;
+    }
+  }
+);
+
+test("Lite settings search opens the Local AI notice without a subpage link", () => {
+  const original = process.env.REACT_APP_LITE;
+  const onLocalAiUnavailable = jest.fn();
+  process.env.REACT_APP_LITE = "true";
+  const view = renderSearchNavigator({ onLocalAiUnavailable });
+  try {
+    const button = view.nav.querySelector('button[aria-haspopup="dialog"]');
+    view.change(button.textContent.trim());
+    const result = view.nav.querySelector(
+      '.kt-options-nav__result button[aria-haspopup="dialog"]'
+    );
+    expect(result).not.toBeNull();
+    expect(view.nav.querySelector('a[href^="/local-ai"]')).toBeNull();
+    act(() => result.click());
+    expect(onLocalAiUnavailable).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    if (original === undefined) delete process.env.REACT_APP_LITE;
+    else process.env.REACT_APP_LITE = original;
+  }
+});
 
 describe("settings navigator semantics", () => {
   test.each([

@@ -207,6 +207,173 @@ describe("BrowserTtsBtn", () => {
     act(() => root.unmount());
   });
 
+  test("plays synthesizeSpeech blob via Web Audio API without blob URL and closes context on end or stop", async () => {
+    const originalAudioContext = globalThis.AudioContext;
+    const originalCreateObjectURL = URL.createObjectURL;
+    const nodes = [];
+    const mockCtx = {
+      state: "running",
+      currentTime: 0,
+      destination: {},
+      resume: jest.fn(async () => {}),
+      close: jest.fn(async () => {
+        mockCtx.state = "closed";
+      }),
+      decodeAudioData: jest.fn(async () => ({ duration: 2 })),
+      createBufferSource: jest.fn(() => {
+        const node = {
+          buffer: null,
+          onended: null,
+          connect: jest.fn(),
+          disconnect: jest.fn(),
+          start: jest.fn(),
+          stop: jest.fn(() => node.onended?.()),
+        };
+        nodes.push(node);
+        return node;
+      }),
+    };
+    globalThis.AudioContext = jest.fn(() => mockCtx);
+    const createUrlSpy = jest.fn(() => "blob:should-not-be-used");
+    URL.createObjectURL = createUrlSpy;
+
+    const blob = new Blob([new Uint8Array([1, 2, 3, 4])], {
+      type: "audio/wav",
+    });
+    getSettingWithDefault.mockResolvedValue({
+      transApis: [
+        {
+          apiSlug: "qwen-tts",
+          apiType: "Plugin",
+          enabledCapabilities: ["synthesizeSpeech"],
+        },
+      ],
+    });
+    const clearAssets = jest.fn();
+    invokeSavedService.mockReturnValue({
+      result: Promise.resolve({ audio: "asset-1" }),
+      cancel: jest.fn(),
+      assets: {
+        get: jest.fn(() => blob),
+        clear: clearAssets,
+      },
+    });
+
+    const { container, root } = renderBrowserTtsBtn({
+      serviceId: "qwen-tts",
+      title: "Speak",
+      stopTitle: "Stop speech",
+    });
+    const button = container.querySelector("button");
+
+    try {
+      await act(async () => {
+        button.click();
+        // jsdom 下 FileReader.readAsArrayBuffer 在宏任务回调中完成，需刷新一次宏任务队列
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+
+      expect(globalThis.AudioContext).toHaveBeenCalledTimes(1);
+      expect(mockCtx.decodeAudioData).toHaveBeenCalledTimes(1);
+      expect(nodes).toHaveLength(1);
+      expect(nodes[0].start).toHaveBeenCalledWith(0, 0);
+      expect(createUrlSpy).not.toHaveBeenCalled();
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+
+      act(() => {
+        nodes[0].onended();
+      });
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+      expect(mockCtx.close).toHaveBeenCalledTimes(1);
+      expect(clearAssets).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      globalThis.AudioContext = originalAudioContext;
+      URL.createObjectURL = originalCreateObjectURL;
+    }
+  });
+
+  test("shows visible error state when cloud TTS playback fails", async () => {
+    getSettingWithDefault.mockResolvedValue({
+      transApis: [
+        {
+          apiSlug: "broken-tts",
+          apiType: "Plugin",
+          enabledCapabilities: ["synthesizeSpeech"],
+        },
+      ],
+    });
+    invokeSavedService.mockReturnValue({
+      result: Promise.reject(new Error("TTS synthesis failed")),
+      cancel: jest.fn(),
+      assets: { clear: jest.fn() },
+    });
+
+    const { container, root } = renderBrowserTtsBtn({
+      serviceId: "broken-tts",
+      title: "Speak",
+      stopTitle: "Stop speech",
+    });
+    const button = container.querySelector("button");
+
+    await act(async () => {
+      button.click();
+    });
+
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(button.getAttribute("title")).toBe("TTS synthesis failed");
+    expect(button.className).toContain("MuiIconButton-colorError");
+
+    act(() => root.unmount());
+  });
+
+  test("still invokes saved speak service when AudioContext constructor throws", async () => {
+    const originalAudioContext = globalThis.AudioContext;
+    globalThis.AudioContext = jest.fn(() => {
+      throw new DOMException("Too many AudioContexts", "NotSupportedError");
+    });
+    getSettingWithDefault.mockResolvedValue({
+      transApis: [
+        {
+          apiSlug: "legacy-speech",
+          apiType: "SystemTTS",
+          enabledCapabilities: ["speak"],
+        },
+      ],
+    });
+    invokeSavedService.mockReturnValue({
+      result: Promise.resolve({ status: "ended" }),
+      cancel: jest.fn(),
+      assets: { clear: jest.fn() },
+    });
+
+    const { container, root } = renderBrowserTtsBtn({
+      serviceId: "legacy-speech",
+      title: "Speak",
+      stopTitle: "Stop speech",
+    });
+    const button = container.querySelector("button");
+
+    try {
+      await act(async () => {
+        button.click();
+      });
+
+      expect(invokeSavedService).toHaveBeenCalledWith(
+        "legacy-speech",
+        "speak",
+        {
+          text: "hello",
+          language: "en",
+        }
+      );
+      expect(button.className).not.toContain("MuiIconButton-colorError");
+    } finally {
+      act(() => root.unmount());
+      globalThis.AudioContext = originalAudioContext;
+    }
+  });
+
   test("releases its activation guard when speech cannot start", () => {
     speak.mockReturnValue(false);
     const { container, root } = renderBrowserTtsBtn();

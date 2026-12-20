@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { assertBundle } from "./bundle-audit.mjs";
 
 const readJson = async (file) => JSON.parse(await fs.readFile(file, "utf8"));
 const exists = async (file) =>
@@ -162,3 +163,77 @@ for (const target of ["edge-dev", "chrome", "firefox"])
     const script = await fs.readFile(`${root}/file-bridge.js`, "utf8");
     assert.ok(!script.includes("page-shared-options-popup"));
   });
+
+// Static import checks miss dynamically named workers and some hashed WASM assets.
+const localWorkers = ["asr", "doc", "jev", "llm", "llm-onnx", "ocr", "tts"].map(
+  (name) => `${name}-worker.js`
+);
+const wasmPrefixes = ["opencv", "ort-wasm", "wllama"];
+
+test("firefox background page loads the extension and Local AI runtime", async () => {
+  const root = "build/firefox";
+  const { background } = await readJson(`${root}/manifest.json`);
+  assert.deepEqual(
+    background,
+    { page: "local-ai-background.html" },
+    `${root}/manifest.json background`
+  );
+
+  const { pages, files } = await assertBundle(root, { runtime: true });
+  assert.deepEqual(
+    pages[background.page]?.scripts,
+    ["/offscreen.js", "/background.js"],
+    `${root}/${background.page} scripts`
+  );
+
+  const assets = files.filter(({ bytes }) => bytes > 0).map(({ name }) => name);
+  for (const name of [
+    "background.js",
+    "offscreen.js",
+    ...localWorkers.map((worker) => `local-ai/${worker}`),
+  ]) {
+    assert.ok(assets.includes(name), `Missing or empty ${root}/${name}`);
+  }
+  for (const prefix of wasmPrefixes) {
+    assert.ok(
+      assets.some(
+        (name) =>
+          name.startsWith(`local-ai/${prefix}-`) && name.endsWith(".wasm")
+      ),
+      `Missing or empty ${root}/local-ai/${prefix}-*.wasm`
+    );
+  }
+});
+
+test("firefox-lite uses background.js without Local AI resources", async () => {
+  const root = "build/firefox-lite";
+  assert.ok(
+    await exists(root),
+    `Missing ${root}: run pnpm build:firefox --lite`
+  );
+  const { background } = await readJson(`${root}/manifest.json`);
+  assert.deepEqual(
+    background,
+    { scripts: ["background.js"] },
+    `${root}/manifest.json background`
+  );
+  const script = await fs.stat(`${root}/background.js`);
+  assert.ok(script.isFile() && script.size > 0, `${root}/background.js`);
+  const forbidden = new Set([
+    "local-ai-background.html",
+    "offscreen.html",
+    "offscreen.js",
+    "local-ai",
+    ...localWorkers,
+  ]);
+  for (const entry of await fs.readdir(root, { recursive: true })) {
+    const name = path.basename(entry);
+    const runtimeWasm =
+      name.endsWith(".wasm") &&
+      wasmPrefixes.some((prefix) => name.startsWith(`${prefix}-`));
+    assert.ok(
+      !forbidden.has(name) && !runtimeWasm,
+      `Unexpected ${root}/${entry}`
+    );
+  }
+});

@@ -13,7 +13,7 @@ import {
   getSyncWithDefault,
   updateSyncState,
 } from "../libs/storage";
-import { syncSettingAndRules, trySyncWords } from "../libs/sync";
+import { syncSelectedData, trySyncWords } from "../libs/sync";
 import {
   STOKEY_WORDS,
   STOKEY_SETTING,
@@ -293,7 +293,7 @@ describe("F10 acceptance with real sync metadata and WebDAV comparison", () => {
   test("the full manual sync entry point converges before the automatic timer fires", async () => {
     await completeObsoleteReply();
     await act(async () => {
-      await syncSettingAndRules();
+      await syncSelectedData();
     });
     await expectLatestConvergence();
     const readKeys = remoteClient.getFileContents.mock.calls.map(([path]) =>
@@ -575,7 +575,7 @@ describe("F10 acceptance with real sync metadata and WebDAV comparison", () => {
         return originalSet.call(this, key, value);
       });
     try {
-      await expect(syncSettingAndRules()).rejects.toThrow(
+      await expect(syncSelectedData()).rejects.toThrow(
         "Metadata persistence failed"
       );
       expect(await storage.getObj(STOKEY_SETTING)).toEqual(local);

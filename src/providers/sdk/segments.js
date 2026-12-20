@@ -1,5 +1,9 @@
 import { providerError } from "../capabilities";
-import { parseResult } from "./translation";
+import {
+  itemIds,
+  parseJsonResult,
+  validateTranslationItems,
+} from "./translationResult";
 
 const xmlEscape = (text) =>
   text.replace(
@@ -22,10 +26,11 @@ const xmlUnescape = (text) =>
       "&quot;": '"',
       "&apos;": "'",
     };
-    if (named[entity]) return named[entity];
-    const point = entity.startsWith("&#x")
-      ? parseInt(entity.slice(3, -1), 16)
-      : Number(entity.slice(2, -1));
+    const lower = entity.toLowerCase();
+    if (named[lower]) return named[lower];
+    const point = lower.startsWith("&#x")
+      ? parseInt(lower.slice(3, -1), 16)
+      : Number(lower.slice(2, -1));
     if (
       !Number.isInteger(point) ||
       point < 0 ||
@@ -38,9 +43,10 @@ const xmlUnescape = (text) =>
 
 /** This is the translation wire format, not a general XML parser: no DTD or external entities. */
 export function encodeSegments(items, format = "json") {
-  // Reuse the ID contract rather than letting each encoding accept different inputs.
-  parseResult(JSON.stringify(items), { items });
-  if (format === "json") return JSON.stringify(items);
+  // All encodings must also reject blank text under the response contract.
+  const json = JSON.stringify(items);
+  parseJsonResult(json, itemIds(items));
+  if (format === "json") return json;
   if (format === "xml")
     return `<root>${items.map(({ id, text }) => `<t id="${xmlEscape(id)}">${xmlEscape(text)}</t>`).join("")}</root>`;
   if (format === "line") {
@@ -57,7 +63,7 @@ export function encodeSegments(items, format = "json") {
 }
 
 export function parseSegments(text, { items, format = "json" }) {
-  if (format === "json") return parseResult(text, { items });
+  if (format === "json") return parseJsonResult(text, itemIds(items));
   const raw = text
     .trim()
     .replace(/^```(?:xml|text)?\s*/i, "")
@@ -101,7 +107,7 @@ export function parseSegments(text, { items, format = "json" }) {
         };
       });
   } else throw providerError("INVALID_INPUT", "Unsupported segment format.");
-  return parseResult(JSON.stringify(parsed), { items });
+  return validateTranslationItems(parsed, itemIds(items));
 }
 
 export function createXmlSegmentParser({ items }) {

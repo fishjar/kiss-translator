@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isLocalAiClient } from "../config/client";
 import LocalServiceNotice from "./LocalServiceNotice";
 import { openOptionsPage } from "../libs/navigation";
 
@@ -10,11 +11,15 @@ export default function ExtensionLocalServiceNotice({
   ...props
 }) {
   const [records, setRecords] = useState(null);
-  const hasLocal = apis.some((api) => api?.apiType === "LocalAI");
+  const hasLocal =
+    process.env.REACT_APP_LITE !== "true" &&
+    isLocalAiClient() &&
+    apis.some((api) => api?.apiType === "LocalAI");
   useEffect(() => {
     if (!hasLocal || models !== undefined) return;
     let active = true;
     let unsubscribe;
+    if (process.env.REACT_APP_LITE === "true") return;
     import("../localAi/core/modelManager")
       .then(async ({ sharedModelManager: manager }) => {
         if (!active) return;
@@ -41,6 +46,7 @@ export default function ExtensionLocalServiceNotice({
     };
   }, [hasLocal, models]);
 
+  if (!hasLocal) return null;
   const available = models === undefined ? records : models;
   return (
     <LocalServiceNotice

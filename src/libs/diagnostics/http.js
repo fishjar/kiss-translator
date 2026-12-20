@@ -6,18 +6,24 @@ export async function startHttpDiagnostic(url, init = {}, options = {}) {
   const policy = await diagnosticDetail?.();
   const started = Date.now();
   const secrets = [...(options.secrets || [])];
+  // Parse URL and headers separately so a relative or invalid URL does not skip header secrets.
   try {
     const u = new URL(url);
     for (const [key, value] of u.searchParams)
       if (isSensitiveField(key)) secrets.push(value);
+  } catch {
+    /* Invalid input is reported by the request itself. */
+  }
+  try {
     const headers = new Headers(init.headers);
     for (const [key, value] of headers)
       if (isSensitiveField(key)) {
         secrets.push(value);
-        if (/^Bearer /i.test(value)) secrets.push(value.slice(7));
+        const bearer = String(value).match(/^Bearer\s+(.+)$/i);
+        if (bearer) secrets.push(bearer[1].trim());
       }
   } catch {
-    /* Invalid input is reported by the request itself. */
+    /* Invalid headers are reported by the request itself. */
   }
   let res,
     body,

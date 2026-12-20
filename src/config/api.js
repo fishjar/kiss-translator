@@ -60,10 +60,9 @@ export const defaultNobatchPrompt = `You are a professional, authentic machine t
 Title: ${INPUT_PLACE_TITLE}
 Description: ${INPUT_PLACE_DESCRIPTION}
 Summary: ${INPUT_PLACE_SUMMARY}
-${INPUT_PLACE_CONTEXT}
+Context: ${INPUT_PLACE_CONTEXT}
 Tone: ${INPUT_PLACE_TONE}
 
-# Glossary:
 ${INPUT_PLACE_GLOSSARY}`;
 export const defaultNobatchUserPrompt = `# Task
 Translate the Source Text below to ${INPUT_PLACE_TO}.

@@ -113,7 +113,9 @@ kiss-translator/
 | :--------------- | :-------------------------------------------------------------------- |
 | `pnpm format`    | 使用 Prettier 格式化 `**/*.{js,json,html}`（遵循 `.prettierignore`）  |
 | `pnpm gen:icons` | 根据配置重新生成 `src/components/icons/` 下的 Lucide 图标模块         |
-| `pnpm check:pr`  | **提交 PR 前必跑**：执行格式化、图标生成检查与 `CI=true` 核心平台构建 |
+| `pnpm check:pr`  | **提交 PR 前必跑**：检查文件翻译网页依赖，执行格式化、图标生成检查与 `CI=true` 核心平台构建 |
+
+修改文件翻译网页时，可先运行 `pnpm test:file-translation-imports`，无需构建。它检查网页入口、页面组件、`fileTranslation/client.js` 和 `libs/fileTranslate.js` 对 `src/libs/storage.js` 或 `src/apis/` 的直接运行时引用，允许桥接协议和共享类型。构建后仍需用 `pnpm test:file-translation-build` 验证间接依赖和实际打包资源。
 
 > 注意：`src/components/icons/index.js` 与 `src/components/icons/lucide/index.js` 由 `pnpm gen:icons` 生成，已被 `.prettierignore` 排除，请勿手工编辑这两个生成文件。
 
@@ -124,9 +126,12 @@ kiss-translator/
 | 测试框架           | 命令示例                                                                                             | 覆盖范围                                                                       |
 | :----------------- | :--------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
 | **Jest (CRA)**     | `CI=true pnpm test --watch=false <path>`                                                             | 扩展核心逻辑、React 组件、fileTranslation、providers、config 等（`*.test.js`） |
+| **翻译链路回归**   | `pnpm run test:translation-regression`                                                                | 翻译适配器、文件翻译插件调用与文件桥接，使用模拟服务，无需密钥               |
 | **Vitest**         | `pnpm test:local-ai`                                                                                 | `src/localAi/` 下的端侧 AI 与文档结构测试（`*.test.ts`）                       |
 | **Node `--test`**  | `pnpm test:icons-gen` / `pnpm test:build` / `pnpm test:archive` / `pnpm test:file-translation-build` | 图标生成、打包产物、归档与文件翻译构建测试（`src/scripts/*.test.mjs`）         |
 | **Babel 脚本测试** | `pnpm test:subtitle-segmentation` / `pnpm test:terms`                                                | 字幕断句与术语替换专项脚本验证                                                 |
+
+面向 `dev` 的 PR 在类型检查通过后运行翻译链路回归测试。可在 `Test translation adapter and file bridge` 步骤的日志中查看用例名称与耗时。
 
 ---
 
@@ -154,7 +159,19 @@ kiss-translator/
 
 ### 扩展包体积分析
 
-- 运行 `pnpm analyze:chrome` 可审计 Chrome 构建产物体积分布。
+运行 `pnpm build:chrome` 后执行 `pnpm analyze:chrome`。终端和 `build/analysis/report.json` 中的 `contentScript` 单列普通网页的 `content` 入口。首载脚本按产物路径去重，统计打包后、压缩传输前的实际字节数。已打进入口的动态依赖计入首载，独立的延迟脚本计入 `lazyScriptBytes`。仅供文件翻译页使用的桥接脚本、弹窗和本地 AI 运行时均不计入。
+
+在相同目标、构建模式和依赖环境下对照两次构建，可将首次报告保存到独立目录。
+
+```sh
+pnpm build:chrome
+pnpm analyze:chrome build/chrome tmp/chrome-base
+# 修改代码后重新构建
+pnpm build:chrome
+pnpm analyze:chrome --baseline tmp/chrome-base/report.json
+```
+
+`initialScriptBytesDelta` 为本次首载字节数减去基线值，正数表示增加。目标、模式或已安装的直接依赖版本不一致时跳过对比并说明原因。`--baseline` 仅用于报告差值，不触发整包预算检查。
 
 ---
 

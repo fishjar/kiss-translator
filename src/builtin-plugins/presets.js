@@ -38,19 +38,8 @@ import {
   OPT_TRANS_CUSTOMIZE,
 } from "../config/apiConstants";
 
-// Vendor endpoints/models and compatibility Hook templates belong to compiled providers.
+// Vendor endpoints/models belong to compiled providers.
 // The caller supplies scene defaults; these overrides never rewrite saved instances.
-const defaultRequestHook = `async (args, { url, body, headers, userMsg, method } = {}) => {
-  console.log("request hook args:", { args, url, body, headers, userMsg, method });
-  // return { url, body, headers, userMsg, method };
-};`;
-
-const defaultResponseHook = `async ({ res, ...args }) => {
-  console.log("response hook args:", { res, args });
-  // const translations = [["你好", "zh"]];
-  // const modelMsg = "";
-  // return { translations, modelMsg };
-};`;
 
 // AI 翻译接口默认参数
 const defaultAiApiOpts = {
@@ -229,10 +218,7 @@ export const NATIVE_PRESET_OVERRIDES = {
     model: "openai/gpt-6-luna",
     ...defaultAiApiOpts,
   },
-  [OPT_TRANS_CUSTOMIZE]: {
-    reqHook: defaultRequestHook,
-    resHook: defaultResponseHook,
-  },
+  [OPT_TRANS_CUSTOMIZE]: {},
 };
 
 export const DEFAULT_ENABLED_API_TYPES = new Set([

@@ -2197,3 +2197,186 @@ test("setTranslationTarget forwards cached ASR context summary to replacement te
     "Reused smart summary"
   );
 });
+
+test("fully covered misaligned intervals are skipped on index scan and purged during reconciliation without duplicate subtitles", async () => {
+  const onTask = jest.fn();
+  const sampleRate = 16000;
+  const cachedFullBlock = {
+    startSample: 0,
+    endSample: 60 * sampleRate,
+    silent: false,
+    endOfMedia: false,
+    stage: "translated",
+    segments: [{ start: 0, end: 60, text: "cached speech" }],
+    subtitles: [
+      {
+        start: 0,
+        end: 60000,
+        text: "cached speech",
+        translation: "已缓存字幕",
+      },
+    ],
+  };
+  const test = setup({
+    durationMs: 60000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrMaxDurationSeconds: 20,
+    },
+    cached: {
+      chunks: [cachedFullBlock],
+      recognition: { complete: false },
+      translation: { complete: false },
+    },
+    onTask,
+  });
+
+  // 1. 若 chunkIndex 已存在被 [0, 60s) 完全覆盖的不对齐区间 [30s, 50s)，reconcileChunkIndexWithBlocks 应将其移除。
+  await test.session.start();
+  await until(() => test.session.restored);
+  test.session.chunkIndex.set(30 * sampleRate, {
+    startSample: 30 * sampleRate,
+    endSample: 50 * sampleRate,
+    silent: false,
+  });
+  test.session.reconcileChunkIndexWithBlocks();
+  expect(test.session.chunkIndex.has(30 * sampleRate)).toBe(false);
+
+  // 2. 扫描器以 indexOnly 模式产出落在 [0, 60s) 内部的子区间 [30s, 50s) 时，不应入队、不上报 waiting、也不触发重识别或重叠字幕。
+  onTask.mockClear();
+  test.recognize.mockClear();
+  const segmentParts = [
+    { index: 0, startMs: 0, endMs: 0, data: new Uint8Array([0]).buffer },
+    {
+      index: 16,
+      startMs: 30000,
+      endMs: 50000,
+      data: new Uint8Array([16]).buffer,
+    },
+  ];
+  for (const part of segmentParts) {
+    test.download.index.set(part.index, part);
+  }
+  const partMap = new Map(segmentParts.map((part) => [part.index, part]));
+  test.cache.getAudio.mockImplementation(async (_sessionId, index) =>
+    partMap.get(index)
+  );
+  test.download.expectedSegments = 16;
+  test.download.complete = () => true;
+  test.download.segmentsFor = async function* () {
+    for (const part of segmentParts) yield part;
+  };
+  test.createDecoder.mockImplementation((onAudio) => ({
+    async append(bytes) {
+      const index = bytes[0];
+      if (index === 16) {
+        for (let offset = 0; offset < 20; offset += 2) {
+          await onAudio({
+            channels: [new Float32Array(2 * sampleRate).fill(0.1)],
+            sampleRate,
+            timestamp: 30 + offset,
+          });
+        }
+      }
+    },
+    finish: jest.fn(async () => {}),
+    close: jest.fn(),
+  }));
+  test.session.download = test.download;
+  await test.session.decodeRange(
+    { start: 30 * sampleRate, end: 50 * sampleRate },
+    true
+  );
+
+  // 确认扫描器确实推进到了 50s（即 submit 已处理该区间），而非空跑通过。
+  expect(test.session.indexedUntil).toBeGreaterThanOrEqual(50 * sampleRate);
+  expect(test.session.chunkIndex.size).toBe(0);
+  expect(
+    onTask.mock.calls.filter(([task]) => task.recognition === "waiting")
+  ).toHaveLength(0);
+  expect(test.recognize).not.toHaveBeenCalled();
+  expect(test.session.subtitles()).toEqual([
+    expect.objectContaining({
+      start: 0,
+      end: 60000,
+      text: "cached speech",
+      translation: "已缓存字幕",
+    }),
+  ]);
+});
+
+test("shouldSplitRemoteChunkOnError prefers structured HTTP status over numbers in error body", () => {
+  const test = setup({
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrMaxDurationSeconds: 60,
+    },
+  });
+  const chunk = { startSample: 0, endSample: 30 * 16000, splitDepth: 0 };
+
+  // HTTP 413 响应正文含有 "401 seconds" 等普通数字时仍应允许拆块。
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("audio 401 seconds exceeds duration limit"), {
+        code: "HTTP_ERROR",
+        status: 413,
+      }),
+      chunk
+    )
+  ).toBe(true);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("audio 401 seconds exceeds duration limit"), {
+        code: "HTTP_ERROR",
+      }),
+      chunk
+    )
+  ).toBe(true);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error(""), {
+        code: "PROVIDER_ERROR",
+        httpStatus: 413,
+      }),
+      chunk
+    )
+  ).toBe(true);
+
+  // 真实 HTTP 401/429（结构化状态码或旧式 HTTP 状态前缀）不得拆块重试。
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("payload too large"), {
+        code: "HTTP_ERROR",
+        status: 401,
+      }),
+      chunk
+    )
+  ).toBe(false);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("timeout"), {
+        code: "PROVIDER_ERROR",
+        httpStatus: 429,
+      }),
+      chunk
+    )
+  ).toBe(false);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("HTTP error! status: 401"), {
+        code: "HTTP_ERROR",
+      }),
+      chunk
+    )
+  ).toBe(false);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("HTTP 429 Too Many Requests"), {
+        code: "PROVIDER_ERROR",
+      }),
+      chunk
+    )
+  ).toBe(false);
+});

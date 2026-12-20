@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import vm from "vm";
+import * as separateWindowBounds from "./libs/separateWindowBounds";
 
 // Exercise the production window lifecycle without registering unrelated
 // background APIs or starting network services in this test process.
@@ -75,7 +76,7 @@ function createHarness({
     logger: {
       child: () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn() }),
     },
-    SEPARATE_WINDOW_CONTENT_WIDTH: 720,
+    ...separateWindowBounds,
     STOKEY_SEPARATE_WINDOW: "bounds",
   });
   vm.runInContext(windowCode, context);
@@ -111,6 +112,49 @@ function createHarness({
 }
 
 describe("separate window bounds without onBoundsChanged", () => {
+  test("centers on first open and fits on the screen reported after a move", async () => {
+    const harness = createHarness();
+    const win = await harness.open();
+    expect(win).toMatchObject({ left: 268, top: 90, width: 744, height: 720 });
+
+    harness.windows.set(win.id, { ...win, left: -500, top: -300 });
+    await harness.fit({
+      availLeft: -1024,
+      availTop: -768,
+      availWidth: 1024,
+      availHeight: 768,
+    });
+    expect(harness.getState().bounds).toEqual({
+      left: -764,
+      top: -490,
+      width: 744,
+      height: 450,
+    });
+  });
+
+  test("falls back to the default position when the focused window is unavailable", async () => {
+    const harness = createHarness();
+    harness.browser.windows.getLastFocused.mockRejectedValueOnce(
+      new Error("No focused window")
+    );
+    expect(await harness.open()).toMatchObject({ left: 100, top: 100 });
+  });
+
+  test("restores partial saved bounds without centering or fitting", async () => {
+    const harness = createHarness({
+      saved: { left: -821.8, top: 100.5, width: 803.4 },
+    });
+    await harness.open();
+    expect(harness.browser.windows.getLastFocused).not.toHaveBeenCalled();
+    expect(harness.getState().bounds).toEqual({
+      left: -822,
+      top: 101,
+      width: 803,
+      height: 720,
+    });
+    expect(harness.getState().fitPending).toBe(false);
+  });
+
   test("persists the browser's fitted bounds and restores them on reopening", async () => {
     const harness = createHarness({
       updateBounds: { width: 730, height: 428 },

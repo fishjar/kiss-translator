@@ -96,9 +96,10 @@ const parseSyncValueEnvelope = (value) => {
  * 加密同步 value，并返回可直接写入远端 JSON 的 envelope 字符串。
  * @param {string} value 已序列化的业务数据
  * @param {string} syncKey 用户设定的同步加密口令
+ * @param {number} [contentUpdatedAt] Original edit time if the file revision changed independently.
  * @returns {Promise<string>}
  */
-export const encryptSyncValue = async (value, syncKey) => {
+export const encryptSyncValue = async (value, syncKey, contentUpdatedAt) => {
   const salt = globalThis.crypto.getRandomValues(
     new Uint8Array(SYNC_CRYPTO_SALT_LENGTH)
   );
@@ -118,6 +119,9 @@ export const encryptSyncValue = async (value, syncKey) => {
     alg: SYNC_CRYPTO_ALG,
     kdf: SYNC_CRYPTO_KDF,
     iterations: SYNC_CRYPTO_ITERATIONS,
+    // Workers only persist key/value/updateAt. Older readers ignore extra
+    // envelope metadata and still decrypt the original business JSON.
+    contentUpdatedAt,
     salt: bytesToBase64(salt),
     iv: bytesToBase64(iv),
     data: bytesToBase64(new Uint8Array(encrypted)),
@@ -128,7 +132,7 @@ export const encryptSyncValue = async (value, syncKey) => {
  * 解密新版同步 value；旧版明文 value 会原样返回并标记 encrypted=false。
  * @param {string} value 远端同步包中的 value 字符串
  * @param {string} syncKey 用户设定的同步加密口令
- * @returns {Promise<{value: string, encrypted: boolean}>}
+ * @returns {Promise<{value: string, encrypted: boolean, contentUpdatedAt?: number}>}
  */
 export const decryptSyncValue = async (value, syncKey) => {
   const envelope = parseSyncValueEnvelope(value);
@@ -155,5 +159,8 @@ export const decryptSyncValue = async (value, syncKey) => {
   return {
     value: textDecoder.decode(decrypted),
     encrypted: true,
+    ...(envelope.contentUpdatedAt !== undefined && {
+      contentUpdatedAt: envelope.contentUpdatedAt,
+    }),
   };
 };

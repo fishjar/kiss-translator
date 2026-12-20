@@ -107,7 +107,7 @@ export class YouTubeCaptionProvider {
   #observedVideoId = null;
   #observedCacheMode = null;
   #watchTimer;
-  #snapshotPending = false;
+  #pendingSnapshotVersion = null;
   #disposed = false;
   #domObserver;
   #checkScheduled = false;
@@ -132,6 +132,7 @@ export class YouTubeCaptionProvider {
 
   // 最终处理合并、翻译好的双语字幕数组（包含开始/结束时间、原文、翻译）
   #subtitles = [];
+  #canAppendByStart = true;
   // YouTube 返回的原生字幕事件流数据，直接保存以备重处理/降级使用
   #events = [];
   #rawSubtitleEvents = [];
@@ -480,6 +481,23 @@ export class YouTubeCaptionProvider {
     if (clearBridge) this.#bridge?.clear();
   }
 
+  #isCurrentAcquisition(videoId, version) {
+    return (
+      !this.#disposed &&
+      version === this.#acquisitionVersion &&
+      videoId === this.#videoId &&
+      this.#setting.autoTranslate &&
+      !this.#ccBlocked
+    );
+  }
+
+  async #requestTrackSnapshot(videoId) {
+    const snapshot = await this.#bridge.request("snapshot", videoId, {
+      lightweight: true,
+    });
+    return snapshot?.videoId === videoId ? snapshot : null;
+  }
+
   #checkPlayer() {
     if (this.#disposed || this.#navigating) return;
     const videoId = this.#videoId;
@@ -531,7 +549,14 @@ export class YouTubeCaptionProvider {
     const cc = player.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
     if (cc !== this.#boundCc) {
       this.#boundCc = cc;
-      this.#lastCc = cc?.getAttribute("aria-pressed") === "true";
+      this.#lastCc = this.#readCcPressed(cc);
+      // 原生字幕开关首次出现或控件被重建时，如果 CC 处于关闭状态且没有可用的
+      // ASR 服务，就停止正在进行的抓取/渲染，等用户打开 CC 后再开始，否则
+      // CC 关闭的视频也会显示译文（#1450）。配置了 ASR 服务时保持原行为，
+      // 字幕源仍需抓取供 ASR 等待期间展示。
+      if (this.#lastCc === false && !this.#asr?.service()) {
+        this.#applyInitialDisabledCc();
+      }
       if (cc) this.#observeYtSubtitleState(cc);
     }
     if (this.#setting.autoTranslate && !this.#ccBlocked)
@@ -547,23 +572,18 @@ export class YouTubeCaptionProvider {
       this.#acquisitionState.phase === "idle"
     )
       void this.#acquire();
+    const version = this.#acquisitionVersion;
     if (
       !this.#setting.autoTranslate ||
       this.#ccBlocked ||
-      this.#snapshotPending
+      this.#pendingSnapshotVersion === version
     )
       return;
-    this.#snapshotPending = true;
-    const epoch = this.#acquisitionVersion;
-    this.#bridge
-      .request("snapshot", videoId, { lightweight: true })
+    // A previous video may still have a pending request when the new player is ready.
+    this.#pendingSnapshotVersion = version;
+    this.#requestTrackSnapshot(videoId)
       .then((snapshot) => {
-        if (
-          this.#disposed ||
-          epoch !== this.#acquisitionVersion ||
-          snapshot.videoId !== this.#videoId
-        )
-          return;
+        if (!snapshot || !this.#isCurrentAcquisition(videoId, version)) return;
         if (snapshot.isAd) {
           this.#waitingForContent = true;
           return;
@@ -605,7 +625,8 @@ export class YouTubeCaptionProvider {
       })
       .catch(() => {})
       .finally(() => {
-        this.#snapshotPending = false;
+        if (this.#pendingSnapshotVersion === version)
+          this.#pendingSnapshotVersion = null;
       });
   }
 
@@ -812,7 +833,7 @@ export class YouTubeCaptionProvider {
     const videoId = this.#videoId;
     this.#acquisitionState = { phase: "loading" };
     try {
-      let snapshot, cacheEntry;
+      let cacheEntry;
       if (
         !window.location.pathname.startsWith("/shorts/") &&
         (this.#setting.captionCacheLimit ?? 100) > 0
@@ -820,28 +841,14 @@ export class YouTubeCaptionProvider {
         const cached = await captionCacheRequest("lookup", { videoId }).catch(
           () => null
         );
-        if (
-          this.#disposed ||
-          version !== this.#acquisitionVersion ||
-          videoId !== this.#videoId ||
-          !this.#setting.autoTranslate ||
-          this.#ccBlocked
-        )
-          return;
+        if (!this.#isCurrentAcquisition(videoId, version)) return;
         this.#captionCacheGeneration = cached?.generation ?? null;
         if (!refresh) cacheEntry = cached?.entry;
         if (!refresh && cached?.entry) {
-          snapshot = await this.#bridge
-            .request("snapshot", videoId, { lightweight: true })
-            .catch(() => null);
-          if (
-            this.#disposed ||
-            version !== this.#acquisitionVersion ||
-            videoId !== this.#videoId ||
-            !this.#setting.autoTranslate ||
-            this.#ccBlocked
-          )
-            return;
+          const snapshot = await this.#requestTrackSnapshot(videoId).catch(
+            () => null
+          );
+          if (!this.#isCurrentAcquisition(videoId, version)) return;
           const track = snapshot && selectCaptionTrack(snapshot);
           if (
             snapshot?.ready &&
@@ -954,6 +961,28 @@ export class YouTubeCaptionProvider {
     this.#syncYtSubtitleState(ytSubtitleBtn);
   }
 
+  #readCcPressed(btn) {
+    const pressed = btn?.getAttribute("aria-pressed");
+    if (pressed === "true") return true;
+    if (pressed === "false") return false;
+    return null;
+  }
+
+  #applyInitialDisabledCc() {
+    // 覆盖缓存查询/快照请求等早期抓取阶段（此时 inFlight 尚未置为 true），避免状态停留在 loading。
+    const active =
+      this.#acquirer?.inFlight ||
+      this.#processingId ||
+      this.#managerInstance ||
+      this.#subtitleListManager ||
+      this.#subtitles.length ||
+      ["loading", "waiting", "waiting_playback", "ready"].includes(
+        this.#acquisitionState.phase
+      );
+    if (active) this.#stopForDisabledCc();
+    else this.#ccBlocked = true;
+  }
+
   /**
    * 同步本插件的双语字幕状态至原生的字幕开关属性。
    *
@@ -962,40 +991,32 @@ export class YouTubeCaptionProvider {
    * @returns {void}
    */
   #syncYtSubtitleState(ytSubtitleBtn) {
+    const on = this.#readCcPressed(ytSubtitleBtn);
+    // 同一按钮的属性可能暂时缺失，保留上次明确状态和待确认的用户操作。
+    if (on === null) return;
     if (this.#asr?.active) {
-      this.#lastCc = ytSubtitleBtn.getAttribute("aria-pressed") === "true";
+      this.#lastCc = on;
       return;
     }
-    const on = ytSubtitleBtn.getAttribute("aria-pressed") === "true";
     const wasOn = this.#lastCc;
     this.#lastCc = on;
-    if (on) {
+    if (on === true) {
       if (this.#ccBlocked || wasOn === false) {
         this.#ccBlocked = false;
         this.#acquisitionState = { phase: "idle" };
         void this.#acquire();
       } else this.#startManager();
-    } else if (
-      wasOn === true &&
-      this.#ccIntentAt &&
-      Date.now() - this.#ccIntentAt < 1500
-    ) {
-      this.#ccBlocked = true;
-      this.#playerUi.resetTaskFeedback();
-      this.#acquisitionVersion++;
-      this.#acquirer?.cancel();
-      this.#bridge?.clear();
-      this.#processingVersion++;
-      this.#processingId = null;
-      this.#subtitleAbortController?.abort();
-      this.#aiChunkScheduler = null;
-      this.#destroyManager();
-      this.#acquisitionState = {
-        ...this.#acquisitionState,
-        phase: "cc_off",
-        code: null,
-        cooldownUntil: this.#captionCooldownUntil,
-      };
+    } else if (on === false) {
+      if (wasOn === null && !this.#asr?.service()) {
+        // 同一 CC 按钮绑定时未带 aria-pressed，首次写入明确的关闭状态时同样走初始关闭路径。
+        this.#applyInitialDisabledCc();
+      } else if (
+        wasOn === true &&
+        this.#ccIntentAt &&
+        Date.now() - this.#ccIntentAt < 1500
+      ) {
+        this.#stopForDisabledCc();
+      }
     }
     this.#ccIntentAt = 0;
     this.#playerUi.updateMenuProps();
@@ -1721,7 +1742,9 @@ export class YouTubeCaptionProvider {
             }),
           onAppendSubtitles: ({ subtitles, progressed }) => {
             if (!this.#isStaleProcessing(processingVersion))
-              this.#appendProcessedSubtitles(subtitles, progressed);
+              this.#appendProcessedSubtitles(subtitles, progressed, {
+                incremental: true,
+              });
           },
           onChunkComplete: (chunk) => {
             if (!this.#isStaleProcessing(processingVersion))
@@ -2066,12 +2089,25 @@ export class YouTubeCaptionProvider {
    * @private
    * @param {Array<object>} subtitles 新返回的字幕条目。
    * @param {number} progressed 后台处理进度百分比。
-   * @returns {Array<object>} 本次新增的字幕条目。
+   * @param {boolean} incremental Whether the cues came from an incremental callback.
+   * @returns {Array<object>} Cues added or updated, in input order.
    */
-  #upsertProcessedSubtitles(subtitles, progressed) {
+  #upsertProcessedSubtitles(subtitles, progressed, incremental) {
     if (!subtitles?.length) {
       this.#progressed = progressed;
       return [];
+    }
+
+    if (!this.#subtitles.length) this.#canAppendByStart = true;
+    if (incremental && this.#canAppendByStart && subtitles.length === 1) {
+      const cue = subtitles[0];
+      const last = this.#subtitles.at(-1);
+      // A strictly later start rules out any existing start:end key.
+      if (Number.isFinite(cue.start) && (!last || cue.start > last.start)) {
+        this.#subtitles.push(cue);
+        this.#progressed = progressed;
+        return subtitles;
+      }
     }
 
     const existed = new Map(
@@ -2080,6 +2116,9 @@ export class YouTubeCaptionProvider {
     const changed = [];
 
     for (const subtitle of subtitles) {
+      // A non-finite start can leave even the finite cues out of order after
+      // sorting. Use the full index until this timeline is cleared.
+      if (!Number.isFinite(subtitle.start)) this.#canAppendByStart = false;
       const key = `${subtitle.start}:${subtitle.end}`;
       const index = existed.get(key);
       if (index !== undefined) {
@@ -2106,9 +2145,15 @@ export class YouTubeCaptionProvider {
    * @private
    * @param {Array<object>} subtitles 当前分块生成的字幕条目。
    * @param {number} progressed 后台处理进度百分比。
+   * @param {object} [options] Only incremental callbacks may bypass the full merge.
+   * @param {boolean} [options.incremental=false]
    * @returns {void}
    */
-  #appendProcessedSubtitles(subtitles, progressed) {
+  #appendProcessedSubtitles(
+    subtitles,
+    progressed,
+    { incremental = false } = {}
+  ) {
     if (!this.#asr?.active)
       subtitles = subtitles?.map((cue) => {
         const translation = this.#captionFinalCues.get(
@@ -2120,7 +2165,8 @@ export class YouTubeCaptionProvider {
       });
     const managedSubtitles = this.#upsertProcessedSubtitles(
       subtitles,
-      progressed
+      progressed,
+      incremental
     );
 
     if (!this.#managerInstance && this.#subtitles.length) {
@@ -2463,6 +2509,31 @@ export class YouTubeCaptionProvider {
     this.#subtitleListManager.updateCaptionState?.(this.#acquisitionState);
     this.#subtitleListManager.turnOnAutoSub();
     this.#playerUi.updateMenuProps();
+  }
+
+  /**
+   * 原生 CC 已关闭且不应继续翻译时，统一取消抓取/处理并销毁渲染器。
+   *
+   * @private
+   * @returns {void}
+   */
+  #stopForDisabledCc() {
+    this.#ccBlocked = true;
+    this.#playerUi.resetTaskFeedback();
+    this.#acquisitionVersion++;
+    this.#acquirer?.cancel();
+    this.#bridge?.clear();
+    this.#processingVersion++;
+    this.#processingId = null;
+    this.#subtitleAbortController?.abort();
+    this.#aiChunkScheduler = null;
+    this.#destroyManager();
+    this.#acquisitionState = {
+      ...this.#acquisitionState,
+      phase: "cc_off",
+      code: null,
+      cooldownUntil: this.#captionCooldownUntil,
+    };
   }
 
   /**

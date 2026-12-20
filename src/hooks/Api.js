@@ -240,6 +240,8 @@ export function useApiList() {
   // 复制一份现有的 API 配置，并赋予新的 UUID 作为 Slug
   const copyApi = useCallback(
     (sourceApi) => {
+      // 禁止复制已停用的旧脚本插件实例，避免制造新的不可执行实例
+      if (sourceApi?.provider?.implementation?.kind === "script") return null;
       const uuid = getUuid();
       const apiSlug = `${sourceApi.apiType}_${uuid}`;
       const apiName = `${sourceApi.apiName} - copy`;

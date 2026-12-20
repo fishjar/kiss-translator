@@ -14,6 +14,7 @@ import Paper from "@mui/material/Paper";
 import { getViewportSize } from "../../libs/viewport";
 
 const FAB_EDGES = ["left", "right", "top", "bottom"];
+const FAB_DRAG_THRESHOLD = 4; // CSS pixels
 
 // Find the viewport edge nearest to the current position.
 export const getNearestEdge = ({
@@ -441,11 +442,20 @@ export default function Draggable({
   // Move the container by the current pointer or touch displacement.
   const handlePointerMove = (e) => {
     if (!origin) return;
-    onMove && onMove();
-    draggedRef.current = true;
     const { clientX, clientY } = isMobile ? e.targetTouches[0] : e;
     const dx = clientX - origin.clientX;
     const dy = clientY - origin.clientY;
+    // Ignore click jitter only until a FAB drag starts. Returning near the
+    // press point must still move the button and suppress the release click.
+    if (
+      snapEdge &&
+      !draggedRef.current &&
+      Math.hypot(dx, dy) < FAB_DRAG_THRESHOLD
+    ) {
+      return;
+    }
+    onMove && onMove();
+    draggedRef.current = true;
     let x = origin.x + dx;
     let y = origin.y + dy;
 

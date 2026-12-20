@@ -53,7 +53,7 @@ test("plugin availability uses its selected pair without replacing explicit empt
     apiSlug: "test",
     provider: {
       apiVersion: 1,
-      implementation: { kind: "script" },
+      implementation: { kind: "declarative" },
       capabilities: { dictionary: { handler: "dictionary" } },
       defaultPrompts: {
         dictionary: [

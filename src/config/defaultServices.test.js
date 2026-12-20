@@ -39,3 +39,67 @@ test.each(["web", "userscript", "safari", "thunderbird"])(
     expect(defaultServices(client)).toBe(DEFAULT_API_LIST);
   }
 );
+
+describe.each([
+  ["full", "false", [{ apiType: "LocalAI", modelRef: "", isDisabled: true }]],
+  ["Lite", "true", []],
+])("%s V3 to V4 service migration", (_build, lite, localPresets) => {
+  const custom = {
+    apiType: "Custom",
+    apiSlug: "my-translator",
+    url: "https://example.com/translate",
+    isDisabled: false,
+    sortOrder: -1,
+  };
+  const previousLite = process.env.REACT_APP_LITE;
+  let promptConfig;
+
+  beforeAll(() => {
+    // DEFAULT_API_LIST is built at import time, so each build needs fresh modules.
+    process.env.REACT_APP_LITE = lite;
+    jest.isolateModules(() => {
+      promptConfig = require("./prompt");
+    });
+  });
+
+  afterAll(() => {
+    if (previousLite === undefined) delete process.env.REACT_APP_LITE;
+    else process.env.REACT_APP_LITE = previousLite;
+  });
+
+  function expectMigration(saved, added = []) {
+    const { migrateSettingToV4, SETTINGS_VERSION_V3, SETTINGS_VERSION_V4 } =
+      promptConfig;
+    const migrated = migrateSettingToV4({
+      version: SETTINGS_VERSION_V3,
+      transApis: saved.map((api) => ({ ...api })),
+    });
+    const expected = {
+      version: SETTINGS_VERSION_V4,
+      transApis: [...saved, ...added],
+    };
+    expect(migrated).toMatchObject(expected);
+    expect(migrateSettingToV4(migrated)).toMatchObject(expected);
+  }
+
+  test("keeps custom settings and adds only missing presets from this build", () => {
+    expectMigration(
+      [custom],
+      [{ apiType: "SystemTTS", isDisabled: true }, ...localPresets]
+    );
+  });
+
+  test("preserves saved LocalAI and SystemTTS instances without duplicates", () => {
+    expectMigration([
+      custom,
+      {
+        apiType: "LocalAI",
+        apiSlug: "my-local",
+        modelRef: "hy-mt2-1.8b",
+        device: "wasm",
+        isDisabled: false,
+      },
+      { apiType: "SystemTTS", apiSlug: "my-voice", isDisabled: false },
+    ]);
+  });
+});

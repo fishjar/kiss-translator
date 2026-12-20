@@ -1,3 +1,16 @@
+import { fetchData, fetchStream } from "../libs/fetch";
+import { invokePlugin } from "../providers/bridge";
+import { handleTranslate, handleNativeTranslate } from "../apis/trans";
+import { createBuiltinInstance, withBuiltinProvider } from "./index";
+import { resolveApiPromptSettings } from "../config/prompt";
+import fixtures from "./fixtures/native-response-fixtures.json";
+import {
+  OPT_TRANS_OPENAI,
+  OPT_TRANS_BAIDU,
+  DEFAULT_API_LIST,
+  OPT_LANGS_TO_SPEC,
+} from "../config/api";
+
 jest.mock("query-string", () => ({
   stringify: (object) => new URLSearchParams(object).toString(),
 }));
@@ -9,18 +22,8 @@ jest.mock("../libs/fetch", () => ({
   fetchStream: jest.fn(),
 }));
 jest.mock("../libs/docInfo", () => ({ getDocInfo: () => ({}) }));
-jest.mock("../providers/workerFactory", () => ({
-  createProviderWorker: jest.fn(() => {
-    throw new Error("Native execution must not use a script Worker.");
-  }),
-}));
-import { fetchData } from "../libs/fetch";
-import { createProviderWorker } from "../providers/workerFactory";
-import { handleTranslate, handleNativeTranslate } from "../apis/trans";
-import { createBuiltinInstance } from "./index";
-import { withBuiltinProvider } from "./index";
-import { resolveApiPromptSettings } from "../config/prompt";
-import fixtures from "./fixtures/native-response-fixtures.json";
+jest.mock("../providers/bridge", () => ({ invokePlugin: jest.fn() }));
+
 const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
 beforeAll(() =>
   Object.defineProperty(globalThis, "crypto", {
@@ -33,12 +36,6 @@ afterAll(() => {
     Object.defineProperty(globalThis, "crypto", originalCrypto);
   else delete globalThis.crypto;
 });
-import {
-  OPT_TRANS_OPENAI,
-  OPT_TRANS_BAIDU,
-  DEFAULT_API_LIST,
-  OPT_LANGS_TO_SPEC,
-} from "../config/api";
 
 test("native scene dispatch matches the compatibility request/result and never starts Sval", async () => {
   fetchData.mockResolvedValue({
@@ -79,8 +76,73 @@ test("native scene dispatch matches the compatibility request/result and never s
     }))
   );
   expect(fetchData.mock.calls[1].slice(0, 2)).toEqual(request);
-  expect(createProviderWorker).not.toHaveBeenCalled();
   expect(api.apiSlug).toBe("unchanged-id");
+});
+
+test("native and plugin streams expose the same cumulative previews and final text", async () => {
+  const { input, expectedText } = fixtures;
+  const deltas = ["你", "好"];
+  const frames = deltas.map((content) =>
+    JSON.stringify({ choices: [{ delta: { content } }] })
+  );
+  fetchStream.mockReturnValueOnce(frames).mockReturnValueOnce(frames);
+  const item = { id: "0", text: expectedText };
+  invokePlugin.mockReturnValueOnce({
+    events: [
+      ...deltas.map((text) => ({ type: "item.delta", id: item.id, text })),
+      { type: "item.complete", ...item },
+    ],
+    result: Promise.resolve({ items: [item] }),
+    cancel: jest.fn(),
+  });
+
+  const stream = {
+    useStream: true,
+    useBatchFetch: false,
+    useContext: false,
+    streamRenderMode: "realtime",
+  };
+  const native = {
+    ...createBuiltinInstance(OPT_TRANS_OPENAI, "native-stream", "OpenAI"),
+    ...stream,
+  };
+  const plugin = {
+    ...stream,
+    apiSlug: "plugin-stream",
+    provider: { implementation: { kind: "declarative" } },
+  };
+  const collect = async (translate, apiSetting) => {
+    const rows = [];
+    for await (const row of translate([input], {
+      apiSetting,
+      fromLang: "en",
+      toLang: "zh-CN",
+    }))
+      rows.push(row);
+    return rows;
+  };
+
+  const previews = [
+    { id: 0, partialText: "你", isComplete: false },
+    { id: 0, partialText: expectedText, isComplete: false },
+  ];
+  expect(await collect(handleNativeTranslate, native)).toEqual([
+    ...previews,
+    { id: 0, result: [expectedText] },
+  ]);
+  // Providers also preview the completed row and normalize an absent source language.
+  const routed = [
+    ...previews,
+    {
+      id: 0,
+      partialText: expectedText,
+      isSegmentComplete: true,
+      isComplete: false,
+    },
+    { id: 0, result: [expectedText, ""] },
+  ];
+  expect(await collect(handleTranslate, native)).toEqual(routed);
+  expect(await collect(handleTranslate, plugin)).toEqual(routed);
 });
 
 test("legacy scene projection preserves saved overrides and routes through native without saving or restoring defaults", async () => {
@@ -125,7 +187,6 @@ test("legacy scene projection preserves saved overrides and routes through nativ
     rows.push(row);
   expect(rows).toEqual([{ id: 0, result: ["旧场景译文", ""] }]);
   expect(fetchData.mock.calls[0][0]).toBe(legacy.url);
-  expect(createProviderWorker).not.toHaveBeenCalled();
 });
 
 test("Baidu legacy records have a native descriptor without reintroducing a removed default service", () => {
@@ -236,6 +297,5 @@ test.each(
     expect(rows).toHaveLength(1);
     expect(rows[0].result[0]).toBe(fixtures.expectedText);
     expect(fetchData).toHaveBeenCalled();
-    expect(createProviderWorker).not.toHaveBeenCalled();
   }
 );

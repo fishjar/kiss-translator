@@ -37,7 +37,7 @@
 
 ### 번역 기능과 상호작용
 
-- **다양한 번역 환경 지원**: 웹페이지 원문·번역 대조 표시, 입력란 즉시 번역, 텍스트 선택 단어 조회, 마우스 호버 번역과 더불어 웹페이지 이미지 호버 번역 및 영역 스크린샷 번역을 지원합니다. 서식 있는 텍스트(Rich Text) 레이아웃 보존, 번역 스타일 맞춤 설정, '번역문만 표시(원문 숨기기)' 모드를 지원합니다.
+- **다양한 번역 환경 지원**: 웹페이지 원문·번역 대조 표시, 입력란 즉시 번역, 텍스트 선택 단어 조회, 마우스 호버 번역, 웹페이지 이미지 번역 및 영역 스크린샷 번역을 지원합니다. 웹페이지 이미지는 호버 버튼이나 브라우저 확장 프로그램의 우클릭 메뉴에서 번역할 수 있습니다. 서식 있는 텍스트(Rich Text) 레이아웃 보존, 번역 스타일 맞춤 설정, '번역문만 표시(원문 숨기기)' 모드를 지원합니다.
 - **단어 조회 및 비교 패널**: 번역 팝업 및 독립 비교 창을 통해 여러 번역 서비스의 결과를 나란히 대조할 수 있으며, 영영/영한 사전 검색, 단어장 저장, 클립보드 자동 번역 기능을 제공합니다.
 - **YouTube 이중 언어 자막**: 스마트 자막 병합 알고리즘, AI 문맥 문장 분할 및 ASR 음성 전사 자막 생성을 지원합니다. 맞춤형 자막 스타일, 전체 스크립트 대조 목록, 마우스 오버 단어 검색, 단어 저장, 자막 기반 AI 영상 요약을 지원합니다.
 
@@ -65,7 +65,7 @@
 
 - **스마트 감지 및 사용자 정의 규칙**: 웹페이지 콘텐츠 자동 인식 스캔을 지원합니다. 시각적 요소 선택기, 초안 편집, 실행 취소/다시 실행, 번역 범위 하이라이트 미리보기, 규칙 구독, 공유, 맞춤형 전문 용어집을 제공합니다.
 - **설정 관리 및 테스트 도구**: 설정 전체 검색, 시스템 프롬프트 템플릿 관리, 서비스 연결 테스트 도구, 용어집 및 자막 분할 디버깅 도구를 제공합니다.
-- **다중 기기 데이터 동기화**: [KISS-Worker](https://github.com/fishjar/kiss-worker)(Cloudflare Workers 또는 Docker 기반 자체 호스팅), 표준 WebDAV 프로토콜 또는 GitHub Gist를 통해 모든 설정을 기기 간에 동기화할 수 있으며 데이터 암호화 동기화를 지원합니다.
+- **다중 기기 데이터 동기화**: [KISS-Worker](https://github.com/fishjar/kiss-worker)(Cloudflare Workers 또는 Docker 기반 자체 호스팅), 표준 WebDAV 프로토콜, GitHub Gist 또는 S3 호환 오브젝트 스토리지(AWS S3, Cloudflare R2, MinIO 등)를 통해 모든 설정을 기기 간에 동기화할 수 있으며 데이터 암호화 동기화를 지원합니다.
 - **기본 단축키**(스크린샷 번역, 번역문만 표시, 전체 설정 열기 등 추가 확장 명령은 브라우저 확장 단축키 설정에서 지정 가능):
   - `Alt+Q`: 웹페이지 번역 시작 / 전환 (확장 전역 기본값)
   - `Alt+D`: 독립 번역 창 열기 (확장 전역 기본값)
@@ -102,6 +102,11 @@
 - **Firefox**: [Firefox 부가 기능 설치](https://addons.mozilla.org/ko/firefox/addon/kiss-translator/)
 - **Thunderbird**: [GitHub Releases (.xpi)](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**: 아직 지원되지 않음 (Mac / iOS 계획 중)
+
+[GitHub Releases](https://github.com/fishjar/kiss-translator/releases)의 **Assets**에서 Chrome, Edge, Firefox용 전체 버전 ZIP과 파일 이름이 `-lite.zip`으로 끝나는 **Lite** 버전 ZIP을 받을 수 있습니다. Lite 버전은 기기 내 모델 실행 환경을 제외하며, 온라인 번역, OCR, 음성 인식은 계속 지원합니다. 로컬 모델을 사용하려면 전체 버전이 필요합니다.
+
+- **Chrome / Edge**: Lite ZIP의 압축을 풀고 확장 프로그램 관리 페이지에서 개발자 모드를 켭니다. 압축 해제된 확장 프로그램을 로드하는 옵션을 선택한 뒤 `manifest.json`이 있는 폴더를 지정합니다.
+- **Firefox**: `about:debugging#/runtime/this-firefox`에서 **임시 부가 기능 로드**를 선택하고 Lite ZIP을 지정합니다. Firefox를 종료하면 임시로 불러온 부가 기능이 제거됩니다.
 
 ### 유저 스크립트
 
@@ -194,6 +199,7 @@ pnpm install
 # 3. 자주 사용하는 개발 및 빌드 명령어
 pnpm build:chrome      # Chrome/Edge 확장 프로그램 빌드 (출력 경로: build/chrome)
 pnpm build:firefox     # Firefox 확장 프로그램 빌드 (출력 경로: build/firefox)
+pnpm build:lite        # Chrome, Edge, Firefox용 Lite 버전을 빌드하고 ZIP으로 패키징
 pnpm start             # 웹 버전 로컬 개발 서버 실행 (http://localhost:3000)
 pnpm check:pr          # PR 제출 전 코드 포맷 및 빌드 자체 검증
 pnpm build             # 모든 플랫폼 대상 전체 빌드

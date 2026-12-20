@@ -19,16 +19,21 @@ export function clip(text, limit = PREVIEW_BYTES) {
 }
 export function scrub(text, secrets = []) {
   let value = String(text);
-  for (const secret of secrets.filter(
-    (s) => typeof s === "string" && s.length
-  )) {
-    for (const representation of new Set([
-      secret,
-      JSON.stringify(secret).slice(1, -1),
-      encodeURIComponent(secret),
-    ]))
-      value = value.split(representation).join("[redacted]");
-  }
+  // Replace longer representations first so a shorter prefix cannot split a longer secret.
+  const representations = [
+    ...new Set(
+      secrets
+        .filter((s) => typeof s === "string" && s.length)
+        .flatMap((secret) => [
+          secret,
+          JSON.stringify(secret).slice(1, -1),
+          encodeURIComponent(secret),
+        ])
+        .filter(Boolean)
+    ),
+  ].sort((a, b) => b.length - a.length);
+  for (const representation of representations)
+    value = value.split(representation).join("[redacted]");
   return value
     .replace(/Bearer\s+[^\s"',;]+/gi, "Bearer [redacted]")
     .replace(
@@ -45,10 +50,15 @@ export function endpoint(value, secrets = [], detailed = false) {
     url.password = "";
     url.hash = "";
     url.pathname = scrub(url.pathname, secrets);
-    for (const [key, value] of [...url.searchParams])
-      url.searchParams.set(
+    // Rebuild query entries via append so repeated keys (e.g. ?q=a&q=b) are preserved.
+    const entries = [...url.searchParams];
+    url.search = "";
+    for (const [key, paramValue] of entries)
+      url.searchParams.append(
         key,
-        detailed && !sensitive.test(key) ? scrub(value, secrets) : "[redacted]"
+        detailed && !sensitive.test(key)
+          ? scrub(paramValue, secrets)
+          : "[redacted]"
       );
     return clip(url.href, 2048).text;
   } catch {
@@ -142,6 +152,7 @@ export function networkFields(input = {}) {
       } else {
         item.url = endpoint(value.url);
         item.method = String(value.method || "GET")
+          .toUpperCase()
           .replace(/[^A-Z]/g, "")
           .slice(0, 12);
       }

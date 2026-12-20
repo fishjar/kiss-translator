@@ -8,7 +8,11 @@
 
 一个简约、开源的 [双语对照翻译扩展 & 油猴脚本](https://github.com/fishjar/kiss-translator)。
 
-[kiss-translator.webm](https://github.com/fishjar/kiss-translator/assets/1157624/f7ba8a5c-e4a8-4d5a-823a-5c5c67a0a47f)
+<a href="https://www.bilibili.com/video/BV17rUhzxESo">
+  <img src="docs/images/bilibili-tutorial.jpg" width="640" alt="在 B 站观看简约翻译功能介绍与使用教程（2 分 24 秒）" />
+</a>
+
+[简约翻译功能介绍与使用教程（B 站，02:24）](https://www.bilibili.com/video/BV17rUhzxESo)
 
 ## 感谢以下赞助商对本项目的支持
 
@@ -37,7 +41,7 @@
 
 ### 翻译场景与交互
 
-- **多场景覆盖**：支持网页双语对照翻译、输入框即时翻译、划词查词、鼠标悬停翻译，以及网页图片悬停翻译与区域截图翻译；完美支持富文本排版、自定义译文样式，并支持「仅显示译文（隐藏原文）」。
+- **多场景覆盖**：支持网页双语对照翻译、输入框即时翻译、划词查词、鼠标悬停翻译，以及网页图片翻译与区域截图翻译。网页图片可通过悬停按钮或浏览器扩展的右键菜单翻译。支持富文本排版、自定义译文样式和「仅显示译文（隐藏原文）」。
 - **查词与对比面板**：提供翻译浮窗与独立对比窗口，支持多个翻译服务横向对照、柯林斯/内置英文词典查词与生词本收藏，支持可选的剪贴板自动翻译。
 - **YouTube 双语字幕**：支持基础智能合并算法、AI 语义断句与 ASR 语音转写生成字幕，提供自定义字幕样式、完整对照列表、字幕悬停查词、生词收藏以及基于字幕的 AI 视频总结。
 
@@ -65,7 +69,7 @@
 
 - **智能与自定义规则**：支持网页内容自动识别扫描；提供可视化元素选取器，支持草稿编辑、撤销/重做、翻译范围高亮预览；支持规则订阅、导出分享及个人专业术语库。
 - **配置管理与测试套件**：提供设置全局搜索、系统提示词模板管理、服务连通性测试工具、术语库与字幕断句调试工具。
-- **多端数据同步**：支持通过 [KISS-Worker](https://github.com/fishjar/kiss-worker)（基于 Cloudflare Workers 或 Docker 自建）、标准 WebDAV 协议或 GitHub Gist 进行全量配置跨设备同步，并支持同步数据加密。
+- **多端数据同步**：支持通过 [KISS-Worker](https://github.com/fishjar/kiss-worker)（基于 Cloudflare Workers 或 Docker 自建）、标准 WebDAV 协议、GitHub Gist 或 S3 兼容对象存储（如 AWS S3、Cloudflare R2、MinIO）进行全量配置跨设备同步，并支持同步数据加密。
 - **默认快捷键**（更多扩展命令如截图翻译、仅显示译文、打开完整设置页等可在浏览器扩展快捷键页自定义绑定）：
   - `Alt+Q`：开启/切换网页翻译（扩展全局默认）
   - `Alt+D`：打开独立翻译窗口（扩展全局默认）
@@ -84,7 +88,8 @@
 
 ### 进阶功能上手
 
-- **使用接口插件**：在「接口插件」页面导入 ZIP 文件、文件夹或 GitHub/HTTPS 仓库链接，完成权限检查并授权；随后在「服务配置 → 添加 → 外部插件」中创建服务实例并配置使用。（注：授权属于本机状态，同步到新设备后需重新授权）。
+- **使用声明式接口插件**：在「接口插件」页面从官方/社区目录安装、输入 HTTPS JSON / GitHub 链接，或直接导入本地单文件 `manifest.json`（纯声明式配置，零外部可执行脚本）；随后在「服务配置 → 添加 → 外部插件」中创建服务实例并配置使用。（注：授权属于本机状态，同步到新设备后需重新授权）。
+- **隐私权政策**：详见 [PRIVACY.zh-CN.md](PRIVACY.zh-CN.md) / [PRIVACY.md](PRIVACY.md)。
 - **启用本地 AI**：打开「本地 AI」模块，先检测设备环境（WebGPU/WASM 等）；在「模型中心」下载所需任务模型，并在任务测试页调试；随后在「服务配置」中添加对应的本地 AI 服务并在各场景中选用。
 - **文档与图片翻译**：打开「文件翻译」页面，上传文件并设定源语言与目标语言；分别选择识别与翻译服务后点击处理。PDF 支持逐步执行版面识别与翻译，EPUB 支持单章或全书翻译，处理完成后选择相应格式导出。
 
@@ -102,6 +107,11 @@
 - **Firefox**：[Firefox 附加组件安装](https://addons.mozilla.org/zh-CN/firefox/addon/kiss-translator/)
 - **Thunderbird**：[GitHub Releases 下载 xpi](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**：暂未支持（Mac / iOS 规划中）
+
+在 [GitHub Releases](https://github.com/fishjar/kiss-translator/releases) 的 **Assets** 中，Chrome、Edge 和 Firefox 提供完整版 ZIP 和以 `-lite.zip` 结尾的 **Lite** ZIP。Lite 省去端侧模型运行时，仍可使用网络翻译、网络 OCR 和网络 ASR。本地模型需要完整版。
+
+- **Chrome / Edge**：解压对应的 Lite ZIP，在扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，再选中包含 `manifest.json` 的目录。
+- **Firefox**：在 `about:debugging#/runtime/this-firefox` 中选择「临时载入附加组件」，选中 Lite ZIP。临时加载在关闭 Firefox 后失效。
 
 ### 油猴脚本
 
@@ -194,6 +204,7 @@ pnpm install
 # 3. 常用开发与构建命令
 pnpm build:chrome      # 构建 Chrome/Edge 扩展（输出至 build/chrome）
 pnpm build:firefox     # 构建 Firefox 扩展（输出至 build/firefox）
+pnpm build:lite        # 构建 Chrome、Edge、Firefox 的 Lite 版并打包
 pnpm start             # 启动 Web 端本地开发调试（http://localhost:3000）
 pnpm check:pr          # 提交 PR 前代码格式化与构建自检
 pnpm build             # 全量打包构建所有平台

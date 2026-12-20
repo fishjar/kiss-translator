@@ -5,6 +5,7 @@ import {
   STOKEY_SETTING_OLD,
   STOKEY_RULES,
   STOKEY_RULES_IGNORE_MIGRATED,
+  STOKEY_RULES_KEEP_CODE_LINK_MIGRATED,
   STOKEY_RULES_OLD,
   STOKEY_WORDS,
   STOKEY_FAB,
@@ -17,6 +18,7 @@ import {
   DEFAULT_RULES,
   GLOBLA_RULE,
   DEFAULT_SYNC,
+  DEFAULT_SYNC_CONNECTION,
   BUILTIN_RULES,
   getSettingVersion,
   migrateSettingPromptsToV2,
@@ -60,13 +62,7 @@ const EDIT_DEFAULTS = {
   [STOKEY_FAB]: {},
   [STOKEY_TRANBOX]: {},
 };
-const DESTINATION_FIELDS = [
-  "syncType",
-  "syncUrl",
-  "syncUser",
-  "syncKey",
-  "syncEncryptKey",
-];
+const DESTINATION_FIELDS = Object.keys(DEFAULT_SYNC_CONNECTION);
 
 /** Update metadata under the same boundary as related business writes. */
 export function updateSyncState(updater, options) {
@@ -244,8 +240,11 @@ export function withTransaction(operation) {
           : current
         : originals.get(key);
       if (key === STOKEY_SYNC && value && current) {
+        // 用 DEFAULT_SYNC 兜底比较，避免旧版存储缺少新增 S3 字段时误判为切换了同步目标。
         const destinationChanged = DESTINATION_FIELDS.some(
-          (field) => current[field] !== value[field]
+          (field) =>
+            (current[field] ?? DEFAULT_SYNC[field]) !==
+            (value[field] ?? DEFAULT_SYNC[field])
         );
         const revision = current.destinationRevision || 0;
         value = {
@@ -437,22 +436,33 @@ async function stageEdit(
       updateAt: meta.updateAt || 0,
     };
   value = await stage(key, value, false, { userEdit: true });
-  let updateAt = meta.updateAt || 0;
-  if (syncKey) {
-    updateAt = Math.max(timestamp, updateAt + 1);
-    await transaction.updateSyncState(() => ({
+  const updateAt = syncKey
+    ? await recordSyncEdit(transaction, syncKey, timestamp)
+    : 0;
+  return { value: cloneStorageValue(value), changed: true, updateAt };
+}
+
+/** Multi-key datasets such as terminology share one revision per local edit. */
+export async function recordSyncEdit(
+  transaction,
+  syncKey,
+  timestamp = Date.now()
+) {
+  const sync = await transaction.updateSyncState((current) => {
+    const meta = current.syncMeta?.[syncKey] || {};
+    return {
       ...current,
       syncMeta: {
         ...current.syncMeta,
         [syncKey]: {
           ...meta,
-          updateAt,
+          updateAt: Math.max(timestamp, (meta.updateAt || 0) + 1),
           ...(meta.firstAttemptAt ? { pendingUpload: true } : {}),
         },
       },
-    }));
-  }
-  return { value: cloneStorageValue(value), changed: true, updateAt };
+    };
+  });
+  return sync.syncMeta[syncKey].updateAt;
 }
 
 /** Keep an edit and its timestamp in the same ordered write operation. */
@@ -476,19 +486,20 @@ export function saveEdit(
   );
 }
 
+/** Local backups and cloud sync must use the same defaults and migrations. */
+export async function readSyncValue(transaction, storageKey) {
+  const rawValue = await transaction.getObj(storageKey);
+  if (storageKey === STOKEY_SETTING) return normalizeStoredSetting(rawValue);
+  if (storageKey === STOKEY_RULES) return rawValue || DEFAULT_RULES;
+  if (storageKey === STOKEY_WORDS) return rawValue || {};
+  return rawValue;
+}
+
 /** Read business data and sync settings within the page's write boundary. */
 export function readSyncSnapshot(storageKey) {
   return withTransaction(async (transaction) => {
-    const rawValue = await transaction.getObj(storageKey);
+    const value = await readSyncValue(transaction, storageKey);
     const syncConfig = (await transaction.getObj(STOKEY_SYNC)) || DEFAULT_SYNC;
-    const value =
-      storageKey === STOKEY_SETTING
-        ? normalizeStoredSetting(rawValue)
-        : storageKey === STOKEY_RULES
-          ? rawValue || DEFAULT_RULES
-          : storageKey === STOKEY_WORDS
-            ? rawValue || {}
-            : rawValue;
     return { value, syncConfig };
   });
 }
@@ -647,6 +658,41 @@ export const runDataMigration = async () => {
       // A format migration is not a user edit and must not win sync conflicts.
       await transaction.setObj(STOKEY_RULES, nextRules);
       await transaction.setObj(STOKEY_RULES_IGNORE_MIGRATED, true);
+    });
+    await withTransaction(async (transaction) => {
+      if (!(await transaction.getObj(STOKEY_RULES_IGNORE_MIGRATED))) return;
+      if (await transaction.getObj(STOKEY_RULES_KEEP_CODE_LINK_MIGRATED))
+        return;
+      const rules = await transaction.getObj(STOKEY_RULES);
+      const globalRule = Array.isArray(rules)
+        ? rules.find((rule) => rule.pattern === "*")
+        : null;
+      if (globalRule && typeof globalRule.keepSelector === "string") {
+        let selectors;
+        try {
+          selectors = splitSelectorList(globalRule.keepSelector);
+        } catch (err) {
+          logger
+            .child("storage")
+            .warn("Skipping invalid keepSelector code-link migration:", err);
+          return;
+        }
+        const patchMode = selectors.some((item) => /^[+-]/.test(item));
+        if (!patchMode && selectors.includes("a:has(code)")) {
+          // 仅移除旧版全局默认带入的 a:has(code)，避免覆盖增量补丁或复合选择器（如 a:has(code, cite)）
+          const nextGlobal = {
+            ...globalRule,
+            keepSelector: selectors
+              .filter((selector) => selector !== "a:has(code)")
+              .join(", "),
+          };
+          const nextRules = rules.map((rule) =>
+            rule === globalRule ? nextGlobal : rule
+          );
+          await transaction.setObj(STOKEY_RULES, nextRules);
+        }
+      }
+      await transaction.setObj(STOKEY_RULES_KEEP_CODE_LINK_MIGRATED, true);
     });
   } catch (err) {
     logger.child("storage").warn("Selector migration failed:", err);

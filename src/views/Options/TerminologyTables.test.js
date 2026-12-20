@@ -29,7 +29,7 @@ jest.mock("../../libs/terminologyStorage", () => ({
   readTerminologyTable: jest.fn(),
   saveTerminologyTable: jest.fn(),
 }));
-jest.mock("../../libs/terminologySync", () => ({ syncTerminology: jest.fn() }));
+jest.mock("../../libs/sync", () => ({ scheduleTerminologySync: jest.fn() }));
 jest.mock("../Selection/CopyBtn", () => () => null);
 jest.mock("../../hooks/useTextareaHeightLock", () => ({
   __esModule: true,

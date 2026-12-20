@@ -49,8 +49,6 @@ export const builtinSettingFields = [
     "folderId",
     "customHeader",
     "customBody",
-    "reqHook",
-    "resHook",
     "aiTerms",
     "tone",
     "placeholder",

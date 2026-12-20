@@ -573,7 +573,7 @@ function buildInjectionChannel(
   if (apiType === OPT_TRANS_CUSTOMIZE) {
     return i18n(
       "terminology_playground_channel_custom",
-      "自定义接口：不注入提示词与术语（需自行实现 reqHook）"
+      "自定义接口：不注入提示词与术语"
     );
   }
   if (category === "qwenmt")

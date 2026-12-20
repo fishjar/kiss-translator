@@ -810,6 +810,62 @@ export const CATALOG: ModelManifest[] = [
     ],
   }),
   manifest({
+    id: "hy-mt3-1.8b",
+    name: "Hy-MT3 1.8B 翻译 (GGUF Q4_K_M)",
+    version: "tencent/Hy-MT3-1.8B-GGUF@main",
+    license: "apache-2.0",
+    task: "llm",
+    runtime: "wllama",
+    format: "gguf",
+    backend: ["webgpu", "wasm"],
+    languages: ["zh", "en", "multilingual"],
+    multilingual: true,
+    source: "tencent/Hy-MT3-1.8B-GGUF",
+    modelscopeSource: "Tencent-Hunyuan/Hy-MT3-1.8B-GGUF",
+    dir: "llm/hy-mt3-1.8b",
+    files: [
+      {
+        path: "Hy-MT3-1.8B-Q4_K_M.gguf",
+        size: 1348432160,
+        sha256: "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+      },
+    ],
+  }),
+  manifest({
+    // 社区转换的 q4 图无需 shader-f16，当前 ORT Web 的 WASM 缺少其量化嵌入算子。
+    id: "hy-mt3-1.8b-onnx",
+    name: "Hy-MT3 1.8B 翻译 (ONNX q4 · 社区转换)",
+    version: "jiangzhuo9357/Hy-MT3-1.8B-ONNX@5bc389db67150da9941357d756d684b56cb1b53e",
+    revision: "5bc389db67150da9941357d756d684b56cb1b53e",
+    license: "apache-2.0",
+    task: "llm",
+    runtime: "transformers",
+    format: "onnx",
+    backend: ["webgpu"],
+    languages: ["zh", "en", "multilingual"],
+    multilingual: true,
+    source: "jiangzhuo9357/Hy-MT3-1.8B-ONNX",
+    dir: "llm/hy-mt3-1.8b-onnx",
+    files: [
+      {
+        path: "onnx/model_q4.onnx",
+        size: 397251,
+        sha256: "37091c733ba66c503b126da54746dc23125550ef47a383580d63efa74af0991b",
+      },
+      {
+        path: "onnx/model_q4.onnx_data",
+        size: 1254087168,
+        sha256: "5e3a97e89fadc4d968717ffa647266ba1617b1951d571d3e927ae2fa8c35dc30",
+      },
+      { path: "chat_template.jinja", size: 654, sha256: "b7491ec0e9c869dfce20f2176758099bf248d979dd05530ede99deb21698acee" },
+      { path: "config.json", size: 1520, sha256: "80d4504830736c29b3ca2c358da3e7e3d9a55babad95a2d5944392923f8c911c" },
+      { path: "generation_config.json", size: 221, sha256: "726f6353ca88628275c13ecab6e7f337c8573a9aa70776eae0bbd3eed6888035" },
+      { path: "special_tokens_map.json", size: 488, sha256: "bb9f59990034dae326581b9c62471523975417869f78a244b7ae2ce8cbb085eb" },
+      { path: "tokenizer.json", size: 9527287, sha256: "b475bbef1b0b2fd57dcb865332b546475bd1ede2deb3bb91bafd0c047a8a530a" },
+      { path: "tokenizer_config.json", size: 148485, sha256: "f5bd385a4d1f5459bd59e8f879571ff66efd29242d3157bf79e36c89df70fae9" },
+    ],
+  }),
+  manifest({
     // 翻译专用模型（bilibili Index-Translate，150 语言互译，基于 Qwen3.5 / qwen35 架构）；
     // 官方 GGUF 仓库，HF 与 ModelScope 同名。内嵌 chat template 未传 enable_thinking 时
     // 默认注入空 <think></think>，即非思考模式，符合官方推荐用法。仅收录文本主权重，不含 mmproj。
