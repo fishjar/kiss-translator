@@ -34,5 +34,8 @@
   },
   "translate_image": {
     "message": "Görseli çevir"
+  },
+  "area_select_translate_command": {
+    "message": "Alan seçerek çevir"
   }
 }

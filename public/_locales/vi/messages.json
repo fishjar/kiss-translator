@@ -34,5 +34,8 @@
   },
   "translate_image": {
     "message": "Dịch hình ảnh"
+  },
+  "area_select_translate_command": {
+    "message": "Dịch vùng đã chọn"
   }
 }

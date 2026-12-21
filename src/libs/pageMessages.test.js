@@ -5,6 +5,7 @@ import {
   MSG_OPEN_TRANBOX,
   MSG_TRANS_TOGGLE,
   MSG_RULE_EDITOR,
+  MSG_AREA_SELECT_TRANSLATE,
   GLOBAL_KEY,
 } from "../config";
 
@@ -121,4 +122,21 @@ test("snapshots permitted text without retaining page objects or internal flags"
     args: { text: "first" },
   });
   expect(reads).toBe(1);
+});
+
+test("permits area select translate from page messages without forwarding args", () => {
+  expect(
+    readPageMessage(
+      { action: MSG_AREA_SELECT_TRANSLATE, args: { secret: "discard" } },
+      false,
+      setting
+    )
+  ).toEqual({ action: MSG_AREA_SELECT_TRANSLATE });
+  expect(
+    readPageMessage(
+      { action: MSG_AREA_SELECT_TRANSLATE, args: { secret: "discard" } },
+      true,
+      setting
+    )
+  ).toEqual({ action: MSG_AREA_SELECT_TRANSLATE });
 });

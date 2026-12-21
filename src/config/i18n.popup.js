@@ -140,6 +140,41 @@ const labels = {
   popup_disable_site: ["在此网站停用", "Disable on this site", "在此網站停用"],
   popup_cache_cleared: ["已清除", "Cleared", "已清除"],
   popup_cache_failed: ["清除失败", "Clear failed", "清除失敗"],
+  area_select_translate: [
+    "框选区域翻译",
+    "Area select translate",
+    "框選區域翻譯",
+  ],
+  popup_area_select_hint: [
+    "像截图一样框选网页局部进行双语翻译",
+    "Select a region on the webpage for bilingual translation",
+    "像截圖一樣框選網頁局部進行雙語翻譯",
+  ],
+  area_select_hint_hover: [
+    "拖拽框选网页区域或点击高亮块 · 双击直接翻译 · 右键 / Esc 取消",
+    "Drag to select a webpage region or click a highlighted block · Double-click to translate · Right-click / Esc to cancel",
+    "拖曳框選網頁區域或點擊高亮區塊 · 雙擊直接翻譯 · 右鍵 / Esc 取消",
+  ],
+  area_select_hint_selected: [
+    "已命中 {total} 个段落（未译 {untranslated} · 已译 {translated}）· Enter / 双击确认",
+    "Matched {total} paragraphs ({untranslated} untranslated · {translated} translated) · Enter / Double-click to confirm",
+    "已命中 {total} 個段落（未譯 {untranslated} · 已譯 {translated}）· Enter / 雙擊確認",
+  ],
+  area_select_hint_empty: [
+    "当前选区未命中可翻译文本，可拖动选框调整范围",
+    "No translatable text in selection. Drag handles or edges to adjust.",
+    "目前選區未命中可翻譯文字，可拖動選框調整範圍",
+  ],
+  area_select_no_api: [
+    "请先启用至少一个翻译服务",
+    "Enable at least one translation service first",
+    "請先啟用至少一個翻譯服務",
+  ],
+  area_select_bilingual: ["双语翻译", "Bilingual translate", "雙語翻譯"],
+  area_select_action_translate: ["翻译区域", "Translate area", "翻譯區域"],
+  area_select_retranslate: ["重新翻译", "Retranslate", "重新翻譯"],
+  area_select_restore: ["还原原文", "Restore original", "還原原文"],
+  area_select_reselect: ["重选", "Reselect", "重選"],
 };
 
 // Provide English fallbacks for languages without popup-specific translations.

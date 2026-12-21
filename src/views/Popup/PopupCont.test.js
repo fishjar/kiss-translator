@@ -9,6 +9,7 @@ import { isCurrentPopupDocument } from "../../libs/popupDocument";
 import { getRulesWithDefault } from "../../libs/storage";
 import * as focusModality from "../../hooks/focusModality";
 import {
+  MSG_AREA_SELECT_TRANSLATE,
   MSG_RULE_EDITOR,
   MSG_SAVE_RULE,
   MSG_TRANS_GETRULE,
@@ -1087,6 +1088,66 @@ describe("PopupCont capability parity", () => {
 
       await act(async () => {
         resolveOpen({ ruleEditorOpened: true });
+        await Promise.resolve();
+      });
+      expect(closeWindow).toHaveBeenCalledTimes(1);
+    } finally {
+      view.cleanup();
+      closeWindow.mockRestore();
+    }
+  });
+
+  test("opens area selection from the content popup without closing the page", async () => {
+    const processActions = jest.fn(() => ({ areaSelectOpened: true }));
+    const closeWindow = jest
+      .spyOn(window, "close")
+      .mockImplementation(() => {});
+    const view = renderPopupCont({ processActions, isContent: true });
+    try {
+      await flushEffects();
+      const areaSelectBtn = view.container.querySelector(
+        ".kt-popup-area-select-button"
+      );
+
+      await act(async () => areaSelectBtn.click());
+
+      expect(processActions).toHaveBeenCalledWith({
+        action: MSG_AREA_SELECT_TRANSLATE,
+      });
+      expect(mockSendTopFrameMsg).not.toHaveBeenCalled();
+      expect(closeWindow).not.toHaveBeenCalled();
+      expect(view.container.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      view.cleanup();
+      closeWindow.mockRestore();
+    }
+  });
+
+  test("waits for the area selection message before closing the extension popup", async () => {
+    mockIsExt = true;
+    let resolveOpen;
+    mockSendTopFrameMsg.mockImplementation(
+      () => new Promise((resolve) => (resolveOpen = resolve))
+    );
+    const closeWindow = jest
+      .spyOn(window, "close")
+      .mockImplementation(() => {});
+    const view = renderPopupCont();
+    try {
+      await flushEffects();
+      const areaSelectBtn = view.container.querySelector(
+        ".kt-popup-area-select-button"
+      );
+
+      act(() => areaSelectBtn.click());
+
+      expect(mockSendTopFrameMsg).toHaveBeenCalledWith(
+        MSG_AREA_SELECT_TRANSLATE
+      );
+      expect(closeWindow).not.toHaveBeenCalled();
+
+      await act(async () => {
+        resolveOpen({ areaSelectOpened: true });
         await Promise.resolve();
       });
       expect(closeWindow).toHaveBeenCalledTimes(1);

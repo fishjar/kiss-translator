@@ -22,6 +22,7 @@ import { OpenInNewRoundedIcon } from "../../components/icons";
 import { RadioButtonCheckedIcon } from "../../components/icons";
 import { RadioButtonUncheckedIcon } from "../../components/icons";
 import { RestartAltRoundedIcon } from "../../components/icons";
+import { SelectAllRoundedIcon } from "../../components/icons";
 import { SwapHorizRoundedIcon } from "../../components/icons";
 import { TranslateRoundedIcon } from "../../components/icons";
 import { UndoRoundedIcon } from "../../components/icons";
@@ -38,6 +39,7 @@ import { useI18n } from "../../hooks/I18n";
 import {
   MSG_TRANS_TOGGLE,
   MSG_RULE_EDITOR,
+  MSG_AREA_SELECT_TRANSLATE,
   MSG_TRANS_PUTRULE,
   MSG_TRANS_GETRULE,
   MSG_SAVE_RULE,
@@ -196,6 +198,7 @@ export default function PopupCont({
   const targetFaviconUrl = targetTab?.favIconUrl;
   const canTranslatePage = capabilities?.pageTranslation !== false;
   const canEditRule = isTopFrame && capabilities?.ruleEditor !== false;
+  const canAreaSelect = isTopFrame && canTranslatePage;
   const { allTextStyles } = useAllTextStyles();
 
   const resetLater = useCallback((key, reset) => {
@@ -601,6 +604,20 @@ export default function PopupCont({
     ]
   );
 
+  const handleAreaSelect = useCallback(async () => {
+    if (!canAreaSelect) return;
+    try {
+      const response = processActions
+        ? await processActions({ action: MSG_AREA_SELECT_TRANSLATE })
+        : await sendPageMessage(MSG_AREA_SELECT_TRANSLATE, undefined, true);
+      if (!activeRef.current || !visibleRef.current) return;
+      if (response?.error) throw new Error(response.error);
+      if (!processActions && isExt) window.close();
+    } catch (error) {
+      showActionError(error);
+    }
+  }, [canAreaSelect, processActions, sendPageMessage, showActionError]);
+
   const handleOpenRuleEditor = useCallback(async () => {
     if (!canEditRule || editorPendingRef.current) return;
     editorPendingRef.current = true;
@@ -971,6 +988,18 @@ export default function PopupCont({
               )}
           </span>
         </div>
+        {canAreaSelect && (
+          <button
+            type="button"
+            className="kt-popup-area-select-button"
+            disabled={blockedControls || !hasEnabledServices}
+            title={i18n("popup_area_select_hint")}
+            onClick={() => void handleAreaSelect()}
+          >
+            <SelectAllRoundedIcon aria-hidden="true" />
+            <span>{i18n("area_select_translate")}</span>
+          </button>
+        )}
       </div>
       <div className="kt-popup-settings-grid" aria-disabled={blockedControls}>
         <div className="kt-popup-services-block">

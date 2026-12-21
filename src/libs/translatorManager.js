@@ -22,6 +22,7 @@ import { touchTapListener } from "./touch";
 import { PopupManager } from "./popupManager";
 import { FabManager } from "./fabManager";
 import { RuleEditorManager } from "./ruleEditorManager";
+import { AreaSelectOverlay } from "./areaSelectOverlay";
 import { ImageTranslateManager } from "./imageTranslate/imageTranslateManager";
 import {
   OPT_SHORTCUT_TRANSLATE,
@@ -50,6 +51,7 @@ import {
   MSG_VALIDATE_DOCUMENT,
   MSG_IMAGE_SCREENSHOT,
   MSG_TRANSLATE_IMAGE,
+  MSG_AREA_SELECT_TRANSLATE,
 } from "../config/msg";
 
 /**
@@ -103,6 +105,7 @@ export default class TranslatorManager {
   #storageChanges = null;
   #storageRevision = 0;
   #contextMenuImage = null;
+  #resumeAreaSelectInteractions = null;
 
   // 运行期子模块实例。它们可能挂载 DOM，因此随 restart 销毁并重建。
   _translator = null;
@@ -111,6 +114,7 @@ export default class TranslatorManager {
   _popupManager = null;
   _fabManager = null;
   _ruleEditorManager = null;
+  _areaSelectOverlay = null;
   _imageTranslateManager = null;
 
   /**
@@ -313,17 +317,7 @@ export default class TranslatorManager {
       });
       this._ruleEditorManager = new RuleEditorManager({
         translator: this._translator,
-        pauseInteractions: () => {
-          const selectionEnabled = this._transboxManager.isEnabled();
-          const inputEnabled = this._translator.setting.inputRule?.transOpen;
-          this._transboxManager.disable();
-          this._inputTranslator.disable();
-          return () => {
-            if (selectionEnabled) this._transboxManager?.enable();
-            if (inputEnabled) this._inputTranslator?.enable();
-            this.#notifyTouchState();
-          };
-        },
+        pauseInteractions: () => this.#pausePageInteractions(),
       });
       this._fabManager = new FabManager({
         processActions: this.#processActions.bind(this),
@@ -346,6 +340,56 @@ export default class TranslatorManager {
     }
   }
 
+  #pausePageInteractions({ suspendFab = false } = {}) {
+    const selectionEnabled = Boolean(this._transboxManager?.isEnabled());
+    const inputEnabled = Boolean(
+      this._translator?.setting?.inputRule?.transOpen
+    );
+    this._transboxManager?.disable();
+    this._inputTranslator?.disable();
+    if (suspendFab) {
+      this._fabManager?.suspend();
+    }
+    return () => {
+      if (selectionEnabled) this._transboxManager?.enable();
+      if (inputEnabled) this._inputTranslator?.enable();
+      if (suspendFab) {
+        this._fabManager?.resume();
+      }
+      this.#notifyTouchState();
+    };
+  }
+
+  #openAreaSelect() {
+    if (this.#isIframe || this.#transboxOnly || !this._translator) {
+      return { error: "Area selection is unavailable in this frame." };
+    }
+    if (this._areaSelectOverlay?.isOpen) {
+      this._areaSelectOverlay.close();
+      return { ...this.#getRuntimeResponse(), areaSelectOpened: false };
+    }
+    this._areaSelectOverlay = new AreaSelectOverlay({
+      translator: this._translator,
+      onOpen: () => {
+        this.#resumeAreaSelectInteractions = this.#pausePageInteractions({
+          suspendFab: true,
+        });
+        this._popupManager?.hide();
+      },
+      onClose: () => {
+        const resume = this.#resumeAreaSelectInteractions;
+        this.#resumeAreaSelectInteractions = null;
+        resume?.();
+      },
+    });
+    const opened = this._areaSelectOverlay.start();
+    if (!opened) {
+      this._areaSelectOverlay = null;
+      return { error: "Area selection could not be opened." };
+    }
+    return { ...this.#getRuntimeResponse(), areaSelectOpened: true };
+  }
+
   /**
    * 销毁运行期子模块，并清空引用以帮助 GC。
    *
@@ -354,6 +398,9 @@ export default class TranslatorManager {
    */
   #destroyRuntimeModules() {
     this.#contextMenuImage = null;
+    this._areaSelectOverlay?.destroy();
+    this._areaSelectOverlay = null;
+    this.#resumeAreaSelectInteractions = null;
     this._ruleEditorManager?.destroy();
     this._ruleEditorManager = null;
     this._popupManager?.destroy();
@@ -1080,6 +1127,9 @@ export default class TranslatorManager {
       this._popupManager?.hide();
       this.#notifyTouchState();
       return { ...this.#getRuntimeResponse(), ruleEditorOpened: true };
+    }
+    if (action === MSG_AREA_SELECT_TRANSLATE) {
+      return this.#openAreaSelect();
     }
     if (this._ruleEditorManager?.session && action !== MSG_TRANS_GETRULE) {
       return {

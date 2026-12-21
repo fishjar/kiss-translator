@@ -62,6 +62,9 @@
     "imageScreenshot": {
       "description": "__MSG_image_screenshot_command__"
     },
+    "areaSelectTranslate": {
+      "description": "__MSG_area_select_translate_command__"
+    },
     "openOptions": {
       "description": "__MSG_open_options__"
     }

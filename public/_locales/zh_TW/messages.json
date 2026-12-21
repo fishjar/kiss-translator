@@ -34,5 +34,8 @@
   },
   "translate_image": {
     "message": "翻譯圖片"
+  },
+  "area_select_translate_command": {
+    "message": "框選區域翻譯"
   }
 }
