@@ -332,7 +332,9 @@ export class Translator {
   data, datalist, embed, head, iframe, input, noscript, map,
   object, param, picture, progress,
   script, style, track, textarea, template,
-  video, wbr, [contenteditable='true']`;
+  video, wbr, [contenteditable='true'], [contenteditable=''],
+  [contenteditable='plaintext-only'], .monaco-editor, .CodeMirror,
+  .cm-editor, .ace_editor`;
 
   #setting; // 设置选项
   #rule; // 规则
