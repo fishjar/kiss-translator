@@ -204,6 +204,21 @@ export function installYoutubeBridge(createAudioBridge) {
     }
     return document.querySelector("video")?.parentElement || null;
   };
+  // 与字幕 UI 保持同一组 CC 选择器；桥接脚本会被序列化进页面，不能引用模块作用域常量。
+  const CC_BUTTON_SELECTOR =
+    'button.ytp-subtitles-button, button.ytmClosedCaptioningButtonButton, button[aria-label*="Subtitles/CC" i], button[aria-label*="字幕"], button[aria-label*="Captions" i]';
+  // 手机版 CC 在播放器的兄弟控制栏里，桌面 Shorts 仍只在播放器内部查。
+  const findCcButton = (p) => {
+    if (!p) return null;
+    const own = p.querySelector?.(CC_BUTTON_SELECTOR);
+    if (own) return own;
+    if (window.location.hostname !== "m.youtube.com") return null;
+    for (let node = p.parentElement; node; node = node.parentElement) {
+      if (node.matches?.("#player-container-id, .player-container, ytm-watch"))
+        return node.querySelector(CC_BUTTON_SELECTOR);
+    }
+    return null;
+  };
   const extract = (text) => {
     const marker = text.indexOf("ytInitialPlayerResponse"),
       start = marker < 0 ? -1 : text.indexOf("{", marker);
@@ -304,10 +319,7 @@ export function installYoutubeBridge(createAudioBridge) {
       ready: currentPlayer && response?.videoDetails?.videoId === id(),
       paused: p?.querySelector("video")?.paused ?? true,
       isAd: !!p?.matches(".ad-showing, .ad-interrupting"),
-      ccEnabled:
-        p
-          ?.querySelector(".ytp-subtitles-button")
-          ?.getAttribute("aria-pressed") === "true",
+      ccEnabled: findCcButton(p)?.getAttribute("aria-pressed") === "true",
       captures: Array.from(cache.values())
         .filter((c) => Date.now() - c.at < 60000)
         .map(({ url, response }) => ({ url, response })),
@@ -371,7 +383,7 @@ export function installYoutubeBridge(createAudioBridge) {
         };
       } else if (action === "refresh") {
         const p = player(),
-          cc = p?.querySelector(".ytp-subtitles-button");
+          cc = findCcButton(p);
         if (cc?.getAttribute("aria-pressed") === "false") cc.click();
         else call(p, "setOption", "captions", "reload", true);
         result = snapshot();

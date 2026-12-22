@@ -7,14 +7,20 @@ import {
 import { ASR_CACHE_PORT } from "./cacheBridge";
 import { AsrCacheStore, mediaIdentity } from "./cacheStore";
 
+// 手机版与桌面版共用 ASR 缓存；两边的 sender/tab URL 都要放行。
+const YOUTUBE_ORIGINS = new Set([
+  "https://www.youtube.com",
+  "https://m.youtube.com",
+]);
 const youtube = (value) => {
   try {
     const url = new URL(value);
-    return url.origin === "https://www.youtube.com" ? url : null;
+    return YOUTUBE_ORIGINS.has(url.origin) ? url : null;
   } catch {
     return null;
   }
 };
+export const isYoutubeOrigin = (value) => Boolean(youtube(value));
 const videoId = (url) =>
   url?.pathname === "/watch"
     ? url.searchParams.get("v")

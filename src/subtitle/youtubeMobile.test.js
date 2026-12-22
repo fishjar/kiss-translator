@@ -5,7 +5,7 @@ import {
 } from "./youtubeCaptionSource.js";
 import { providers } from "./subtitle.js";
 import { isMatch } from "../libs/utils.js";
-import { YouTubePlayerUi } from "./youtubePlayerUi.js";
+import { YouTubePlayerUi, findYoutubeCcButton } from "./youtubePlayerUi.js";
 import { BilingualSubtitleManager } from "./BilingualSubtitleManager.js";
 import DomManager from "../libs/domManager.js";
 
@@ -34,6 +34,22 @@ jest.mock("../hooks/focusModality", () => ({
 
 const MOBILE_WATCH = "https://m.youtube.com/watch?v=abcdefghijk";
 const DESKTOP_WATCH = "https://www.youtube.com/watch?v=abcdefghijk";
+const DESKTOP_SHORTS = "https://www.youtube.com/shorts/abcdefghijk";
+const ORIGINAL_LOCATION = window.location;
+const setLocation = (href) => {
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    writable: true,
+    value: new URL(href),
+  });
+};
+const restoreLocation = () => {
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    writable: true,
+    value: ORIGINAL_LOCATION,
+  });
+};
 
 describe("mobile youtube matching", () => {
   test("providers match desktop and mobile watch pages only", () => {
@@ -91,6 +107,8 @@ describe("activeYoutubePlayer on mobile DOM", () => {
 });
 
 describe("mobile player UI overlay", () => {
+  beforeAll(() => setLocation(MOBILE_WATCH));
+  afterAll(restoreLocation);
   beforeEach(() => {
     document.body.innerHTML = "";
     DomManager.mockImplementation(({ rootElement }) => ({
@@ -330,6 +348,16 @@ describe("mobile player UI overlay", () => {
       </div>
     </div>`;
 
+  test("finds the native CC button in the sibling mobile control bar", () => {
+    document.body.innerHTML = REAL_MOBILE_DOM;
+    const player = document.querySelector(".html5-video-player");
+    const cc = document.querySelector(".ytmClosedCaptioningButtonButton");
+    cc.setAttribute("aria-pressed", "true");
+    expect(findYoutubeCcButton(player, MOBILE_WATCH)).toBe(cc);
+    // 桌面 URL 不会越出播放器去兄弟控制栏查找，避免误绑其他播放器
+    expect(findYoutubeCcButton(player, DESKTOP_WATCH)).toBeNull();
+  });
+
   test("real mobile DOM: button lands in top bar left of CC wrapper, no duplicates on resync", () => {
     document.body.innerHTML = REAL_MOBILE_DOM;
     const player = document.querySelector(".html5-video-player");
@@ -413,6 +441,79 @@ describe("mobile player UI overlay", () => {
     expect(player.hasAttribute("data-kiss-native-captions-hidden")).toBe(false);
     ui.removeToggleButton();
     expect(player.querySelector(".kiss-subtitle-button")).toBeNull();
+  });
+});
+
+describe("desktop Shorts UI", () => {
+  beforeAll(() => setLocation(DESKTOP_SHORTS));
+  afterAll(restoreLocation);
+  beforeEach(() => {
+    DomManager.mockImplementation(() => ({
+      destroy: jest.fn(() =>
+        document.getElementById("kiss-subtitle-menus")?.remove()
+      ),
+      hide: jest.fn(),
+      show: jest.fn(),
+      updateProps: jest.fn(),
+    }));
+  });
+
+  test("keeps the original 36px floating button", () => {
+    document.body.innerHTML = `
+      <ytd-reel-video-renderer is-active>
+        <div id="shorts-player" class="html5-video-player"><video></video></div>
+      </ytd-reel-video-renderer>`;
+    const player = document.querySelector(".html5-video-player");
+    const ui = new YouTubePlayerUi({
+      getSetting: () => ({}),
+      getMenuProps: () => ({}),
+      getVideoEl: () => player.querySelector("video"),
+    });
+    ui.injectToggleButton(player);
+    const controls = player.querySelector(".kiss-subtitle-controls");
+    expect(controls).not.toBeNull();
+    expect(controls.parentElement).toBe(player);
+    expect(controls.style.position).toBe("absolute");
+    expect(controls.style.bottom).toBe("48px");
+    expect(controls.style.right).toBe("12px");
+    expect(controls.style.height).toBe("36px");
+    expect(controls.style.zIndex).toBe("60");
+    // 桌面 Shorts 不应套用手机端的 40px 按钮
+    expect(controls.querySelector(".kiss-subtitle-button").style.width).toBe(
+      ""
+    );
+    ui.removeToggleButton();
+    expect(player.querySelector(".kiss-subtitle-button")).toBeNull();
+  });
+
+  test("reuses the detached floating button instead of leaking the old menu", () => {
+    document.body.innerHTML = `
+      <ytd-reel-video-renderer is-active>
+        <div id="shorts-player" class="html5-video-player"><video></video></div>
+      </ytd-reel-video-renderer>`;
+    const player = document.querySelector(".html5-video-player");
+    const ui = new YouTubePlayerUi({
+      getSetting: () => ({}),
+      getMenuProps: () => ({}),
+      getVideoEl: () => player.querySelector("video"),
+    });
+    DomManager.mockClear();
+    ui.injectToggleButton(player);
+    const controls = player.querySelector(".kiss-subtitle-controls");
+    const button = player.querySelector(".kiss-subtitle-button");
+    expect(controls).not.toBeNull();
+    expect(DomManager).toHaveBeenCalledTimes(1);
+    controls.remove();
+    ui.injectToggleButton(player);
+    expect(player.querySelector(".kiss-subtitle-controls")).toBe(controls);
+    expect(player.querySelector(".kiss-subtitle-button")).toBe(button);
+    expect(DomManager).toHaveBeenCalledTimes(1);
+    expect(controls.style.position).toBe("absolute");
+    expect(controls.style.bottom).toBe("48px");
+    expect(controls.style.right).toBe("12px");
+    expect(controls.style.height).toBe("36px");
+    expect(controls.style.zIndex).toBe("60");
+    ui.removeToggleButton();
   });
 });
 

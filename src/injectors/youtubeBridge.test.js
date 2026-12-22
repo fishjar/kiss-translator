@@ -263,3 +263,48 @@ test("answers requests whose source is null (Safari userscript managers)", async
   const response = await request("snapshot", {}, null);
   expect(response).toMatchObject({ type: "response", requestId: "snapshot" });
 });
+
+test("reads mobile CC state and clicks the sibling control-bar button on refresh", async () => {
+  const original = window.location;
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    writable: true,
+    value: new URL("https://m.youtube.com/watch?v=one"),
+  });
+  try {
+    document.body.innerHTML = `
+      <div id="player-container-id" class="player-container">
+        <div id="player"><div class="html5-video-player"><video></video></div></div>
+        <div id="player-control-container">
+          <ytm-closed-captions-toggle-button>
+            <button class="ytmClosedCaptioningButtonButton" aria-pressed="false" aria-label="Subtitles/CC turned off"></button>
+          </ytm-closed-captions-toggle-button>
+        </div>
+      </div>`;
+    const player = document.querySelector(".html5-video-player");
+    player.getPlayerResponse = () => ({
+      videoDetails: { videoId: "one" },
+      captions: {
+        playerCaptionsTracklistRenderer: {
+          captionTracks: [{ baseUrl: url, languageCode: "en" }],
+        },
+      },
+    });
+    const cc = document.querySelector(".ytmClosedCaptioningButtonButton");
+    cc.addEventListener("click", () => cc.setAttribute("aria-pressed", "true"));
+    installYoutubeBridge();
+
+    const before = await request("snapshot");
+    expect(before.result.ccEnabled).toBe(false);
+
+    const refreshed = await request("refresh");
+    expect(cc.getAttribute("aria-pressed")).toBe("true");
+    expect(refreshed.result.ccEnabled).toBe(true);
+  } finally {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: original,
+    });
+  }
+});

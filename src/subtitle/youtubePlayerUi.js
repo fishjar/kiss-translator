@@ -2,6 +2,7 @@ import { APP_NAME } from "../config";
 import DomManager from "../libs/domManager.js";
 import { createLogoSVG } from "../libs/svg.js";
 import { Menus } from "./Menus.js";
+import { isMobileYoutube } from "./youtubeCaptionSource";
 import {
   retainFocusModality,
   releaseFocusModality,
@@ -24,6 +25,28 @@ export const YT_AD_SELECTOR = ".video-ads";
 // Subtitles/CC 字样兜底，找不到时 provider 按无 CC 按钮处理。
 export const YT_SUBTITLE_BUTTON_SELECTOR =
   'button.ytp-subtitles-button, button.ytmClosedCaptioningButtonButton, button[aria-label*="Subtitles/CC" i], button[aria-label*="字幕"], button[aria-label*="Captions" i]';
+
+/**
+ * 查找原生 CC 按钮。桌面版 CC 在播放器内部；手机版的控制栏是播放器的
+ * 兄弟节点，需上溯到 #player-container-id/.player-container/ytm-watch 后
+ * 再到控制栏内查找，不能只在 player 内 querySelector。
+ *
+ * @param {Element|null} player YouTube 播放器节点。
+ * @param {string} [href] 当前页面地址（测试可直接传入）。
+ * @returns {HTMLElement|null}
+ */
+export function findYoutubeCcButton(player, href = window.location.href) {
+  if (!player) return null;
+  const own = player.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
+  if (own) return own;
+  if (!isMobileYoutube(href)) return null;
+  for (let node = player.parentElement; node; node = node.parentElement) {
+    if (node.matches?.("#player-container-id, .player-container, ytm-watch")) {
+      return node.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
+    }
+  }
+  return null;
+}
 // 手机版顶部控制栏实测结构（m.youtube.com，2025-08 前端）：
 // #player-container-id > #player-control-container > ytm-custom-control >
 // ytm-watch-player-controls > #player-control-overlay >
@@ -459,19 +482,23 @@ export class YouTubePlayerUi {
     if (this.#getSetting().hideSubtitleButton === true || !ytControls) {
       return;
     }
-    const desktop = ytControls.matches(CONTROLS_SELECTOR);
+    // 手机版/桌面 Shorts 必须按 hostname 显式分流：桌面 Shorts 传入的也是
+    // .html5-video-player，但没有桌面右侧控制栏，应保持原来的 36px 右下悬浮。
+    const mobile = isMobileYoutube();
+    const desktopControls = ytControls.matches(CONTROLS_SELECTOR);
+    const desktopShorts = !mobile && !desktopControls;
     // 已注入按钮可能在顶部栏里（播放器外层），不能只在 ytControls 内找，
     // 否则每秒同步都会重复创建。优先认本实例持有的按钮节点。
     const existing =
       (this.#toggleButton?.isConnected ? this.#toggleButton : null) ||
       ytControls.querySelector(".kiss-subtitle-button") ||
-      (!desktop
+      (!mobile
         ? this.#mobileSearchRoot(ytControls).querySelector(
             ".kiss-subtitle-button"
           )
         : null);
     if (existing) {
-      if (!desktop) {
+      if (mobile) {
         const kissControls = existing.closest(".kiss-subtitle-controls");
         const anchor = this.#mobileTopBarAnchor(ytControls);
         // 浮动落位后顶部栏出现则迁移；顶部栏被播放器重建冲掉按钮
@@ -486,18 +513,41 @@ export class YouTubePlayerUi {
       }
       return;
     }
-    if (!desktop && this.#toggleButton) {
+    if (this.#toggleButton) {
       // 按钮节点已被播放器重建移除（isConnected=false）：复用原容器
-      // 重新落位，保留菜单挂载与事件，不重复创建。
+      // 重新落位，保留菜单挂载与事件，不重复创建。桌面（含 Shorts）同样
+      // 复用，避免重建时覆盖 #menuManager 导致旧菜单实例/React 根泄漏。
       const kissControls = this.#toggleButton.closest(
         ".kiss-subtitle-controls"
       );
       if (kissControls) {
-        this.#placeKissControls(
-          kissControls,
-          ytControls,
-          this.#mobileTopBarAnchor(ytControls)
-        );
+        if (mobile) {
+          this.#placeKissControls(
+            kissControls,
+            ytControls,
+            this.#mobileTopBarAnchor(ytControls)
+          );
+        } else {
+          // 桌面落点：普通控制栏高度撑满；Shorts 恢复 36px 右下悬浮。
+          if (desktopShorts) {
+            Object.assign(kissControls.style, {
+              position: "absolute",
+              bottom: "48px",
+              right: "12px",
+              height: "36px",
+              zIndex: 60,
+            });
+          } else {
+            Object.assign(kissControls.style, {
+              height: "100%",
+              position: "relative",
+              bottom: "",
+              right: "",
+              zIndex: "",
+            });
+          }
+          ytControls.prepend(kissControls);
+        }
         return;
       }
     }
@@ -508,14 +558,24 @@ export class YouTubePlayerUi {
       height: "100%",
       position: "relative",
     });
-    // 无桌面控制栏时（手机版/Shorts）：优先插到顶部控制栏 CC 左侧同排
-    // （跟随控制栏显隐、不遮字幕）；找不到控制栏才浮右下角兜底。
-    const anchor = desktop ? null : this.#mobileTopBarAnchor(ytControls);
-    if (desktop) this.#placement = "desktop";
+    if (desktopShorts) {
+      // 恢复基线桌面 Shorts 的右下角 36px 悬浮按钮行为。
+      Object.assign(kissControls.style, {
+        position: "absolute",
+        bottom: "48px",
+        right: "12px",
+        height: "36px",
+        zIndex: 60,
+      });
+    }
+    // 手机版优先插到顶部控制栏 CC 左侧同排（跟随控制栏显隐、不遮字幕），
+    // 找不到控制栏才浮右下角兜底；桌面 Shorts 直接在播放器右下角悬浮。
+    const anchor = mobile ? this.#mobileTopBarAnchor(ytControls) : null;
+    if (!mobile) this.#placement = "desktop";
 
     const toggleButton = document.createElement("button");
     toggleButton.className = "ytp-button kiss-subtitle-button";
-    if (!desktop) {
+    if (mobile) {
       // 手机触控目标 40px；顶部栏里用半透明底衬与 CC/齿轮同排协调，
       // 浮动兜底时同样加底衬避免与画面混在一起。
       Object.assign(toggleButton.style, {
@@ -603,8 +663,8 @@ export class YouTubePlayerUi {
       if (player) this.#resizeObserver.observe(player);
     }
 
-    if (desktop) ytControls.prepend(kissControls);
-    else this.#placeKissControls(kissControls, ytControls, anchor);
+    if (mobile) this.#placeKissControls(kissControls, ytControls, anchor);
+    else ytControls.prepend(kissControls);
   }
 
   /**

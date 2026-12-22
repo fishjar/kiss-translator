@@ -48,7 +48,7 @@ import {
 import {
   CONTROLS_SELECTOR,
   YT_AD_SELECTOR,
-  YT_SUBTITLE_BUTTON_SELECTOR,
+  findYoutubeCcButton,
   YouTubePlayerUi,
 } from "./youtubePlayerUi.js";
 
@@ -534,14 +534,15 @@ export class YouTubeCaptionProvider {
       const ads = player.querySelector(YT_AD_SELECTOR);
       if (ads) this.#moAds(ads);
     }
-    // 手机版没有桌面控制栏，KISS 标志直接浮在播放器上（同 Shorts 做法）。
+    // 手机版和桌面 Shorts 都没有桌面版右侧控制栏；UI 会再按 hostname
+    // 判断哪些是移动端、哪些是桌面 Shorts，避免 Shorts 走移动端查找。
     const controls =
       player.querySelector(CONTROLS_SELECTOR) ||
       (window.location.pathname.startsWith("/shorts/") || isMobileYoutube()
         ? player
         : null);
     this.#playerUi.injectToggleButton(controls);
-    const cc = player.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
+    const cc = findYoutubeCcButton(player);
     if (cc !== this.#boundCc) {
       this.#boundCc = cc;
       this.#lastCc = this.#readCcPressed(cc);
@@ -813,7 +814,7 @@ export class YouTubeCaptionProvider {
     this.#playerUi.resetTaskFeedback();
     this.#ccBlocked = false;
     if (enableCc) {
-      this.#boundPlayer?.querySelector(YT_SUBTITLE_BUTTON_SELECTOR)?.click();
+      findYoutubeCcButton(this.#boundPlayer)?.click();
     }
     const version = ++this.#acquisitionVersion;
     const videoId = this.#videoId;
@@ -1015,9 +1016,7 @@ export class YouTubeCaptionProvider {
    * @returns {boolean} 开启返回 true，未开启或找不到按钮返回 false。
    */
   #isYtSubtitleEnabled() {
-    const ytSubtitleBtn = this.#boundPlayer?.querySelector(
-      YT_SUBTITLE_BUTTON_SELECTOR
-    );
+    const ytSubtitleBtn = findYoutubeCcButton(this.#boundPlayer);
     return (
       !this.#ccBlocked &&
       (!ytSubtitleBtn ||
@@ -1265,7 +1264,10 @@ export class YouTubeCaptionProvider {
       } else {
         this.#playerUi.injectToggleButton(
           document.querySelector(CONTROLS_SELECTOR) ||
-            (isMobileYoutube() ? activeYoutubePlayer() : null)
+            (isMobileYoutube() ||
+            window.location.pathname.startsWith("/shorts/")
+              ? activeYoutubePlayer()
+              : null)
         );
       }
     }
