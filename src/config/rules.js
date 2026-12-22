@@ -208,7 +208,7 @@ const RULES_MAP = {
     autoScan: `false`,
   },
   "://twitter.com/, https://x.com/": {
-    selector: `.text-body[dir='auto']:not(.block), .text-lead, .text-subtext1, .font-article`,
+    selector: `[data-testid='tweetText'], [data-testid='twitter-article-title'], [data-testid='UserDescription'], .text-body[dir='auto']:not(.block), .text-lead, .text-subtext1, .font-article`,
     keepSelector: `img, svg, a, span:has(> a)`,
     // ignoreSelector: `[data-testid='videoPlayer'], [data-testid^='tweetTextarea']`,
     // blockSelector: `div.contents:has(article)`,
