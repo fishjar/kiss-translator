@@ -482,7 +482,13 @@ async function applyOverviewGroups(data, groups, mode) {
           const syncKey = SYNC_DATA_KEYS[type];
           const meta = nextMeta[syncKey];
           if (!meta || meta.syncAt) continue;
-          const pendingUpload = !reset || canSyncDataset(current, syncKey);
+          // 仅在已配置同步凭据且数据集在同步范围内时，重置才标记为待上传；
+          // 未配置同步时的本地重置不标记 pendingUpload，以便后续首次同步仍可拉取云端配置。
+          const syncConfigured = Boolean(
+            current?.syncKey && current?.syncEncryptKey
+          );
+          const pendingUpload =
+            !reset || (syncConfigured && canSyncDataset(current, syncKey));
           if (!!meta.pendingUpload !== pendingUpload) {
             nextMeta[syncKey] = { ...meta, pendingUpload };
             updated = true;

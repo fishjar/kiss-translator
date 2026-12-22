@@ -197,6 +197,19 @@ test("reset respects disabled automatic sync for a selected dataset", async () =
   expect(syncMeta[KV_SETTING_KEY].updateAt).toBeGreaterThan(5);
 });
 
+test("local-only reset without configured sync credentials does not mark pendingUpload", async () => {
+  await storage.setObj(STOKEY_SETTING, {
+    version: CURRENT_SETTINGS_VERSION,
+    darkMode: true,
+  });
+
+  await resetOverviewSettings();
+
+  const sync = await storage.getObj(STOKEY_SYNC);
+  expect(sync.syncMeta[KV_SETTING_KEY].pendingUpload).toBeFalsy();
+  expect(scheduleDataSync).not.toHaveBeenCalled();
+});
+
 test("includes pending rule edits and background vocabulary synchronization", async () => {
   const edit = enqueueStorageWrite(STOKEY_RULES, () =>
     storage.setObj(STOKEY_RULES, rules)
