@@ -5852,6 +5852,17 @@ export const I18N = {
     tr: `Gelişmiş Akıllı İçerik`,
     vi: "Ngữ cảnh thông minh nâng cao",
   },
+  hold_2x_no_dim: {
+    zh: `长按倍速不压暗（手机版）`,
+    en: `No dimming on hold-to-2x (mobile)`,
+    zh_TW: `長按倍速不壓暗（手機版）`,
+    ja: `長押し2倍速で暗くしない（モバイル）`,
+    ko: `길게 눌러 2배속 시 어둡게 하지 않기 (모바일)`,
+    tr: `Basılı tutunca 2x karartma yok (mobil)`,
+    vi: "Không làm tối khi giữ để 2x (di động)",
+    ru: `Не затемнять при удержании для 2x (мобильная версия)`,
+    ar: `عدم التعتيم عند الضغط المطوّل لتشغيل 2x (الجوال)`,
+  },
   ai_context_analyzing: {
     zh: `AI正在分析视频内容...`,
     en: `AI is analyzing video content...`,

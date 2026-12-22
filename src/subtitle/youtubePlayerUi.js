@@ -61,6 +61,29 @@ const YT_MOBILE_CC_WRAPPER_SELECTOR =
   "yt-closed-captions-toggle-button, ytm-closed-captioning-button";
 const YT_MOBILE_SETTINGS_SELECTOR =
   'button.player-settings-icon, button[aria-label*="Playback Settings" i], button[aria-label*="设置"], button[aria-label*="Settings" i]';
+export const YT_HOLD_2X_STYLE_ID = "kiss-youtube-hold-2x-style";
+export const YT_HOLD_2X_CLASS = "kiss-yt-hold-2x";
+// 常驻去压暗类：开关开启期间一直挂在 html 上，把控制层各层的
+// 背景/渐变永久设透明（控件本身保留）。真机反馈松手仍闪压暗，
+// 说明靠松手时序撤隐藏不可靠（fadein 可能松手后才被重新加上、
+// 或压暗不在 overlay 本层）；常驻去掉压暗层后，无论控制层何时
+// 显示都不压暗，松手自然不闪，同 App 式体验。
+export const YT_NO_DIM_CLASS = "kiss-yt-no-dim";
+// 预隐藏类：长按识别前先把控制层藏好，避免 YouTube 先 fadein
+// 显示控制层、我们等 ratechange 才隐藏造成的闪烁（真机反馈）。
+export const YT_HOLD_PREHIDE_CLASS = "kiss-yt-hold-prehide";
+// 按住静止超过该时长即预隐藏：须早于 YouTube 长按倍速的识别
+// 时机（约 500ms 量级），又要晚于正常点按/双击的按下时长，
+// 320ms 是两者之间的折中；点按在阈值前松手不受影响。
+export const YT_HOLD_PREHIDE_MS = 320;
+// 松手后继续隐藏控制层的时长：松手后 YouTube 可能仍是 fadein
+// 显示态、也可能在松手后才重新 fadein 显示再淡出（真机仍闪，
+// 旧版等 fadein 移除的假设不成立）。故松手后固定保持隐藏满
+// 该时长再恢复，覆盖重新显示的窗口；新点按立即取消恢复。
+export const YT_HOLD_RELEASE_MS = 800;
+// 按住期间移动超过该距离视为拖动/滑动手势，取消预隐藏，
+// 避免拖进度条、上下滑推荐时控制层被藏掉。
+const YT_HOLD_MOVE_CANCEL_PX = 12;
 export const YT_CAPTION_STYLE_ID = "kiss-youtube-native-captions-style";
 const YT_PLAYER_CAPTIONS_HIDDEN_ATTR = "data-kiss-native-captions-hidden";
 const YT_CAPTION_HIDDEN_ATTR = "data-kiss-native-caption-hidden";
@@ -120,6 +143,23 @@ export class YouTubePlayerUi {
   // 按钮落点：desktop=桌面控制栏，topbar=手机版顶部控制栏 CC 旁，
   // overlay=右下角浮动兜底。菜单弹出方向随落点调整。
   #placement = null;
+  // 长按 2 倍速状态：手机版长按时 YouTube 会把整个控制层
+  // （#player-control-overlay.fadein，含压暗背景、进度条、底部操作）
+  // 一起调出，遮挡画面（真机反馈）。识别到「手指按住期间倍速跳到
+  // 2x」后隐藏该层内容、只留自绘 2x 胶囊标志（同 App），松手恢复。
+  #holdPointer = false;
+  #holdPointerId = null;
+  #holdPointerKind = null;
+  #holdRateBefore = null;
+  #holdPrehide = false;
+  #holdPrehideTimer = null;
+  #holdStartX = null;
+  #holdStartY = null;
+  #hold2xActive = false;
+  #hold2xBadge = null;
+  #holdReleaseTimer = null;
+  #holdVideoEl = null;
+  #holdWatching = false;
 
   // 手机版 logo 固定 24px 且 display:block，避免 SVG 作为 inline
   // 元素按文字基线排版时在按钮内偏上/留行高空隙，与 CC 图标
@@ -478,13 +518,414 @@ export class YouTubePlayerUi {
     }
   }
 
+  // 当前手势对应的触点坐标：pointer 事件直接用事件本身，touch 事件按
+  // 记录的 identifier 找对应触点，避免多指时取错手指。
+  #holdPoint(event) {
+    if (this.#holdPointerKind !== "touch") return event;
+    for (const list of [event.changedTouches, event.touches]) {
+      if (!list) continue;
+      for (const touch of list) {
+        if (
+          this.#holdPointerId === null ||
+          touch.identifier === this.#holdPointerId
+        )
+          return touch;
+      }
+    }
+    return null;
+  }
+
+  // 只接受触发本次长按的那根手指的事件；第二根手指抬起/移动不能结束
+  // 或取消第一根手指的长按状态。
+  #holdEventMatches(event) {
+    if (!this.#holdPointer) return false;
+    if (this.#holdPointerKind === "pointer") {
+      if (!event.type?.startsWith("pointer")) return false;
+      if (this.#holdPointerId === null) return event.pointerId === undefined;
+      return event.pointerId === this.#holdPointerId;
+    }
+    if (this.#holdPointerKind === "touch") {
+      if (!event.type?.startsWith("touch")) return false;
+      if (this.#holdPointerId === null) return true;
+      const changed = event.changedTouches
+        ? Array.from(event.changedTouches)
+        : [];
+      if (changed.length)
+        return changed.some(
+          (touch) => touch.identifier === this.#holdPointerId
+        );
+      const touches = event.touches ? Array.from(event.touches) : [];
+      return touches.some((touch) => touch.identifier === this.#holdPointerId);
+    }
+    return false;
+  }
+
+  // 按住起点：只认播放器区域内、且不属于 KISS 浮层/控件的触摸；记录当前
+  // 指针（pointerId 或 touch identifier）以便多指时只跟随真正触发长按的
+  // 那根手指。记录按住前的倍速，用于区分长按临时 2x 与常设 2x。
+  #onHoldPointerDown = (event) => {
+    // 开关默认关（大设置「长按倍速不压暗」），只有用户明确开启才生效；
+    // 旧存档缺少该键（undefined）按默认关闭处理。
+    if (this.#getSetting().hold2xNoDim !== true) return;
+    if (this.#placement === "desktop" || this.#holdPointer) return;
+    // 松手保持隐藏期间用户新点按（想调出控制栏）：立即恢复，
+    // 不能让保持隐藏挡住这次点按的控制栏显示。已有手势按住时不打断。
+    if (this.#holdReleaseTimer) this.#endHoldRelease();
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (
+      target.closest(
+        ".kiss-subtitle-controls, #kiss-subtitle-menus, .kiss-caption-container, .kiss-caption-window"
+      )
+    )
+      return;
+    const container =
+      document.getElementById("player-container-id") || this.#playerEl();
+    if (!container?.contains(target)) return;
+    const isTouch = event.type === "touchstart";
+    const initialTouch = isTouch ? event.changedTouches?.[0] : null;
+    this.#holdPointer = true;
+    this.#holdPointerKind = isTouch ? "touch" : "pointer";
+    this.#holdPointerId = isTouch
+      ? (initialTouch?.identifier ?? null)
+      : (event.pointerId ?? null);
+    this.#holdRateBefore = this.#getVideoEl()?.playbackRate ?? null;
+    // 预隐藏只针对视频画面区的长按：按下点落在按钮/进度条/顶部栏/
+    // 底部操作区时不预隐藏，否则拖进度条、按住按钮时控制层会被
+    // 藏掉。常设 2x 同样不预隐藏（点按调控制栏保持原样）。
+    if (
+      this.#holdRateBefore === null ||
+      this.#holdRateBefore >= 1.9 ||
+      target.closest(
+        'button, a, input, [role="slider"], .player-controls-pb, .player-controls-bottom, .player-controls-top, player-top-controls'
+      )
+    )
+      return;
+    const point = this.#holdPoint(event);
+    this.#holdStartX = point?.clientX ?? null;
+    this.#holdStartY = point?.clientY ?? null;
+    // 样式提前注入：预隐藏/正式隐藏时只需切 class，不再临时建
+    // style 节点，少一帧样式重算。
+    this.#ensureHoldStyle();
+    clearTimeout(this.#holdPrehideTimer);
+    this.#holdPrehideTimer = setTimeout(() => {
+      this.#holdPrehideTimer = null;
+      // 到点时仍按住且未进 2x：先藏控制层。之后 YouTube 长按
+      // 识别时 fadein 的控制层从一开始就不可见，无闪烁；若最终
+      // 没进倍速（提前松手等），松手时恢复。
+      if (this.#holdPointer && !this.#hold2xActive) this.#setHoldPrehide(true);
+    }, YT_HOLD_PREHIDE_MS);
+  };
+
+  // 按住期间移动：超过阈值视为拖动/滑动，取消预隐藏（已进 2x
+  // 时不取消，YouTube 长按倍速中手指滑动仍保持倍速）。
+  #onHoldPointerMove = (event) => {
+    if (!this.#holdEventMatches(event) || this.#hold2xActive) return;
+    if (this.#holdStartX === null || this.#holdStartY === null) return;
+    const point = this.#holdPoint(event);
+    if (!point || point.clientX === undefined || point.clientY === undefined)
+      return;
+    if (
+      Math.hypot(
+        point.clientX - this.#holdStartX,
+        point.clientY - this.#holdStartY
+      ) > YT_HOLD_MOVE_CANCEL_PX
+    ) {
+      clearTimeout(this.#holdPrehideTimer);
+      this.#holdPrehideTimer = null;
+      this.#setHoldPrehide(false);
+    }
+  };
+
+  #onHoldPointerUp = (event) => {
+    // 只允许触发本次长按的那根手指结束长按；其他手指抬起不改变状态。
+    if (!this.#holdEventMatches(event)) return;
+    const was2x = this.#hold2xActive;
+    this.#holdPointer = false;
+    this.#holdPointerId = null;
+    this.#holdPointerKind = null;
+    this.#holdRateBefore = null;
+    this.#holdStartX = null;
+    this.#holdStartY = null;
+    clearTimeout(this.#holdPrehideTimer);
+    this.#holdPrehideTimer = null;
+    this.#setHold2x(false);
+    // 真进过 2x 才走松手保持隐藏；仅预隐藏（没进倍速）立即恢复，
+    // 否则控制层本要正常显示时会被多藏一截再弹出。倍速先于松手
+    // 恢复时已进入保持隐藏（was2x 为 false），此时 pointerup 不能
+    // 把保持隐藏撤掉，否则压暗正好在松手瞬间露出来闪一下。
+    if (was2x || this.#holdReleaseTimer) this.#beginHoldRelease();
+    else this.#setHoldPrehide(false);
+  };
+
+  // 松手保持隐藏：标志已撤，但控制层继续藏满固定时长再恢复。
+  // 不再以 fadein 是否存在为恢复条件——真机仍闪说明 fadein 可能
+  // 松手后才被重新加上、或压暗层与 fadein 不同步；固定时长覆盖
+  // 重新显示窗口，常驻去压暗再兜底。保持期间新点按立即恢复。
+  #beginHoldRelease() {
+    this.#ensureHoldStyle();
+    this.#setHoldPrehide(true);
+    clearTimeout(this.#holdReleaseTimer);
+    this.#holdReleaseTimer = setTimeout(
+      () => this.#endHoldRelease(),
+      YT_HOLD_RELEASE_MS
+    );
+  }
+
+  #endHoldRelease() {
+    clearTimeout(this.#holdReleaseTimer);
+    this.#holdReleaseTimer = null;
+    this.#setHoldPrehide(false);
+  }
+
+  #setHoldPrehide(active) {
+    if (active === this.#holdPrehide) return;
+    this.#holdPrehide = active;
+    document.documentElement.classList.toggle(YT_HOLD_PREHIDE_CLASS, active);
+  }
+
+  #onRateChange = () => {
+    const rate = this.#getVideoEl()?.playbackRate;
+    if (
+      this.#holdPointer &&
+      rate >= 1.9 &&
+      rate <= 2.1 &&
+      this.#holdRateBefore !== null &&
+      this.#holdRateBefore < 1.9
+    ) {
+      clearTimeout(this.#holdPrehideTimer);
+      this.#holdPrehideTimer = null;
+      this.#setHold2x(true);
+    } else if (this.#hold2xActive && !(rate >= 1.9 && rate <= 2.1)) {
+      // 倍速先于松手恢复（或被其他逻辑改掉）时同步退出标志状态；
+      // 控制层同样走松手保持隐藏，等 fadein 移除再恢复不闪，
+      // 超时兜底保证手指还按着时也不会一直藏着。
+      this.#setHold2x(false);
+      this.#beginHoldRelease();
+    }
+  };
+
+  // 隐藏样式只注入一次；预隐藏与正式 2x 共用同一套选择器，
+  // 两类同时存在时无缝衔接。transition: none 是防闪关键：
+  // YouTube 控制层 fadein 带 opacity 过渡，不关掉的话即使我们
+  // 同帧设 opacity 0，也会看到一截淡出动画（真机闪烁）。
+  // 只改视觉不拆节点：控制层仍是手势层，display/visibility 隐藏
+  // 可能让 YouTube 取消长按倍速；opacity 0 + 背景透明保留触摸
+  // 目标，压暗渐变（overlay 背景/伪元素）与进度条/底部操作
+  // （.player-controls-content 内）一并消失。原生 2x 标志若在
+  // 控制层内也会被隐藏，故另绘胶囊标志替代。
+  // 常驻去压暗同步：开关开时挂类并确保样式在，关时撤类完全
+  // 恢复原生。provider 每秒同步调用 #watchHold2x 时一并同步，
+  // 设置页改开关后最多约 1 秒生效，无需刷新。
+  #syncNoDim() {
+    const enabled = this.#getSetting().hold2xNoDim === true;
+    if (enabled) this.#ensureHoldStyle();
+    document.documentElement.classList.toggle(YT_NO_DIM_CLASS, enabled);
+    if (!enabled) {
+      this.#endHoldRelease();
+      this.#setHoldPrehide(false);
+      this.#setHold2x(false);
+      // 关闭开关时如果正好按着，清掉手势状态，避免重新打开后沿用旧指针。
+      clearTimeout(this.#holdPrehideTimer);
+      this.#holdPrehideTimer = null;
+      this.#holdPointer = false;
+      this.#holdPointerId = null;
+      this.#holdPointerKind = null;
+      this.#holdRateBefore = null;
+      this.#holdStartX = null;
+      this.#holdStartY = null;
+    }
+  }
+
+  #ensureHoldStyle() {
+    if (document.getElementById(YT_HOLD_2X_STYLE_ID)) return;
+    const scope = `html:is(.${YT_HOLD_2X_CLASS}, .${YT_HOLD_PREHIDE_CLASS})`;
+    const noDim = `html.${YT_NO_DIM_CLASS}`;
+    // 压暗渐变可能挂在控制层任一层级或其伪元素上（公开资料只
+    // 证实 fadein 是可见标记，未给出压暗层位置），常驻规则把
+    // 各层背景一并透明化；只动背景不动 opacity，控件照常显隐，
+    // 亮画面下控件自带阴影/底衬可读性一般足够。
+    const dimLayers = [
+      "#player-control-container",
+      "#player-control-overlay",
+      ".player-controls-content",
+      ".player-controls-top",
+      ".player-controls-bottom",
+      ".player-controls-pb",
+      "ytm-watch-player-controls",
+      "ytm-custom-control",
+      "player-top-controls",
+    ];
+    const noDimRules = dimLayers
+      .flatMap((sel) => [
+        `${noDim} ${sel}`,
+        `${noDim} ${sel}::before`,
+        `${noDim} ${sel}::after`,
+      ])
+      .join(",\n");
+    const style = document.createElement("style");
+    style.id = YT_HOLD_2X_STYLE_ID;
+    style.textContent = `
+${noDimRules} {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+${scope} #player-control-overlay,
+${scope} #player-control-container {
+  background: transparent !important;
+  transition: none !important;
+}
+${scope} #player-control-overlay::before,
+${scope} #player-control-overlay::after {
+  background: transparent !important;
+  opacity: 0 !important;
+  transition: none !important;
+}
+${scope} #player-control-overlay > *,
+${scope} #player-control-container .player-controls-bottom,
+${scope} #player-control-container .player-controls-pb {
+  opacity: 0 !important;
+  transition: none !important;
+}`;
+    document.head.appendChild(style);
+  }
+
+  #setHold2x(active) {
+    if (active === this.#hold2xActive) return;
+    this.#hold2xActive = active;
+    document.documentElement.classList.toggle(YT_HOLD_2X_CLASS, active);
+    if (!active) {
+      this.#hold2xBadge?.remove();
+      this.#hold2xBadge = null;
+      return;
+    }
+    // 先挂正式隐藏类再撤预隐藏类，两类选择器相同，中间无可见帧。
+    this.#setHoldPrehide(false);
+    this.#ensureHoldStyle();
+    const container =
+      document.getElementById("player-container-id") || this.#playerEl();
+    if (!container) return;
+    if (getComputedStyle(container).position === "static")
+      container.style.position = "relative";
+    const badge = document.createElement("div");
+    badge.className = "notranslate kiss-yt-hold-2x-badge";
+    badge.textContent = "2x »";
+    Object.assign(badge.style, {
+      position: "absolute",
+      top: "12px",
+      left: "50%",
+      transform: "translateX(-50%)",
+      zIndex: "2147483647",
+      pointerEvents: "none",
+      background: "rgba(0,0,0,.65)",
+      color: "#fff",
+      padding: "6px 16px",
+      borderRadius: "999px",
+      fontSize: "15px",
+      fontWeight: "600",
+      lineHeight: "1.4",
+      whiteSpace: "nowrap",
+    });
+    container.appendChild(badge);
+    this.#hold2xBadge = badge;
+  }
+
+  // 监听按住/松手与倍速变化；provider 每秒同步会重复调用，
+  // document 监听只装一次，video 元素变化（换视频）时重绑 ratechange。
+  #watchHold2x() {
+    this.#syncNoDim();
+    if (!this.#holdWatching) {
+      this.#holdWatching = true;
+      document.addEventListener("pointerdown", this.#onHoldPointerDown, {
+        capture: true,
+        passive: true,
+      });
+      document.addEventListener("touchstart", this.#onHoldPointerDown, {
+        capture: true,
+        passive: true,
+      });
+      document.addEventListener("pointermove", this.#onHoldPointerMove, {
+        capture: true,
+        passive: true,
+      });
+      document.addEventListener("touchmove", this.#onHoldPointerMove, {
+        capture: true,
+        passive: true,
+      });
+      for (const type of [
+        "pointerup",
+        "pointercancel",
+        "touchend",
+        "touchcancel",
+      ]) {
+        document.addEventListener(type, this.#onHoldPointerUp, {
+          capture: true,
+          passive: true,
+        });
+      }
+    }
+    const video = this.#getVideoEl();
+    if (video && video !== this.#holdVideoEl) {
+      this.#holdVideoEl?.removeEventListener("ratechange", this.#onRateChange);
+      this.#holdVideoEl = video;
+      video.addEventListener("ratechange", this.#onRateChange);
+    }
+  }
+
+  #unwatchHold2x() {
+    if (this.#holdWatching) {
+      this.#holdWatching = false;
+      document.removeEventListener("pointerdown", this.#onHoldPointerDown, {
+        capture: true,
+      });
+      document.removeEventListener("touchstart", this.#onHoldPointerDown, {
+        capture: true,
+      });
+      document.removeEventListener("pointermove", this.#onHoldPointerMove, {
+        capture: true,
+      });
+      document.removeEventListener("touchmove", this.#onHoldPointerMove, {
+        capture: true,
+      });
+      for (const type of [
+        "pointerup",
+        "pointercancel",
+        "touchend",
+        "touchcancel",
+      ]) {
+        document.removeEventListener(type, this.#onHoldPointerUp, {
+          capture: true,
+        });
+      }
+    }
+    this.#holdVideoEl?.removeEventListener("ratechange", this.#onRateChange);
+    this.#holdVideoEl = null;
+    this.#holdPointer = false;
+    this.#holdPointerId = null;
+    this.#holdPointerKind = null;
+    this.#holdRateBefore = null;
+    this.#holdStartX = null;
+    this.#holdStartY = null;
+    clearTimeout(this.#holdPrehideTimer);
+    this.#holdPrehideTimer = null;
+    this.#endHoldRelease();
+    this.#setHold2x(false);
+    document.documentElement.classList.remove(YT_NO_DIM_CLASS);
+    document.getElementById(YT_HOLD_2X_STYLE_ID)?.remove();
+  }
+
   injectToggleButton(ytControls) {
+    // 长按 2 倍速不压暗属于播放器能力，必须独立于 KISS 按钮是否显示：
+    // hideSubtitleButton=true 时仍要挂监听；只有手机版才启用，桌面 Shorts
+    // 不能被误判为移动端。
+    const mobile = isMobileYoutube();
+    if (mobile) this.#watchHold2x();
     if (this.#getSetting().hideSubtitleButton === true || !ytControls) {
       return;
     }
-    // 手机版/桌面 Shorts 必须按 hostname 显式分流：桌面 Shorts 传入的也是
-    // .html5-video-player，但没有桌面右侧控制栏，应保持原来的 36px 右下悬浮。
-    const mobile = isMobileYoutube();
+    // 桌面 Shorts 传入的也是 .html5-video-player，但没有桌面右侧控制栏；
+    // 它应走原来的桌面 Shorts 悬浮按钮路径，而不是移动端查找/去压暗逻辑。
     const desktopControls = ytControls.matches(CONTROLS_SELECTOR);
     const desktopShorts = !mobile && !desktopControls;
     // 已注入按钮可能在顶部栏里（播放器外层），不能只在 ytControls 内找，
@@ -670,9 +1111,13 @@ export class YouTubePlayerUi {
   /**
    * 移除已注入的字幕菜单按钮并销毁对应菜单挂载实例。
    *
+   * @param {object} [options] 移除选项。
+   * @param {boolean} [options.keepHold=false] 仅隐藏按钮时保留长按 2x 的文档监听；
+   * 只有导航/销毁等真正需要停止功能时传 false。
    * @returns {void}
    */
-  removeToggleButton() {
+  removeToggleButton({ keepHold = false } = {}) {
+    if (!keepHold) this.#unwatchHold2x();
     clearTimeout(this.#notificationTimeout);
     this.resetTaskFeedback();
     this.#topContainer?.remove();

@@ -1647,6 +1647,14 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     }
   });
 
+  test("hiding the subtitle button keeps the mobile hold-to-2x listener alive", async () => {
+    create();
+    await act(async () => flushPromises());
+    const ui = mockUiInstances.at(-1);
+    provider.updateSetting({ name: "hideSubtitleButton", value: true });
+    expect(ui.removeToggleButton).toHaveBeenCalledWith({ keepHold: true });
+  });
+
   test("stops an acquisition which started before the CC button appeared", async () => {
     document.body.innerHTML =
       '<div id="movie_player"><video></video><div class="ytp-right-controls"></div></div>';

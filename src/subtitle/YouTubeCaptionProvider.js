@@ -1260,7 +1260,8 @@ export class YouTubeCaptionProvider {
       this.#playerUi.hideNotification();
     } else if (name === "hideSubtitleButton") {
       if (value === true) {
-        this.#playerUi.removeToggleButton();
+        // 只隐藏按钮，不停止手机版长按 2x 不压暗。
+        this.#playerUi.removeToggleButton({ keepHold: true });
       } else {
         this.#playerUi.injectToggleButton(
           document.querySelector(CONTROLS_SELECTOR) ||

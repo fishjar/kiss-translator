@@ -407,6 +407,537 @@ describe("mobile player UI overlay", () => {
     ui.removeToggleButton();
   });
 
+  test("hold-to-2x hides control layer dimming, badge only, restores on release", () => {
+    document.body.innerHTML = REAL_MOBILE_DOM;
+    const player = document.querySelector(".html5-video-player");
+    const video = player.querySelector("video");
+    const ui = new YouTubePlayerUi({
+      getSetting: () => ({ hideSubtitleButton: false, hold2xNoDim: true }),
+      getMenuProps: () => ({}),
+      getVideoEl: () => video,
+    });
+    ui.injectToggleButton(player);
+    const overlay = document.getElementById("player-control-overlay");
+    overlay.classList.add("fadein");
+    // 按住期间倍速跳到 2x：控制层内容隐藏、只留自绘 2x 标志
+    overlay.dispatchEvent(
+      new Event("pointerdown", { bubbles: true, cancelable: true })
+    );
+    video.playbackRate = 2;
+    video.dispatchEvent(new Event("ratechange"));
+    expect(document.documentElement.classList.contains("kiss-yt-hold-2x")).toBe(
+      true
+    );
+    const style = document.getElementById("kiss-youtube-hold-2x-style");
+    expect(style.textContent).toContain("#player-control-overlay > *");
+    expect(style.textContent).toContain("background: transparent");
+    const badge = document.querySelector(".kiss-yt-hold-2x-badge");
+    expect(badge).not.toBeNull();
+    expect(badge.textContent).toContain("2x");
+    expect(badge.parentElement.id).toBe("player-container-id");
+    expect(badge.style.pointerEvents).toBe("none");
+    // 松手恢复
+    document.dispatchEvent(
+      new Event("pointerup", { bubbles: true, cancelable: true })
+    );
+    expect(document.documentElement.classList.contains("kiss-yt-hold-2x")).toBe(
+      false
+    );
+    expect(document.querySelector(".kiss-yt-hold-2x-badge")).toBeNull();
+    ui.removeToggleButton();
+    expect(document.getElementById("kiss-youtube-hold-2x-style")).toBeNull();
+  });
+
+  test("hold pre-hides control layer before 2x so no flash, tap/move cancel", () => {
+    jest.useFakeTimers();
+    try {
+      document.body.innerHTML = REAL_MOBILE_DOM;
+      const player = document.querySelector(".html5-video-player");
+      const video = player.querySelector("video");
+      const ui = new YouTubePlayerUi({
+        getSetting: () => ({ hideSubtitleButton: false, hold2xNoDim: true }),
+        getMenuProps: () => ({}),
+        getVideoEl: () => video,
+      });
+      ui.injectToggleButton(player);
+      const overlay = document.getElementById("player-control-overlay");
+      const down = (target, x = 100, y = 100) =>
+        target.dispatchEvent(
+          new MouseEvent("pointerdown", {
+            bubbles: true,
+            cancelable: true,
+            clientX: x,
+            clientY: y,
+          })
+        );
+      const up = () =>
+        document.dispatchEvent(
+          new MouseEvent("pointerup", { bubbles: true, cancelable: true })
+        );
+      const prehide = () =>
+        document.documentElement.classList.contains("kiss-yt-hold-prehide");
+
+      // 按住静止满阈值、倍速还没变：控制层已预隐藏，无标志
+      down(overlay);
+      jest.advanceTimersByTime(319);
+      expect(prehide()).toBe(false);
+      jest.advanceTimersByTime(1);
+      expect(prehide()).toBe(true);
+      expect(document.querySelector(".kiss-yt-hold-2x-badge")).toBeNull();
+      const style = document.getElementById("kiss-youtube-hold-2x-style");
+      expect(style.textContent).toContain("kiss-yt-hold-prehide");
+      expect(style.textContent).toContain("transition: none");
+      // 随后进 2x：正式隐藏接管、预隐藏撤下、标志出现
+      video.playbackRate = 2;
+      video.dispatchEvent(new Event("ratechange"));
+      expect(prehide()).toBe(false);
+      expect(
+        document.documentElement.classList.contains("kiss-yt-hold-2x")
+      ).toBe(true);
+      expect(document.querySelector(".kiss-yt-hold-2x-badge")).not.toBeNull();
+      up();
+      expect(
+        document.documentElement.classList.contains("kiss-yt-hold-2x")
+      ).toBe(false);
+      video.playbackRate = 1;
+
+      // 快速点按：阈值前松手，之后也不预隐藏
+      down(overlay);
+      jest.advanceTimersByTime(150);
+      up();
+      jest.advanceTimersByTime(500);
+      expect(prehide()).toBe(false);
+
+      // 按住后移动：取消预隐藏；预隐藏后移动也恢复
+      down(overlay);
+      document.dispatchEvent(
+        new MouseEvent("pointermove", {
+          bubbles: true,
+          clientX: 160,
+          clientY: 100,
+        })
+      );
+      jest.advanceTimersByTime(500);
+      expect(prehide()).toBe(false);
+      up();
+      down(overlay);
+      jest.advanceTimersByTime(320);
+      expect(prehide()).toBe(true);
+      document.dispatchEvent(
+        new MouseEvent("pointermove", {
+          bubbles: true,
+          clientX: 100,
+          clientY: 160,
+        })
+      );
+      expect(prehide()).toBe(false);
+      up();
+
+      // 按下点在按钮上（CC）：不预隐藏，拖进度/按按钮不受影响
+      down(document.querySelector(".ytmClosedCaptioningButtonButton"));
+      jest.advanceTimersByTime(500);
+      expect(prehide()).toBe(false);
+      up();
+      ui.removeToggleButton();
+      expect(document.getElementById("kiss-youtube-hold-2x-style")).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("resident no-dim plus release hold, no dim flash on release", async () => {
+    jest.useFakeTimers();
+    try {
+      document.body.innerHTML = REAL_MOBILE_DOM;
+      const player = document.querySelector(".html5-video-player");
+      const video = player.querySelector("video");
+      // 显式开启后才会进入常驻去压暗逻辑
+      const ui = new YouTubePlayerUi({
+        getSetting: () => ({ hideSubtitleButton: false, hold2xNoDim: true }),
+        getMenuProps: () => ({}),
+        getVideoEl: () => video,
+      });
+      ui.injectToggleButton(player);
+      // 常驻去压暗：开关开即挂类，样式透明化各层背景，
+      // 控制层何时显示都不压暗，松手时序不再决定闪不闪
+      expect(
+        document.documentElement.classList.contains("kiss-yt-no-dim")
+      ).toBe(true);
+      const noDimStyle = document.getElementById("kiss-youtube-hold-2x-style");
+      expect(noDimStyle.textContent).toContain("kiss-yt-no-dim");
+      expect(noDimStyle.textContent).toContain(".player-controls-content");
+      expect(noDimStyle.textContent).toContain("background-image: none");
+      const overlay = document.getElementById("player-control-overlay");
+      const down = () =>
+        overlay.dispatchEvent(
+          new MouseEvent("pointerdown", {
+            bubbles: true,
+            cancelable: true,
+            clientX: 100,
+            clientY: 100,
+          })
+        );
+      const up = () =>
+        document.dispatchEvent(
+          new MouseEvent("pointerup", { bubbles: true, cancelable: true })
+        );
+      const prehide = () =>
+        document.documentElement.classList.contains("kiss-yt-hold-prehide");
+      const enter2x = () => {
+        overlay.classList.add("fadein");
+        down();
+        video.playbackRate = 2;
+        video.dispatchEvent(new Event("ratechange"));
+      };
+
+      // 进 2x 后松手：标志撤下，但控制层仍 fadein 时继续隐藏，
+      // 不让压暗渐变闪一下
+      enter2x();
+      up();
+      expect(
+        document.documentElement.classList.contains("kiss-yt-hold-2x")
+      ).toBe(false);
+      expect(document.querySelector(".kiss-yt-hold-2x-badge")).toBeNull();
+      expect(prehide()).toBe(true);
+      // fadein 移除也不立即恢复：固定保持满时长，覆盖松手后
+      // YouTube 重新 fadein 显示再淡出的窗口
+      overlay.classList.remove("fadein");
+      await Promise.resolve();
+      expect(prehide()).toBe(true);
+      jest.advanceTimersByTime(800);
+      expect(prehide()).toBe(false);
+
+      // 松手保持隐藏期间新点按：立即恢复，点按能调出控制栏
+      video.playbackRate = 1;
+      enter2x();
+      up();
+      expect(prehide()).toBe(true);
+      down();
+      expect(prehide()).toBe(false);
+      up();
+      overlay.classList.remove("fadein");
+
+      // 倍速先于松手恢复：已进入保持隐藏，随后 pointerup 不能
+      // 把保持隐藏撤掉（旧版松手闪的时序漏洞）
+      video.playbackRate = 1;
+      enter2x();
+      video.playbackRate = 1;
+      video.dispatchEvent(new Event("ratechange"));
+      expect(prehide()).toBe(true);
+      up();
+      expect(prehide()).toBe(true);
+      jest.advanceTimersByTime(800);
+      expect(prehide()).toBe(false);
+      overlay.classList.remove("fadein");
+
+      // 保持满 800ms 后恢复，不无限藏着
+      video.playbackRate = 1;
+      enter2x();
+      up();
+      expect(prehide()).toBe(true);
+      jest.advanceTimersByTime(799);
+      expect(prehide()).toBe(true);
+      jest.advanceTimersByTime(1);
+      expect(prehide()).toBe(false);
+
+      ui.removeToggleButton();
+      expect(prehide()).toBe(false);
+      expect(
+        document.documentElement.classList.contains("kiss-yt-no-dim")
+      ).toBe(false);
+      expect(document.getElementById("kiss-youtube-hold-2x-style")).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("hold-to-2x does nothing when switch off or rate already 2x", () => {
+    document.body.innerHTML = REAL_MOBILE_DOM;
+    const player = document.querySelector(".html5-video-player");
+    const video = player.querySelector("video");
+    // 开关手动关（存档 false）：长按到 2x 也不隐藏控制层
+    let ui = new YouTubePlayerUi({
+      getSetting: () => ({ hideSubtitleButton: false, hold2xNoDim: false }),
+      getMenuProps: () => ({}),
+      getVideoEl: () => video,
+    });
+    ui.injectToggleButton(player);
+    // 开关关：常驻去压暗类不挂，完全恢复原生
+    expect(document.documentElement.classList.contains("kiss-yt-no-dim")).toBe(
+      false
+    );
+    const overlay = document.getElementById("player-control-overlay");
+    overlay.dispatchEvent(
+      new Event("pointerdown", { bubbles: true, cancelable: true })
+    );
+    video.playbackRate = 2;
+    video.dispatchEvent(new Event("ratechange"));
+    expect(document.documentElement.classList.contains("kiss-yt-hold-2x")).toBe(
+      false
+    );
+    document.dispatchEvent(new Event("pointerup", { bubbles: true }));
+    ui.removeToggleButton();
+    // 开关开但常设 2x：点按调控制栏不受影响
+    video.playbackRate = 2;
+    ui = new YouTubePlayerUi({
+      getSetting: () => ({ hideSubtitleButton: false, hold2xNoDim: true }),
+      getMenuProps: () => ({}),
+      getVideoEl: () => video,
+    });
+    ui.injectToggleButton(player);
+    overlay.dispatchEvent(
+      new Event("pointerdown", { bubbles: true, cancelable: true })
+    );
+    video.dispatchEvent(new Event("ratechange"));
+    expect(document.documentElement.classList.contains("kiss-yt-hold-2x")).toBe(
+      false
+    );
+    document.dispatchEvent(new Event("pointerup", { bubbles: true }));
+    ui.removeToggleButton();
+  });
+
+  test("pressing on the subtitle overlay does not start hold-to-2x", () => {
+    jest.useFakeTimers();
+    try {
+      document.body.innerHTML = REAL_MOBILE_DOM;
+      const player = document.querySelector(".html5-video-player");
+      const video = player.querySelector("video");
+      const container = document.getElementById("player-container-id");
+      container.insertAdjacentHTML(
+        "beforeend",
+        '<div class="kiss-caption-container"><div class="kiss-caption-window"></div></div>'
+      );
+      const ui = new YouTubePlayerUi({
+        getSetting: () => ({ hideSubtitleButton: false, hold2xNoDim: true }),
+        getMenuProps: () => ({}),
+        getVideoEl: () => video,
+      });
+      ui.injectToggleButton(player);
+      document.querySelector(".kiss-caption-window").dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 120,
+          clientY: 120,
+        })
+      );
+      jest.advanceTimersByTime(320);
+      expect(
+        document.documentElement.classList.contains("kiss-yt-hold-prehide")
+      ).toBe(false);
+      video.playbackRate = 2;
+      video.dispatchEvent(new Event("ratechange"));
+      expect(
+        document.documentElement.classList.contains("kiss-yt-hold-2x")
+      ).toBe(false);
+      document.dispatchEvent(
+        new MouseEvent("pointerup", { bubbles: true, cancelable: true })
+      );
+      ui.removeToggleButton();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("a second finger cannot move or end an active hold-to-2x", () => {
+    jest.useFakeTimers();
+    try {
+      document.body.innerHTML = REAL_MOBILE_DOM;
+      const player = document.querySelector(".html5-video-player");
+      const video = player.querySelector("video");
+      const ui = new YouTubePlayerUi({
+        getSetting: () => ({ hideSubtitleButton: false, hold2xNoDim: true }),
+        getMenuProps: () => ({}),
+        getVideoEl: () => video,
+      });
+      ui.injectToggleButton(player);
+      const pointer = (target, type, id, x = 100, y = 100) => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+        });
+        Object.defineProperty(event, "pointerId", { value: id });
+        target.dispatchEvent(event);
+      };
+      const overlay = document.getElementById("player-control-overlay");
+      const prehide = () =>
+        document.documentElement.classList.contains("kiss-yt-hold-prehide");
+      const hold2x = () =>
+        document.documentElement.classList.contains("kiss-yt-hold-2x");
+
+      pointer(overlay, "pointerdown", 11);
+      jest.advanceTimersByTime(320);
+      expect(prehide()).toBe(true);
+      // 第二根手指按下、移动、抬起都不应取消或结束第一根手指的长按
+      pointer(overlay, "pointerdown", 22);
+      pointer(document, "pointermove", 22, 320, 320);
+      pointer(document, "pointerup", 22);
+      expect(prehide()).toBe(true);
+
+      video.playbackRate = 2;
+      video.dispatchEvent(new Event("ratechange"));
+      expect(hold2x()).toBe(true);
+      pointer(document, "pointerup", 22);
+      expect(hold2x()).toBe(true);
+      pointer(document, "pointerup", 11);
+      expect(hold2x()).toBe(false);
+      expect(document.querySelector(".kiss-yt-hold-2x-badge")).toBeNull();
+      ui.removeToggleButton();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("touch events follow the starting touch identifier and ignore other fingers", () => {
+    jest.useFakeTimers();
+    try {
+      document.body.innerHTML = REAL_MOBILE_DOM;
+      const player = document.querySelector(".html5-video-player");
+      const video = player.querySelector("video");
+      const ui = new YouTubePlayerUi({
+        getSetting: () => ({ hideSubtitleButton: false, hold2xNoDim: true }),
+        getMenuProps: () => ({}),
+        getVideoEl: () => video,
+      });
+      ui.injectToggleButton(player);
+      const overlay = document.getElementById("player-control-overlay");
+      const touch = (identifier, x = 100, y = 100) => ({
+        identifier,
+        clientX: x,
+        clientY: y,
+      });
+      const fire = (target, type, touches, changed) => {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "touches", { value: touches });
+        Object.defineProperty(event, "changedTouches", {
+          value: changed || touches,
+        });
+        target.dispatchEvent(event);
+      };
+      const prehide = () =>
+        document.documentElement.classList.contains("kiss-yt-hold-prehide");
+      const hold2x = () =>
+        document.documentElement.classList.contains("kiss-yt-hold-2x");
+
+      fire(overlay, "touchstart", [touch(11)], [touch(11)]);
+      jest.advanceTimersByTime(320);
+      expect(prehide()).toBe(true);
+      // 第二根手指的 touchstart/move/end 都不影响第一根手指
+      fire(overlay, "touchstart", [touch(11), touch(22)], [touch(22)]);
+      fire(
+        document,
+        "touchmove",
+        [touch(11), touch(22, 320, 320)],
+        [touch(22, 320, 320)]
+      );
+      fire(document, "touchend", [touch(11)], [touch(22)]);
+      expect(prehide()).toBe(true);
+      video.playbackRate = 2;
+      video.dispatchEvent(new Event("ratechange"));
+      expect(hold2x()).toBe(true);
+      fire(document, "touchend", [], [touch(11)]);
+      expect(hold2x()).toBe(false);
+      ui.removeToggleButton();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("hiding the toggle button does not stop hold-to-2x", () => {
+    jest.useFakeTimers();
+    try {
+      document.body.innerHTML = REAL_MOBILE_DOM;
+      const player = document.querySelector(".html5-video-player");
+      const video = player.querySelector("video");
+      const overlay = document.getElementById("player-control-overlay");
+      const makeUi = (hideSubtitleButton) =>
+        new YouTubePlayerUi({
+          getSetting: () => ({ hideSubtitleButton, hold2xNoDim: true }),
+          getMenuProps: () => ({}),
+          getVideoEl: () => video,
+        });
+      const press = () => {
+        video.playbackRate = 1;
+        overlay.dispatchEvent(
+          new MouseEvent("pointerdown", {
+            bubbles: true,
+            cancelable: true,
+            clientX: 100,
+            clientY: 100,
+          })
+        );
+        video.playbackRate = 2;
+        video.dispatchEvent(new Event("ratechange"));
+      };
+      const release = () =>
+        document.dispatchEvent(
+          new MouseEvent("pointerup", { bubbles: true, cancelable: true })
+        );
+      const hold2x = () =>
+        document.documentElement.classList.contains("kiss-yt-hold-2x");
+
+      // 已显示按钮 -> 仅隐藏按钮：长按功能应继续存在
+      let ui = makeUi(false);
+      ui.injectToggleButton(player);
+      expect(document.querySelector(".kiss-subtitle-button")).not.toBeNull();
+      ui.removeToggleButton({ keepHold: true });
+      expect(document.querySelector(".kiss-subtitle-button")).toBeNull();
+      expect(
+        document.documentElement.classList.contains("kiss-yt-no-dim")
+      ).toBe(true);
+      press();
+      expect(hold2x()).toBe(true);
+      release();
+      expect(hold2x()).toBe(false);
+      ui.removeToggleButton();
+
+      // 从开始就隐藏按钮：也不能因此不挂长按监听
+      ui = makeUi(true);
+      ui.injectToggleButton(player);
+      expect(document.querySelector(".kiss-subtitle-button")).toBeNull();
+      expect(
+        document.documentElement.classList.contains("kiss-yt-no-dim")
+      ).toBe(true);
+      press();
+      expect(hold2x()).toBe(true);
+      release();
+      expect(hold2x()).toBe(false);
+      ui.removeToggleButton();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("hold2xNoDim is off by default when the setting is missing", () => {
+    document.body.innerHTML = REAL_MOBILE_DOM;
+    const player = document.querySelector(".html5-video-player");
+    const video = player.querySelector("video");
+    // 旧存档/缺省未设置该键时按默认关闭处理，不挂常驻去压暗类
+    const ui = new YouTubePlayerUi({
+      getSetting: () => ({ hideSubtitleButton: false }),
+      getMenuProps: () => ({}),
+      getVideoEl: () => video,
+    });
+    ui.injectToggleButton(player);
+    expect(document.documentElement.classList.contains("kiss-yt-no-dim")).toBe(
+      false
+    );
+    const overlay = document.getElementById("player-control-overlay");
+    overlay.dispatchEvent(
+      new Event("pointerdown", { bubbles: true, cancelable: true })
+    );
+    video.playbackRate = 2;
+    video.dispatchEvent(new Event("ratechange"));
+    expect(document.documentElement.classList.contains("kiss-yt-hold-2x")).toBe(
+      false
+    );
+    expect(document.querySelector(".kiss-yt-hold-2x-badge")).toBeNull();
+    document.dispatchEvent(new Event("pointerup", { bubbles: true }));
+    ui.removeToggleButton();
+  });
+
   test("injects KISS button overlay on mobile player and hides native captions", () => {
     document.body.innerHTML = `
       <ytm-watch><div id="player">
@@ -458,14 +989,14 @@ describe("desktop Shorts UI", () => {
     }));
   });
 
-  test("keeps the original 36px floating button", () => {
+  test("keeps the original 36px floating button and never applies mobile no-dim", () => {
     document.body.innerHTML = `
       <ytd-reel-video-renderer is-active>
         <div id="shorts-player" class="html5-video-player"><video></video></div>
       </ytd-reel-video-renderer>`;
     const player = document.querySelector(".html5-video-player");
     const ui = new YouTubePlayerUi({
-      getSetting: () => ({}),
+      getSetting: () => ({ hold2xNoDim: true }),
       getMenuProps: () => ({}),
       getVideoEl: () => player.querySelector("video"),
     });
@@ -478,12 +1009,50 @@ describe("desktop Shorts UI", () => {
     expect(controls.style.right).toBe("12px");
     expect(controls.style.height).toBe("36px");
     expect(controls.style.zIndex).toBe("60");
-    // 桌面 Shorts 不应套用手机端的 40px 按钮
+    // 桌面 Shorts 不应套用手机端的 40px 按钮和常驻去压暗
     expect(controls.querySelector(".kiss-subtitle-button").style.width).toBe(
       ""
     );
+    expect(document.documentElement.classList.contains("kiss-yt-no-dim")).toBe(
+      false
+    );
+    expect(document.getElementById("kiss-youtube-hold-2x-style")).toBeNull();
     ui.removeToggleButton();
     expect(player.querySelector(".kiss-subtitle-button")).toBeNull();
+  });
+
+  test("does not attach mobile hold or no-dim when the button is hidden", () => {
+    document.body.innerHTML = `
+      <ytd-reel-video-renderer is-active>
+        <div id="shorts-player" class="html5-video-player"><video></video></div>
+      </ytd-reel-video-renderer>`;
+    const player = document.querySelector(".html5-video-player");
+    const video = player.querySelector("video");
+    const ui = new YouTubePlayerUi({
+      getSetting: () => ({ hideSubtitleButton: true, hold2xNoDim: true }),
+      getMenuProps: () => ({}),
+      getVideoEl: () => video,
+    });
+    ui.injectToggleButton(player);
+    expect(player.querySelector(".kiss-subtitle-button")).toBeNull();
+    expect(document.documentElement.classList.contains("kiss-yt-no-dim")).toBe(
+      false
+    );
+    expect(document.getElementById("kiss-youtube-hold-2x-style")).toBeNull();
+    player.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 100,
+        clientY: 100,
+      })
+    );
+    video.playbackRate = 2;
+    video.dispatchEvent(new Event("ratechange"));
+    expect(document.documentElement.classList.contains("kiss-yt-hold-2x")).toBe(
+      false
+    );
+    ui.removeToggleButton();
   });
 
   test("reuses the detached floating button instead of leaking the old menu", () => {
@@ -493,7 +1062,7 @@ describe("desktop Shorts UI", () => {
       </ytd-reel-video-renderer>`;
     const player = document.querySelector(".html5-video-player");
     const ui = new YouTubePlayerUi({
-      getSetting: () => ({}),
+      getSetting: () => ({ hold2xNoDim: true }),
       getMenuProps: () => ({}),
       getVideoEl: () => player.querySelector("video"),
     });
