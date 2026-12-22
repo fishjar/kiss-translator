@@ -496,11 +496,11 @@ test("scopes the resolved Material 3 palette to its root", () => {
   expect(
     getComputedStyle(container.querySelector('[aria-label="default icon"]'))
       .color
-  ).toBe("rgb(165, 184, 197)");
+  ).toBe("rgb(49, 153, 221)");
   expect(
     getComputedStyle(container.querySelector('[aria-label="primary icon"]'))
       .color
-  ).toBe("rgb(165, 184, 197)");
+  ).toBe("rgb(49, 153, 221)");
 
   act(() => root.unmount());
   container.remove();
@@ -841,7 +841,7 @@ describe("lucide builtin icon contracts", () => {
     // 任意合法 6 位 Hex 透传（normalize 后按色相映射）。
     expect(resolveIconColor("  #90B2BA  ", "light")).toBe("#3b6872");
     expect(resolveIconColor("#ABC", "dark")).toBe(defaultDark.icon);
-    expect(resolveIconColor(undefined, "light")).toBe("#3b5c72");
+    expect(resolveIconColor(undefined, "light")).toBe("#3199dd");
     expect(resolveIconColor("nope", "dark")).toBe(defaultDark.icon);
   });
 

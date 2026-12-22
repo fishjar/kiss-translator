@@ -96,13 +96,14 @@ export const M3_BRAND_COLORS = {
 export const ICON_RING_S = 23.3;
 export const ICON_RING_L = 64.7;
 
-// Sampled from the toolbar icons (logo16/32.png) and the in-app Logo.
-// Snap once to the soft ring so all three levels share the same stored hue.
-const KISS_BLUE = encodeIconColor(hexToHsl("#209cee").h, ICON_RING_S);
+// 取自工具栏图标和应用内 Logo。沿用原有色环编码，兼容已保存的简约蓝。
+const KISS_BLUE_LOGO = "#209cee";
+const KISS_BLUE_HSL = hexToHsl(KISS_BLUE_LOGO);
+const KISS_BLUE = encodeIconColor(KISS_BLUE_HSL.h, ICON_RING_S);
+const KISS_BLUE_HUE = hexToHsl(KISS_BLUE).h;
 export const DEFAULT_ICON_COLOR = KISS_BLUE;
 
-// Presets select a hue at the current saturation. The reference hex values
-// describe the original soft palette, independent of the active level.
+// 预设选取当前饱和度档位的色相。参考值分别记录柔和档的色环编码和浅色显示色。
 export const ICON_COLOR_PRESETS = [
   {
     id: "red",
@@ -146,11 +147,11 @@ export const ICON_COLOR_PRESETS = [
   },
   {
     id: "kiss",
-    hue: hexToHsl(KISS_BLUE).h,
+    hue: KISS_BLUE_HUE,
     darkName: "简约蓝",
     lightName: "简约蓝",
     darkHex: KISS_BLUE,
-    lightHex: "#3b5c72",
+    lightHex: "#3199dd",
   },
   {
     id: "blue",
@@ -303,7 +304,16 @@ export function resolveIconColorSettings(value) {
   const level = ICON_SATURATION_LEVELS.find(
     ({ storage }) => encodeIconColor(hue, storage) === hex
   );
-  return { hue, level: level || ICON_SATURATION_LEVELS[0] };
+  // 仅匹配简约蓝三档的存储值，避免把附近的自定义色相也切成固定配色。
+  let fixedColor;
+  if (level && hex === encodeIconColor(KISS_BLUE_HUE, level.storage)) {
+    const { h, s, l } = KISS_BLUE_HSL;
+    fixedColor =
+      level.strength === 1
+        ? KISS_BLUE_LOGO
+        : hslToHex(h, s - 14 * (1 - level.strength), l);
+  }
+  return { hue, level: level || ICON_SATURATION_LEVELS[0], fixedColor };
 }
 
 export function resolveIconHue(value) {
@@ -311,8 +321,8 @@ export function resolveIconHue(value) {
 }
 
 export function resolveIconColor(value, mode = "dark") {
-  const { hue, level } = resolveIconColorSettings(value);
-  return calculateAdaptiveIconColor(hue, mode, level.strength);
+  const { hue, level, fixedColor } = resolveIconColorSettings(value);
+  return fixedColor ?? calculateAdaptiveIconColor(hue, mode, level.strength);
 }
 
 export function calculateAdaptivePrimaryFamily(
@@ -384,14 +394,17 @@ export function calculateAdaptiveAccentFamilies(
 }
 
 export function resolveM3Colors(mode = "light", brand = "blue", iconColor) {
-  const { hue, level } = resolveIconColorSettings(iconColor);
+  const { hue, level, fixedColor } = resolveIconColorSettings(iconColor);
   const family = calculateAdaptivePrimaryFamily(hue, mode, level.strength);
+  const primary = fixedColor ?? family.primary;
   return {
     ...M3_COLORS[mode],
     ...(M3_BRAND_COLORS[brand]?.[mode] || {}),
     ...family,
     ...calculateAdaptiveAccentFamilies(hue, mode, level.strength),
-    icon: family.primary,
+    primary,
+    onPrimary: fixedColor ? M3_COLORS.light.onSurface : family.onPrimary,
+    icon: primary,
   };
 }
 

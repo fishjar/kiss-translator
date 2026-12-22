@@ -85,8 +85,8 @@ describe("useIconAccent", () => {
       root.render(<Probe />);
     });
     const accent = container.querySelector("[data-testid='accent']");
-    expect(accent.getAttribute("data-onprimary")).toBe("#FFFFFF");
-    expect(accent.getAttribute("data-primary")).toMatch(/^#[0-9a-f]{6}$/);
+    expect(accent.getAttribute("data-onprimary")).toBe("#1F1F1F");
+    expect(accent.getAttribute("data-primary")).toBe("#3199dd");
     const hue = Number(accent.getAttribute("data-hue"));
     expect(Number.isFinite(hue)).toBe(true);
     expect(hue).toBeGreaterThanOrEqual(0);

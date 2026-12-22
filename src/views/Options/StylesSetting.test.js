@@ -572,30 +572,48 @@ describe("StylesSetting icon color hue entry", () => {
     delete mockSetting.iconColor;
   });
 
-  test("selects KISS Blue by default and restores it after switching levels", () => {
-    const view = renderStylesSetting();
-    const row = view.container.querySelector(".kt-settings-icon-color");
-    const selected = () =>
-      row.querySelectorAll('.kt-settings-preset-chip[aria-pressed="true"]');
-    try {
-      expect(selected()).toHaveLength(1);
-      expect(selected()[0].textContent).toBe("settings_icon_preset_kiss_light");
-      expect(row.textContent).toContain("204.3°");
-      const levels = row.querySelectorAll('[role="radio"]');
-      for (const index of [1, 2, 0]) {
-        act(() => levels[index].click());
-        view.rerender();
+  test.each(["light", "dark"])(
+    "previews the three KISS Blue shades in %s mode",
+    (mode) => {
+      mockSetting.darkMode = mode;
+      const view = renderStylesSetting();
+      const row = view.container.querySelector(".kt-settings-icon-color");
+      const selected = () =>
+        row.querySelectorAll('.kt-settings-preset-chip[aria-pressed="true"]');
+      try {
         expect(selected()).toHaveLength(1);
         expect(selected()[0].textContent).toBe(
-          "settings_icon_preset_kiss_light"
+          `settings_icon_preset_kiss_${mode}`
         );
-        expect(row.textContent).toContain("204.3°");
+        expect(row.textContent).toContain("#3199DD · 204.3°");
+        const levels = row.querySelectorAll('[role="radio"]');
+        for (const [index, hex, swatch] of [
+          [1, "#289AE6", "rgb(40, 154, 230)"],
+          [2, "#209CEE", "rgb(32, 156, 238)"],
+          [0, "#3199DD", "rgb(49, 153, 221)"],
+        ]) {
+          act(() => levels[index].click());
+          view.rerender();
+          expect(selected()).toHaveLength(1);
+          expect(selected()[0].textContent).toBe(
+            `settings_icon_preset_kiss_${mode}`
+          );
+          expect(row.textContent).toContain(`${hex} · 204.3°`);
+          expect(selected()[0].firstElementChild.style.backgroundColor).toBe(
+            swatch
+          );
+        }
+        expect(mockSetting.iconColor).toBe(DEFAULT_ICON_COLOR);
+        mockSetting.darkMode = mode === "light" ? "dark" : "light";
+        view.rerender();
+        expect(row.textContent).toContain("#3199DD · 204.3°");
+        expect(mockSetting.iconColor).toBe(DEFAULT_ICON_COLOR);
+      } finally {
+        mockSetting.darkMode = "auto";
+        view.cleanup();
       }
-      expect(mockSetting.iconColor).toBe(DEFAULT_ICON_COLOR);
-    } finally {
-      view.cleanup();
     }
-  });
+  );
 
   test("derives the slider hue from setting.iconColor via the shared resolver", () => {
     mockSetting.iconColor = "#ba9090";
