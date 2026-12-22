@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import FavBtn from "./FavBtn";
+import FavBtn, { AutoFavWord } from "./FavBtn";
 import { useFavWords } from "../../hooks/FavWords";
 import { useSetting } from "../../hooks/Setting";
 import { EVENT_FAVORITE_WORD_CHANGE } from "../../config";
@@ -184,4 +184,111 @@ describe("FavBtn", () => {
       document.removeEventListener(EVENT_FAVORITE_WORD_CHANGE, handleChange);
     }
   );
+
+  test("skips automatic collection when autoCollect is false while keeping manual toggle", async () => {
+    const toggleFav = jest.fn().mockResolvedValue({ value: { library: {} } });
+    const mergeWords = jest.fn();
+    const source = {
+      sentence: "The library is open.",
+      url: "https://example.com/article",
+    };
+    useFavWords.mockReturnValue({ favWords: {}, toggleFav, mergeWords });
+    useSetting.mockReturnValue({
+      context: "tranbox",
+      setting: { tranboxSetting: { autoFavWord: true } },
+    });
+    const container = document.createElement("div");
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <FavBtn
+          word="library"
+          title="collect"
+          source={source}
+          autoCollect={false}
+        />
+      );
+    });
+
+    expect(mergeWords).not.toHaveBeenCalled();
+
+    await act(async () => container.querySelector("button").click());
+    expect(toggleFav).toHaveBeenCalledWith("library", null, "", "", [], source);
+
+    act(() => root.unmount());
+  });
+});
+
+describe("AutoFavWord", () => {
+  test("collects words automatically with source in tranbox when autoFavWord is enabled", async () => {
+    const mergeWords = jest.fn().mockResolvedValue({ value: { library: {} } });
+    const handleChange = jest.fn();
+    const source = {
+      sentence: "The library is open.",
+      url: "https://example.com/article",
+    };
+    document.addEventListener(EVENT_FAVORITE_WORD_CHANGE, handleChange);
+    useFavWords.mockReturnValue({ favWords: {}, mergeWords, isLoading: false });
+    useSetting.mockReturnValue({
+      context: "tranbox",
+      setting: { tranboxSetting: { autoFavWord: true } },
+    });
+    const container = document.createElement("div");
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<AutoFavWord word="library" source={source} />);
+    });
+
+    expect(mergeWords).toHaveBeenCalledWith(["library"], { source });
+    expect(handleChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail: { word: "library", isFavorite: true },
+      })
+    );
+
+    // 同一词被手动取消收藏后不会立即再次自动收藏，切换新词后才继续自动收藏
+    mergeWords.mockClear();
+    useFavWords.mockReturnValue({ favWords: {}, mergeWords, isLoading: false });
+    await act(async () => {
+      root.render(<AutoFavWord word="library" source={source} />);
+    });
+    expect(mergeWords).not.toHaveBeenCalled();
+
+    mergeWords.mockResolvedValueOnce({ value: { archive: {} } });
+    await act(async () => {
+      root.render(<AutoFavWord word="archive" source={source} />);
+    });
+    expect(mergeWords).toHaveBeenCalledWith(["archive"], { source });
+
+    act(() => root.unmount());
+    document.removeEventListener(EVENT_FAVORITE_WORD_CHANGE, handleChange);
+  });
+
+  test("does not subscribe to favWords when disabled or outside tranbox", async () => {
+    useFavWords.mockClear();
+    useSetting.mockReturnValue({
+      context: "popup",
+      setting: { tranboxSetting: { autoFavWord: true } },
+    });
+    const container = document.createElement("div");
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<AutoFavWord word="library" />);
+    });
+    expect(useFavWords).not.toHaveBeenCalled();
+
+    useSetting.mockReturnValue({
+      context: "tranbox",
+      setting: { tranboxSetting: { autoFavWord: false } },
+    });
+    await act(async () => {
+      root.render(<AutoFavWord word="library" />);
+    });
+    expect(useFavWords).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+  });
 });
