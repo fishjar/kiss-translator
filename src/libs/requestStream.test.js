@@ -1,4 +1,5 @@
 let mockIsGm = false;
+let mockIsExt = false;
 const { TextDecoder: UtilTextDecoder } = require("util");
 const originalTextDecoder = global.TextDecoder || UtilTextDecoder;
 
@@ -9,7 +10,9 @@ jest.mock("webextension-polyfill", () => ({
 }));
 
 jest.mock("./client", () => ({
-  isExt: false,
+  get isExt() {
+    return mockIsExt;
+  },
   get isGm() {
     return mockIsGm;
   },
@@ -332,5 +335,56 @@ describe("requestStream in userscript", () => {
     requestDetails.onload({});
 
     await expect(first).rejects.toThrow("GM stream response is not readable.");
+  });
+});
+
+describe("requestStream via extension port", () => {
+  const browser = require("webextension-polyfill");
+
+  beforeEach(() => {
+    mockIsExt = true;
+    mockIsGm = false;
+    browser.runtime.connect.mockReset();
+  });
+
+  afterEach(() => {
+    mockIsExt = false;
+    jest.restoreAllMocks();
+  });
+
+  test("preserves error.name forwarded from background stream port", async () => {
+    let messageHandler = null;
+    const port = {
+      onMessage: {
+        addListener: jest.fn((fn) => {
+          messageHandler = fn;
+        }),
+      },
+      onDisconnect: {
+        addListener: jest.fn(),
+      },
+      postMessage: jest.fn(),
+      disconnect: jest.fn(),
+    };
+    browser.runtime.connect.mockReturnValue(port);
+
+    const iterator = requestStream("https://example.test/stream", {}, {});
+    const pending = iterator.next();
+    const expectation = expect(pending).rejects.toMatchObject({
+      name: "AbortError",
+      message: "The operation was aborted.",
+    });
+    for (let i = 0; i < 5 && !messageHandler; i += 1) {
+      await Promise.resolve();
+    }
+    expect(typeof messageHandler).toBe("function");
+
+    messageHandler({
+      type: "error",
+      error: "The operation was aborted.",
+      name: "AbortError",
+    });
+
+    await expectation;
   });
 });

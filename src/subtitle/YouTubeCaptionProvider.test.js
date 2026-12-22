@@ -193,6 +193,8 @@ jest.mock("./youtubeSubtitleProcessing.js", () => ({
   getFromLang: (code) => code || "en",
   isAsrCaptionTrack: jest.requireActual("./youtubeSubtitleProcessing.js")
     .isAsrCaptionTrack,
+  splitEventsIntoChunks: jest.requireActual("./youtubeSubtitleProcessing.js")
+    .splitEventsIntoChunks,
   prepareTimedTextEvents: jest.fn(),
 }));
 
@@ -2230,6 +2232,143 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(sentTranscript).toContain(middleMarker);
     expect(sentTranscript).toContain(tailMarker);
     expect(sentTranscript).toContain("\n...\n");
+  });
+
+  test("does not mark AI caption cache complete when any chunk fell back to rule-based segmentation", async () => {
+    let persistedEntry = null;
+    captionSegmentationSignature.mockResolvedValue("seg-sig-ai");
+    captionTranslationSignature.mockResolvedValue("trans-sig-1");
+    captionCacheRequest.mockImplementation(async (action, payload) => {
+      if (action === "lookup") {
+        return persistedEntry
+          ? { entry: persistedEntry, generation: 0 }
+          : { entry: null, generation: 0 };
+      }
+      if (action === "put") {
+        persistedEntry = payload.entry;
+      }
+      return true;
+    });
+    eventsToSubtitles.mockImplementationOnce(async ({ onChunkComplete }) => {
+      const fallbackCues = [
+        { start: 0, end: 1000, text: "hello", translation: "" },
+      ];
+      onChunkComplete?.({
+        subtitles: fallbackCues,
+        progressed: 100,
+        start: 0,
+        end: 1000,
+        isFallback: true,
+      });
+      return [fallbackCues, 100, null];
+    });
+
+    create({
+      segSlug: apiA.apiSlug,
+      apiSetting: apiA,
+      transApis: [apiA],
+    });
+    await flushPromises();
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 1100));
+    await flushPromises();
+
+    expect(persistedEntry?.bilingual?.complete).toBe(false);
+
+    // 重新打开视频后，由于缓存未标记 complete，应重新执行 eventsToSubtitles 而非永久复用规则断句缓存。
+    mockProviders.splice(0).forEach((p) => p.destroy());
+    eventsToSubtitles.mockImplementationOnce(async ({ onChunkComplete }) => {
+      const aiCues = [
+        { start: 0, end: 1000, text: "hello", translation: "你好" },
+      ];
+      onChunkComplete?.({
+        subtitles: aiCues,
+        progressed: 100,
+        start: 0,
+        end: 1000,
+        isFallback: false,
+      });
+      return [aiCues, 100, null];
+    });
+
+    create({
+      segSlug: apiA.apiSlug,
+      apiSetting: apiA,
+      transApis: [apiA],
+    });
+    await flushPromises();
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 1100));
+    await flushPromises();
+
+    expect(eventsToSubtitles).toHaveBeenCalledTimes(2);
+    expect(persistedEntry?.bilingual?.complete).toBe(true);
+  });
+
+  test("keeps cached bilingual.complete false on silent partial tail fallback via real eventsToSubtitles", async () => {
+    const actualSegmentation = jest.requireActual("./youtubeAiSegmentation");
+    let persistedEntry = null;
+    captionSegmentationSignature.mockResolvedValue("seg-sig-ai");
+    captionTranslationSignature.mockResolvedValue("trans-sig-1");
+    captionCacheRequest.mockImplementation(async (action, payload) => {
+      if (action === "lookup") {
+        return persistedEntry
+          ? { entry: persistedEntry, generation: 0 }
+          : { entry: null, generation: 0 };
+      }
+      if (action === "put") {
+        persistedEntry = payload.entry;
+      }
+      return true;
+    });
+    prepareTimedTextEvents.mockReturnValue({
+      events: [
+        { tStartMs: 0, dDurationMs: 1000, segs: [{ utf8: "hello" }] },
+        { tStartMs: 1000, dDurationMs: 1000, segs: [{ utf8: "world" }] },
+      ],
+      flatEvents: [
+        { start: 0, end: 1000, text: "hello" },
+        { start: 1000, end: 2000, text: "world" },
+      ],
+    });
+    apiSubtitle
+      .mockResolvedValueOnce([
+        {
+          start: 0,
+          end: 1000,
+          text: "hello",
+          translation: "你好",
+          _si: 0,
+          _ei: 0,
+        },
+      ])
+      .mockRejectedValueOnce(new Error("Request timed out"));
+    eventsToSubtitles.mockImplementationOnce((params) =>
+      actualSegmentation.eventsToSubtitles({
+        ...params,
+        formatSubtitles: (evs) => evs.map((e) => ({ ...e, translation: "" })),
+      })
+    );
+
+    create({
+      segSlug: apiA.apiSlug,
+      apiSetting: apiA,
+      transApis: [apiA],
+    });
+    await flushPromises();
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 1100));
+    await flushPromises();
+
+    expect(apiSubtitle).toHaveBeenCalledTimes(2);
+    expect(persistedEntry?.bilingual?.complete).toBe(false);
+    const fallbackNotifications =
+      mockUiInstances
+        .at(-1)
+        ?.showNotification.mock.calls.filter(([msg]) =>
+          /ai_segmentation_.*_fallback/.test(String(msg))
+        ) || [];
+    expect(fallbackNotifications).toHaveLength(0);
   });
 
   test("auto-swaps to toLang2 when caption language matches toLang", async () => {
