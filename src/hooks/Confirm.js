@@ -102,8 +102,17 @@ export function ConfirmProvider({ children }) {
               </DialogContentText>
             </DialogContent>
             <DialogActions>
-              <Button onClick={handleClose}>{dialogConfig.cancelText}</Button>
-              <Button onClick={handleConfirm} color="primary" autoFocus>
+              <Button
+                onClick={handleClose}
+                autoFocus={dialogConfig.focusCancel}
+              >
+                {dialogConfig.cancelText}
+              </Button>
+              <Button
+                onClick={handleConfirm}
+                color="primary"
+                autoFocus={!dialogConfig.focusCancel}
+              >
                 {dialogConfig.confirmText}
               </Button>
             </DialogActions>

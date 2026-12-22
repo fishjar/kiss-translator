@@ -429,7 +429,7 @@ describe("settings storage migration", () => {
       expect(
         migrated.find((rule) => rule.pattern === "*").ignoreSelector
       ).toContain("[translate='no']");
-      if (rules) expect(migrated.slice(1)).toEqual(rules);
+      expect(migrated.slice(1)).toEqual(rules ?? []);
       expect(readStoredJson(STOKEY_RULES_IGNORE_MIGRATED)).toBe(true);
     }
   );
@@ -613,16 +613,13 @@ describe("settings storage migration", () => {
             },
           },
         });
-        if (persist) {
-          expect(setItem).toHaveBeenCalled();
-          setItem.mockClear();
-          await runDataMigration();
-          expect(setItem).not.toHaveBeenCalled();
-          expect(readStoredJson(STOKEY_SETTING)).toEqual(setting);
-        } else {
-          expect(setItem).not.toHaveBeenCalled();
-          expect(window.localStorage.getItem(STOKEY_SETTING)).toBe(serialized);
-        }
+        expect(setItem.mock.calls.length > 0).toBe(persist);
+        setItem.mockClear();
+        if (persist) await runDataMigration();
+        expect(setItem).not.toHaveBeenCalled();
+        expect(window.localStorage.getItem(STOKEY_SETTING)).toBe(
+          persist ? JSON.stringify(setting) : serialized
+        );
       } finally {
         setItem.mockRestore();
       }
@@ -900,11 +897,10 @@ describe("settings storage migration", () => {
           "modelRef",
           "device",
         ].forEach((field) => {
-          if (Object.prototype.hasOwnProperty.call(savedApi, field)) {
-            expect(loadedApi).toHaveProperty(field, savedApi[field]);
-          } else {
-            expect(loadedApi).not.toHaveProperty(field);
-          }
+          expect(Object.hasOwn(loadedApi, field)).toBe(
+            Object.hasOwn(savedApi, field)
+          );
+          expect(loadedApi[field]).toEqual(savedApi[field]);
         });
       });
       expect(readStoredJson(STOKEY_SETTING)).toEqual(storedSetting);

@@ -389,8 +389,21 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
     ["merge", "replace"].includes(mode) &&
       groups.every((group) => backupGroups(data).includes(group))
   );
+  await applyOverviewGroups(data, groups, mode);
+}
+
+export function resetOverviewSettings() {
+  return applyOverviewGroups(
+    { setting: DEFAULT_SETTING, fab: DEFAULT_FAB, disabledSubRules: {} },
+    ["setting"],
+    "reset"
+  );
+}
+
+async function applyOverviewGroups(data, groups, mode) {
   await waitForGroups(groups);
   const merge = mode === "merge";
+  const reset = mode === "reset";
   const changed = [];
   // Commit all groups and their local edit timestamps together. The backup
   // cannot choose storage keys, sync destinations or other clients' revisions.
@@ -398,9 +411,16 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
     if (groups.includes("setting")) {
       const current = await readSyncValue(tx, STOKEY_SETTING);
       check(getSettingVersion(current) <= CURRENT_SETTINGS_VERSION);
-      const setting = merge
-        ? mergeSettings(current, data.setting, omittedCredentials(data))
-        : data.setting;
+      let setting = data.setting;
+      if (merge) {
+        setting = mergeSettings(current, setting, omittedCredentials(data));
+      } else if (reset) {
+        // Keep the language most recently saved, including edits from another tab.
+        setting = {
+          ...setting,
+          uiLang: current.uiLang || DEFAULT_SETTING.uiLang,
+        };
+      }
       const normalized = normalizeStoredSetting(setting);
       if (!isSameStorageValue(current, normalized)) {
         const receipt = await tx.saveEdit(STOKEY_SETTING, normalized);
@@ -453,15 +473,24 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
       }
     }
     if (changed.length) {
-      // 显式恢复且尚未首次同步的类别需标记 pendingUpload，避免首次自动同步将 updateAt 置 0 后被云端旧副本覆盖
+      // Imports take precedence on first sync. A local-only reset must still
+      // allow a later first sync to download an existing cloud configuration.
       return tx.updateSyncState((current) => {
         const nextMeta = { ...current.syncMeta };
         let updated = false;
         for (const type of changed) {
           const syncKey = SYNC_DATA_KEYS[type];
           const meta = nextMeta[syncKey];
-          if (meta && !meta.syncAt && !meta.pendingUpload) {
-            nextMeta[syncKey] = { ...meta, pendingUpload: true };
+          if (!meta || meta.syncAt) continue;
+          // 仅在已配置同步凭据且数据集在同步范围内时，重置才标记为待上传；
+          // 未配置同步时的本地重置不标记 pendingUpload，以便后续首次同步仍可拉取云端配置。
+          const syncConfigured = Boolean(
+            current?.syncKey && current?.syncEncryptKey
+          );
+          const pendingUpload =
+            !reset || (syncConfigured && canSyncDataset(current, syncKey));
+          if (!!meta.pendingUpload !== pendingUpload) {
+            nextMeta[syncKey] = { ...meta, pendingUpload };
             updated = true;
           }
         }
@@ -472,11 +501,13 @@ export async function restoreOverviewBackup(data, groups, mode = "merge") {
   // Storage notifications refresh subscribers, but only controller edits
   // normally schedule uploads. Queue these edits after the entire commit.
   if (sync?.syncKey && sync.syncEncryptKey) {
-    scheduleDataSync(
-      changed.filter((type) => canSyncDataset(sync, SYNC_DATA_KEYS[type], true))
+    const selected = changed.filter((type) =>
+      canSyncDataset(sync, SYNC_DATA_KEYS[type], true)
     );
+    if (selected.length) scheduleDataSync(selected);
   }
   if (changed.includes("terminology")) {
     globalThis.window?.dispatchEvent(new Event("kiss-terminology-changed"));
   }
+  return changed;
 }

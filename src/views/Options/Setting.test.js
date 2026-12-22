@@ -2,23 +2,30 @@
 // Direct React DOM fixtures require act and explicit DOM queries.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import Settings, {
+import SettingsPage, {
   AutoTranslateClipboardSetting,
   ExtCommands,
 } from "./Setting";
 import UploadButton from "./UploadButton";
 import {
+  DEFAULT_SETTING,
+  MSG_CONTEXT_MENUS,
+  MSG_UPDATE_CSP,
   OPT_TRANS_GEMINI,
   STOKEY_FAB,
+  STOKEY_RULES,
   STOKEY_SETTING,
   STOKEY_WORDS,
 } from "../../config";
+import { sendBgMsg } from "../../libs/msg";
+import * as overviewBackup from "../../libs/overviewBackup";
 import { storage } from "../../libs/storage";
 import { downloadBlobFile } from "../../libs/utils";
 import { browser } from "../../libs/browser";
 import { I18N } from "../../config/i18n";
 import { logger } from "../../libs/log";
 import { useAlert } from "../../hooks/Alert";
+import { ConfirmProvider } from "../../hooks/Confirm";
 import { useSetting } from "../../hooks/Setting";
 import { useFab } from "../../hooks/Fab";
 import { useShortcut } from "../../hooks/Shortcut";
@@ -115,6 +122,14 @@ async function renderCommands() {
   });
 
   return { container, root };
+}
+
+function Settings() {
+  return (
+    <ConfirmProvider>
+      <SettingsPage />
+    </ConfirmProvider>
+  );
 }
 
 async function renderSettings() {
@@ -243,6 +258,7 @@ describe("Settings cache feedback", () => {
 
 describe("Settings backup dialogs", () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     mockIsExt = false;
     useShortcut.mockReturnValue({ shortcut: [], setShortcut: jest.fn() });
     localStorage.clear();
@@ -253,10 +269,9 @@ describe("Settings backup dialogs", () => {
       updateSetting: jest.fn(),
     });
     useFab.mockReturnValue({ fab: {}, updateFab: jest.fn() });
-    UploadButton.mockClear();
-    downloadBlobFile.mockClear();
   });
   afterEach(() => {
+    jest.restoreAllMocks();
     mockIsExt = true;
     localStorage.clear();
   });
@@ -270,6 +285,102 @@ describe("Settings backup dialogs", () => {
     act(async () =>
       UploadButton.mock.calls.at(-1)[0].handleImport(text, "backup.json")
     );
+
+  test("focuses cancel and writes only after confirming a reset", async () => {
+    const saved = {
+      ...DEFAULT_SETTING,
+      uiLang: "zh",
+      darkMode: "dark",
+      transApis: [{ apiSlug: "my-service", apiType: OPT_TRANS_GEMINI }],
+    };
+    const rules = [{ pattern: "*", apiSlug: "my-service" }];
+    await storage.setObj(STOKEY_RULES, rules);
+    await storage.setObj(STOKEY_SETTING, saved);
+    const { root, container } = await renderSettings();
+    try {
+      const reset = action("settings_reset", container);
+      await act(async () => reset.click());
+      expect(modal().textContent).toContain("settings_reset_message");
+      expect(document.activeElement).toBe(action("cancel_action"));
+      await act(async () => action("cancel_action").click());
+      expect(await storage.getObj(STOKEY_SETTING)).toEqual(saved);
+      expect(alert.success).not.toHaveBeenCalled();
+
+      await act(async () => reset.click());
+      await act(async () => action("settings_reset").click());
+      expect(await storage.getObj(STOKEY_SETTING)).toMatchObject({
+        uiLang: "zh",
+        darkMode: DEFAULT_SETTING.darkMode,
+        transApis: DEFAULT_SETTING.transApis,
+      });
+      expect(await storage.getObj(STOKEY_RULES)).toEqual(rules);
+      expect(alert.success).toHaveBeenCalledWith("settings_reset_success");
+      expect(sendBgMsg).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("locks backup actions until reset commits and refreshes browser registrations", async () => {
+    mockIsExt = true;
+    let finish;
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    jest
+      .spyOn(overviewBackup, "resetOverviewSettings")
+      .mockReturnValue(pending);
+    const { root, container } = await renderSettings();
+    try {
+      const reset = action("settings_reset", container);
+      await act(async () => reset.click());
+      await act(async () => action("settings_reset").click());
+      expect(reset.disabled).toBe(true);
+      expect(action("backup_export", container).disabled).toBe(true);
+      expect(UploadButton.mock.calls.at(-1)[0].disabled).toBe(true);
+      expect(sendBgMsg).not.toHaveBeenCalled();
+      await act(async () => finish(["setting"]));
+      expect(sendBgMsg).toHaveBeenCalledWith(
+        MSG_CONTEXT_MENUS,
+        DEFAULT_SETTING.contextMenuType
+      );
+      expect(sendBgMsg).toHaveBeenCalledWith(MSG_UPDATE_CSP, {
+        csplist: DEFAULT_SETTING.csplist,
+      });
+      expect(reset.disabled).toBe(false);
+      expect(alert.success).toHaveBeenCalledWith("settings_reset_success");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("distinguishes a failed reset from a failed background refresh", async () => {
+    mockIsExt = true;
+    jest
+      .spyOn(overviewBackup, "resetOverviewSettings")
+      .mockRejectedValueOnce(new Error("quota"))
+      .mockResolvedValueOnce(["setting"]);
+    const { root, container } = await renderSettings();
+    try {
+      const reset = action("settings_reset", container);
+      await act(async () => reset.click());
+      await act(async () => action("settings_reset").click());
+      expect(alert.error).toHaveBeenCalledWith("settings_reset_failed");
+      expect(sendBgMsg).not.toHaveBeenCalled();
+      expect(reset.disabled).toBe(false);
+
+      sendBgMsg.mockRejectedValueOnce(new Error("disconnected"));
+      await act(async () => reset.click());
+      await act(async () => action("settings_reset").click());
+      expect(alert.warning).toHaveBeenCalledWith(
+        "settings_reset_refresh_failed"
+      );
+      expect(alert.error).toHaveBeenCalledTimes(1);
+      expect(alert.success).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
 
   test("previews a versionless file and migrates the legacy API only after confirmation", async () => {
     const imported = {
