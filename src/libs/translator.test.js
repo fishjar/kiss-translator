@@ -5255,6 +5255,22 @@ describe("Translator rule styles", () => {
       }
     });
 
+    test("translates visible content when only <html> carries translate=no", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Visible content.</p><section translate="no"><p>Blocked content.</p></section></main>';
+      document.documentElement.setAttribute("translate", "no");
+      try {
+        createTranslator({
+          ignoreSelector: "[translate='no']:not(html):not(body)",
+        });
+        await flushAsync();
+        expect(apiTranslate).toHaveBeenCalledTimes(1);
+        expect(apiTranslate.mock.calls[0][0].text).toBe("Visible content.");
+      } finally {
+        document.documentElement.removeAttribute("translate");
+      }
+    });
+
     test.each([
       {},
       { autoScan: "false", selector: "p" },

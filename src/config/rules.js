@@ -59,8 +59,10 @@ export const OPT_HIGHLIGHT_WORDS_ALL = [
 export const DEFAULT_SELECTOR =
   "h1, h2, h3, h4, h5, h6, li, p, dd, blockquote, figcaption, label, legend";
 // 可由站点规则增删的默认忽略项；插件自身界面与非正文内容另行固定排除。
+// [translate='no'] 排除 <html>/<body>：站点常在根节点写死该属性，
+// 若命中根节点，body 的 closest() 判定会让整页扫描直接返回。
 export const DEFAULT_IGNORE_SELECTOR =
-  "button, footer, pre, mark, nav, svg, img[src*='.svg'], address, select, option, .notranslate, [translate='no'], .MathJax_Display, .katex-display, mjx-container[display='true']";
+  "button, footer, pre, mark, nav, svg, img[src*='.svg'], address, select, option, .notranslate, [translate='no']:not(html):not(body), .MathJax_Display, .katex-display, mjx-container[display='true']";
 // 默认保留原样、不破坏内部结构的特殊行内元素选择器（如行内代码、公式等）
 // 不使用 a:has(code)，避免把包含行内 code 的整条链接标题（如 GitHub Issue 列表）整段跳过翻译
 export const DEFAULT_KEEP_SELECTOR = `code, cite, math, .math, .MathJax, .katex, mjx-container`;
