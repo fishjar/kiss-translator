@@ -48,10 +48,15 @@ export function captionCacheBackend(
       new URL(sender.url).pathname === "/options.html";
     if (!options) {
       const source = new URL(sender?.url || "about:blank");
+      // 桌面版与手机版 YouTube 共用字幕缓存（同一视频同一字幕轨）。
+      const youtubeOrigins = [
+        "https://www.youtube.com",
+        "https://m.youtube.com",
+      ];
       if (
         sender?.id !== browser.runtime.id ||
         sender.frameId !== 0 ||
-        source.origin !== "https://www.youtube.com"
+        !youtubeOrigins.includes(source.origin)
       )
         throw new Error("CACHE_FORBIDDEN");
       if (!["lookup", "put"].includes(action))
@@ -60,7 +65,7 @@ export function captionCacheBackend(
       const tab = await browser.tabs.get(sender.tab.id);
       if (
         !/^[\w-]{11}$/.test(id || "") ||
-        new URL(tab.url).origin !== "https://www.youtube.com" ||
+        !youtubeOrigins.includes(new URL(tab.url).origin) ||
         youtubeVideoId(tab.url) !== id
       )
         throw new Error("STALE_VIDEO");
