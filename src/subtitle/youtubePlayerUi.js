@@ -18,7 +18,49 @@ export const VIDEO_SELECTOR = "#container video";
 export const CONTROLS_SELECTOR = ".ytp-right-controls";
 export const YT_CAPTION_SELECTOR = "#ytp-caption-window-container";
 export const YT_AD_SELECTOR = ".video-ads";
-export const YT_SUBTITLE_BUTTON_SELECTOR = "button.ytp-subtitles-button";
+// 桌面版 CC 按钮优先；手机版 CC 是 ytm-closed-captioning-button 内的
+// button.ytmClosedCaptioningButtonButton，aria-label 实测为
+// "Subtitles/CC turned off"（不含「字幕/Captions」），故按 class 与
+// Subtitles/CC 字样兜底，找不到时 provider 按无 CC 按钮处理。
+export const YT_SUBTITLE_BUTTON_SELECTOR =
+  'button.ytp-subtitles-button, button.ytmClosedCaptioningButtonButton, button[aria-label*="Subtitles/CC" i], button[aria-label*="字幕"], button[aria-label*="Captions" i]';
+// 手机版顶部控制栏实测结构（m.youtube.com，2025-08 前端）：
+// #player-container-id > #player-control-container > ytm-custom-control >
+// ytm-watch-player-controls > #player-control-overlay >
+// .player-controls-content > player-top-controls > .player-controls-top >
+// player-autonav-toggle / yt-closed-captions-toggle-button /
+// div > button.icon-button.player-settings-icon[aria-label="Playback Settings"]
+// 注意控制栏与 .html5-video-player 是兄弟节点，不在其内部，
+// 定位时必须先上溯到播放器外层容器再向下找。
+export const YT_MOBILE_TOP_BAR_SELECTOR =
+  "player-top-controls .player-controls-top, .player-controls-top";
+const YT_MOBILE_CC_WRAPPER_SELECTOR =
+  "yt-closed-captions-toggle-button, ytm-closed-captioning-button";
+const YT_MOBILE_SETTINGS_SELECTOR =
+  'button.player-settings-icon, button[aria-label*="Playback Settings" i], button[aria-label*="设置"], button[aria-label*="Settings" i]';
+export const YT_HOLD_2X_STYLE_ID = "kiss-youtube-hold-2x-style";
+export const YT_HOLD_2X_CLASS = "kiss-yt-hold-2x";
+// 常驻去压暗类：开关开启期间一直挂在 html 上，把控制层各层的
+// 背景/渐变永久设透明（控件本身保留）。真机反馈松手仍闪压暗，
+// 说明靠松手时序撤隐藏不可靠（fadein 可能松手后才被重新加上、
+// 或压暗不在 overlay 本层）；常驻去掉压暗层后，无论控制层何时
+// 显示都不压暗，松手自然不闪，同 App 式体验。
+export const YT_NO_DIM_CLASS = "kiss-yt-no-dim";
+// 预隐藏类：长按识别前先把控制层藏好，避免 YouTube 先 fadein
+// 显示控制层、我们等 ratechange 才隐藏造成的闪烁（真机反馈）。
+export const YT_HOLD_PREHIDE_CLASS = "kiss-yt-hold-prehide";
+// 按住静止超过该时长即预隐藏：须早于 YouTube 长按倍速的识别
+// 时机（约 500ms 量级），又要晚于正常点按/双击的按下时长，
+// 320ms 是两者之间的折中；点按在阈值前松手不受影响。
+export const YT_HOLD_PREHIDE_MS = 320;
+// 松手后继续隐藏控制层的时长：松手后 YouTube 可能仍是 fadein
+// 显示态、也可能在松手后才重新 fadein 显示再淡出（真机仍闪，
+// 旧版等 fadein 移除的假设不成立）。故松手后固定保持隐藏满
+// 该时长再恢复，覆盖重新显示的窗口；新点按立即取消恢复。
+export const YT_HOLD_RELEASE_MS = 800;
+// 按住期间移动超过该距离视为拖动/滑动手势，取消预隐藏，
+// 避免拖进度条、上下滑推荐时控制层被藏掉。
+const YT_HOLD_MOVE_CANCEL_PX = 12;
 export const YT_CAPTION_STYLE_ID = "kiss-youtube-native-captions-style";
 const YT_PLAYER_CAPTIONS_HIDDEN_ATTR = "data-kiss-native-captions-hidden";
 const YT_CAPTION_HIDDEN_ATTR = "data-kiss-native-caption-hidden";
@@ -75,20 +117,181 @@ export class YouTubePlayerUi {
   #notificationErrorUntil = 0;
   #menuFrame;
   #resizeObserver;
+  // 按钮落点：desktop=桌面控制栏，topbar=手机版顶部控制栏 CC 旁，
+  // overlay=右下角浮动兜底。菜单弹出方向随落点调整。
+  #placement = null;
+  // 长按 2 倍速状态：手机版长按时 YouTube 会把整个控制层
+  // （#player-control-overlay.fadein，含压暗背景、进度条、底部操作）
+  // 一起调出，遮挡画面（真机反馈）。识别到「手指按住期间倍速跳到
+  // 2x」后隐藏该层内容、只留自绘 2x 胶囊标志（同 App），松手恢复。
+  #holdPointer = false;
+  #holdRateBefore = null;
+  #holdPrehide = false;
+  #holdPrehideTimer = null;
+  #holdStartX = null;
+  #holdStartY = null;
+  #hold2xActive = false;
+  #hold2xBadge = null;
+  #holdReleaseTimer = null;
+  #holdVideoEl = null;
+  #holdWatching = false;
+
+  // 手机版 logo 固定 24px 且 display:block，避免 SVG 作为 inline
+  // 元素按文字基线排版时在按钮内偏上/留行高空隙，与 CC 图标
+  // （约 24px 量级）视觉大小一致。桌面版保持原样不回归。
+  #createLogo(isSelected = false) {
+    const logo = createLogoSVG({ isSelected });
+    if (this.#placement !== "desktop") {
+      Object.assign(logo.style, {
+        display: "block",
+        width: "24px",
+        height: "24px",
+        flex: "none",
+      });
+    }
+    return logo;
+  }
 
   closeMenu = () => {
     this.#isMenuShow = false;
+    this.#removeOutsideCloseListeners();
     this.#menuManager?.hide();
     this.#toggleButton?.setAttribute("aria-expanded", "false");
-    this.#toggleButton?.replaceChildren(createLogoSVG());
+    this.#toggleButton?.replaceChildren(this.#createLogo());
     scriptFocus(this.#toggleButton ?? null);
     cancelAnimationFrame(this.#menuFrame);
   };
 
+  // 菜单外点击关闭（真机反馈：原先只能再点一次开关关闭）。
+  // capture 阶段监听 document 的 pointerdown/touchstart：点在菜单宿主
+  // 与开关按钮之外即关闭。开关按钮本身要放行，否则点按钮关闭时
+  // 会先被外点关闭、紧接着 click 又把菜单打开（打架）。
+  // 不 preventDefault/stopPropagation，外点本身的操作照常生效。
+  #onOutsidePointerDown = (event) => {
+    if (!this.#isMenuShow) return;
+    const target = event.target;
+    if (
+      target instanceof Element &&
+      target.closest("#kiss-subtitle-menus, .kiss-subtitle-controls")
+    )
+      return;
+    if (this.#toggleButton?.contains(target)) return;
+    this.closeMenu();
+  };
+
+  #addOutsideCloseListeners() {
+    document.addEventListener("pointerdown", this.#onOutsidePointerDown, {
+      capture: true,
+    });
+    document.addEventListener("touchstart", this.#onOutsidePointerDown, {
+      capture: true,
+      passive: true,
+    });
+  }
+
+  #removeOutsideCloseListeners() {
+    document.removeEventListener("pointerdown", this.#onOutsidePointerDown, {
+      capture: true,
+    });
+    document.removeEventListener("touchstart", this.#onOutsidePointerDown, {
+      capture: true,
+    });
+  }
+
+  // 手机版菜单门户：菜单宿主原本挂在顶部栏按钮容器内，被控制栏的
+  // 层叠上下文困住——z-index 拉满也盖不过播放器中央暂停/下一个图标，
+  // 点击与滑动还会穿透到播放器手势层（真机反馈）。故打开时把宿主
+  // 移到顶层：非全屏挂 document.body，全屏必须挂进全屏元素内部
+  // （全屏顶层只渲染全屏元素子树，挂 body 会看不见）。
+  #portalMenu = () => {
+    const host = document.getElementById("kiss-subtitle-menus");
+    if (!host || this.#placement === "desktop") return host;
+    const fs = document.fullscreenElement;
+    // 全屏元素若是 video 本身，其子节点不渲染，退回 body（此时按钮
+    // 本身也不在全屏画面内，无可挽回）。
+    const parent = fs && fs.tagName !== "VIDEO" ? fs : document.body;
+    if (host.parentElement !== parent) parent.appendChild(host);
+    if (!host.dataset.kissMenuGuard) {
+      host.dataset.kissMenuGuard = "1";
+      // 阻止菜单内点击/滑动冒泡到 YouTube 的 document 级手势处理：
+      // 否则点菜单会先触发播放器、菜单内上滑会误推推荐视频。
+      // 只 stopPropagation 不 preventDefault，菜单自身滚动照常；
+      // React 根监听在宿主本身且注册更早，菜单内交互不受影响。
+      for (const type of [
+        "touchstart",
+        "touchmove",
+        "touchend",
+        "pointerdown",
+        "pointerup",
+        "click",
+        "wheel",
+      ]) {
+        host.addEventListener(type, (event) => event.stopPropagation(), {
+          passive: true,
+        });
+      }
+    }
+    Object.assign(host.style, {
+      position: "fixed",
+      zIndex: "2147483647",
+      pointerEvents: "auto",
+      touchAction: "pan-y",
+      overscrollBehavior: "contain",
+    });
+    return host;
+  };
+
   #fitMenu = () => {
     if (!this.#isMenuShow) return;
-    const menu = document.querySelector("#kiss-subtitle-menus [role=dialog]");
-    const player = this.#getVideoEl()?.closest(".html5-video-player");
+    const host = this.#portalMenu();
+    const menu = host?.querySelector("[role=dialog]");
+    const player = this.#playerEl();
+    if (menu) {
+      menu.style.zIndex = "2147483647";
+      menu.style.pointerEvents = "auto";
+      if (this.#placement !== "desktop") {
+        // 手机版：宿主 fixed 贴按钮下方，菜单本体改为普通流式布局，
+        // 自身可纵向滚动且不把滚动链传给页面/播放器。
+        const vw = window.innerWidth || 360;
+        const vh = window.innerHeight || 640;
+        const width = Math.min(250, vw - 16);
+        const btn = this.#toggleButton?.getBoundingClientRect();
+        const playerRect = player?.getBoundingClientRect();
+        // 控制栏自动隐藏时按钮矩形仍在原位；矩形为零（未布局）时
+        // 退到播放器顶部下方。
+        const anchorBottom =
+          btn?.height > 0 ? btn.bottom : (playerRect?.top ?? 0) + 48;
+        const anchorRight =
+          btn?.width > 0 ? btn.right : (playerRect?.right ?? vw) - 8;
+        const top = Math.min(Math.max(anchorBottom + 8, 8), vh - 68);
+        const left = Math.min(
+          Math.max(anchorRight - width, 8),
+          Math.max(8, vw - width - 8)
+        );
+        Object.assign(host.style, {
+          top: `${top}px`,
+          left: `${left}px`,
+          width: `${width}px`,
+        });
+        Object.assign(menu.style, {
+          position: "relative",
+          left: "auto",
+          right: "auto",
+          top: "auto",
+          bottom: "auto",
+          transform: "none",
+          boxSizing: "border-box",
+          width: `${width}px`,
+          maxWidth: `${vw - 16}px`,
+          maxHeight: `${Math.max(60, vh - top - 8)}px`,
+          overflowY: "auto",
+          touchAction: "pan-y",
+          overscrollBehavior: "contain",
+        });
+        return;
+      }
+      menu.style.touchAction = "manipulation";
+    }
     if (menu && player) {
       const bounds = player.getBoundingClientRect();
       menu.style.maxHeight = `${Math.max(60, bounds.height - 80)}px`;
@@ -117,6 +320,18 @@ export class YouTubePlayerUi {
     this.#getVideoEl = getVideoEl;
   }
 
+  // 播放器容器：桌面版是 .html5-video-player；手机版没有该结构时退到
+  // video 的祖先容器（ytm-player/#player 等），保证菜单/通知有定位基准。
+  #playerEl() {
+    const video = this.#getVideoEl();
+    return (
+      video?.closest(".html5-video-player, ytm-player, #player") ||
+      video?.parentElement?.parentElement ||
+      video?.parentElement ||
+      null
+    );
+  }
+
   /**
    * 更新菜单组件的 props。
    *
@@ -137,13 +352,522 @@ export class YouTubePlayerUi {
    * @param {HTMLElement|null} ytControls YouTube 原生右侧控制栏容器。
    * @returns {void}
    */
-  injectToggleButton(ytControls) {
+  // 手机版定位搜索根：控制栏 #player-control-container 与
+  // .html5-video-player 同在 #player-container-id 下互为兄弟，只在
+  // ytControls（播放器）内部找永远找不到 CC/齿轮——真机回退右下角的
+  // 根因。先上溯外层容器，再退到整个文档兜底。
+  #mobileSearchRoot(ytControls) {
+    // 不能用 closest(多选)：它取最近祖先，会先命中内层 #player 而非
+    // 同时含播放器与控制栏的外层容器。逐级上溯，取第一个含顶部栏
+    // 或 CC 按钮的祖先；都没有时退到最外层已知容器/文档。
+    let fallback = null;
+    for (let node = ytControls; node; node = node.parentElement) {
+      if (node.matches?.("#player-container-id, .player-container, ytm-watch"))
+        fallback ??= node;
+      if (
+        node.querySelector?.(
+          `${YT_MOBILE_TOP_BAR_SELECTOR}, ${YT_MOBILE_CC_WRAPPER_SELECTOR}`
+        )
+      )
+        return node;
+    }
+    return fallback || document;
+  }
+
+  // 锚点元素在顶部栏中的直接子级包装（CC 外层是
+  // yt-closed-captions-toggle-button，齿轮外层是 div），按钮插到该
+  // 包装左侧才与自动播放/CC/齿轮同排，而不是塞进包装内部。
+  #topBarChild(topBar, element) {
+    let node = element;
+    while (node && node.parentElement !== topBar) node = node.parentElement;
+    return node;
+  }
+
+  // 手机版顶部控制栏定位，按可靠性排序：
+  // 1) .player-controls-top 内的 CC 包装左侧；
+  // 2) 同栏设置齿轮包装左侧；3) 自动播放开关右侧；
+  // 4) 顶部栏存在但按钮都不认识时追加到栏尾；
+  // 5) 无顶部栏时按几何位置找播放器右上角按钮簇，插到其最左按钮前。
+  // 都找不到返回 null 走右下角浮动兜底。
+  #mobileTopBarAnchor(ytControls) {
+    const root = this.#mobileSearchRoot(ytControls);
+    const topBar = root.querySelector(YT_MOBILE_TOP_BAR_SELECTOR);
+    if (topBar) {
+      const cc =
+        topBar.querySelector(YT_MOBILE_CC_WRAPPER_SELECTOR) ||
+        topBar.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
+      const ccChild = cc && this.#topBarChild(topBar, cc);
+      if (ccChild) return { parent: topBar, before: ccChild };
+      const gear = topBar.querySelector(YT_MOBILE_SETTINGS_SELECTOR);
+      const gearChild = gear && this.#topBarChild(topBar, gear);
+      if (gearChild) return { parent: topBar, before: gearChild };
+      const autonav = topBar.querySelector(
+        "player-autonav-toggle, button.ytm-autonav-toggle-button-container"
+      );
+      const autonavChild = autonav && this.#topBarChild(topBar, autonav);
+      if (autonavChild)
+        return { parent: topBar, before: autonavChild.nextSibling };
+      return { parent: topBar, before: null };
+    }
+    // 无顶部栏容器时按 CC/齿轮按钮本身定位（DOM 变体兜底）：
+    // 插到 CC 包装（或按钮）左侧，仍与原生按钮同排。
+    const ccBtn = root.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
+    const ccWrap = ccBtn?.closest(YT_MOBILE_CC_WRAPPER_SELECTOR) || ccBtn;
+    if (ccWrap?.parentElement)
+      return { parent: ccWrap.parentElement, before: ccWrap };
+    const gearBtn = root.querySelector(YT_MOBILE_SETTINGS_SELECTOR);
+    if (gearBtn?.parentElement)
+      return { parent: gearBtn.parentElement, before: gearBtn };
+    // 几何兜底：播放器顶部 64px 内、右半区的可见小按钮视为顶部栏按钮簇。
+    const player = this.#playerEl() || ytControls;
+    const bounds = player.getBoundingClientRect?.();
+    if (bounds?.width > 0) {
+      const cluster = [
+        ...root.querySelectorAll("button, [role=button]"),
+      ].filter((el) => {
+        if (el.closest(".kiss-subtitle-controls")) return false;
+        const rect = el.getBoundingClientRect();
+        return (
+          rect.width >= 20 &&
+          rect.width <= 72 &&
+          rect.height >= 20 &&
+          rect.height <= 72 &&
+          rect.top >= bounds.top - 4 &&
+          rect.top <= bounds.top + 64 &&
+          rect.left >= bounds.left + bounds.width / 2
+        );
+      });
+      if (cluster.length) {
+        cluster.sort(
+          (a, b) =>
+            a.getBoundingClientRect().left - b.getBoundingClientRect().left
+        );
+        const first = cluster[0];
+        if (first.parentElement)
+          return { parent: first.parentElement, before: first };
+      }
+    }
+    return null;
+  }
+
+  // 把已创建的按钮容器放到指定落点（顶部栏或右下角浮动），
+  // 迁移/重建后重插共用，避免重复创建菜单挂载。
+  #placeKissControls(kissControls, ytControls, anchor) {
+    if (anchor) {
+      Object.assign(kissControls.style, {
+        position: "relative",
+        bottom: "",
+        right: "",
+        height: "40px",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        // 顶栏比 40px 高时容器若顶对齐，图标中心会比同排
+        // CC/齿轮高一截（真机截图偏上）；alignSelf 居中后
+        // 与原生按钮同中心线。父栏非 flex 时靠 verticalAlign。
+        alignSelf: "center",
+        verticalAlign: "middle",
+        lineHeight: "0",
+        fontSize: "0",
+        margin: "0",
+        flex: "none",
+        zIndex: 2147483647,
+        pointerEvents: "auto",
+      });
+      anchor.parent.insertBefore(kissControls, anchor.before);
+      this.#placement = "topbar";
+    } else {
+      if (getComputedStyle(ytControls).position === "static")
+        ytControls.style.position = "relative";
+      Object.assign(kissControls.style, {
+        position: "absolute",
+        bottom: "48px",
+        right: "12px",
+        height: "40px",
+        display: "",
+        zIndex: 2147483647,
+        pointerEvents: "auto",
+      });
+      ytControls.prepend(kissControls);
+      this.#placement = "overlay";
+    }
+  }
+
+  // 按住起点：只认播放器区域内的触摸，且排除 KISS 按钮/菜单自身，
+  // 避免点菜单时误判。记录按住前的倍速，用于区分长按临时 2x 与
+  // 用户在设置里常设的 2x（常设 2x 时点按调控制栏不受影响）。
+  #onHoldPointerDown = (event) => {
+    // 松手保持隐藏期间用户新点按（想调出控制栏）：立即恢复，
+    // 不能让保持隐藏挡住这次点按的控制栏显示。
+    if (this.#holdReleaseTimer) this.#endHoldRelease();
+    // 开关默认开（大设置「长按倍速不压暗」，用户要求）：旧存档
+    // 缺少该键（undefined）视为开，只有明确存了 false（用户手动
+    // 关）才不生效，默认值变更不覆盖已手动关的用户。
+    if (this.#getSetting().hold2xNoDim === false) return;
+    if (this.#placement === "desktop" || this.#holdPointer) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest(".kiss-subtitle-controls, #kiss-subtitle-menus")) return;
+    const container =
+      document.getElementById("player-container-id") || this.#playerEl();
+    if (!container?.contains(target)) return;
+    this.#holdPointer = true;
+    this.#holdRateBefore = this.#getVideoEl()?.playbackRate ?? null;
+    // 预隐藏只针对视频画面区的长按：按下点落在按钮/进度条/顶部栏/
+    // 底部操作区时不预隐藏，否则拖进度条、按住按钮时控制层会被
+    // 藏掉。常设 2x 同样不预隐藏（点按调控制栏保持原样）。
     if (
-      this.#getSetting().hideSubtitleButton === true ||
-      !ytControls ||
-      ytControls.querySelector(".kiss-subtitle-button")
-    ) {
+      this.#holdRateBefore === null ||
+      this.#holdRateBefore >= 1.9 ||
+      target.closest(
+        'button, a, input, [role="slider"], .player-controls-pb, .player-controls-bottom, .player-controls-top, player-top-controls'
+      )
+    )
       return;
+    const point = event.touches?.[0] || event;
+    this.#holdStartX = point.clientX ?? null;
+    this.#holdStartY = point.clientY ?? null;
+    // 样式提前注入：预隐藏/正式隐藏时只需切 class，不再临时建
+    // style 节点，少一帧样式重算。
+    this.#ensureHoldStyle();
+    clearTimeout(this.#holdPrehideTimer);
+    this.#holdPrehideTimer = setTimeout(() => {
+      this.#holdPrehideTimer = null;
+      // 到点时仍按住且未进 2x：先藏控制层。之后 YouTube 长按
+      // 识别时 fadein 的控制层从一开始就不可见，无闪烁；若最终
+      // 没进倍速（提前松手等），松手时恢复。
+      if (this.#holdPointer && !this.#hold2xActive) this.#setHoldPrehide(true);
+    }, YT_HOLD_PREHIDE_MS);
+  };
+
+  // 按住期间移动：超过阈值视为拖动/滑动，取消预隐藏（已进 2x
+  // 时不取消，YouTube 长按倍速中手指滑动仍保持倍速）。
+  #onHoldPointerMove = (event) => {
+    if (!this.#holdPointer || this.#hold2xActive) return;
+    if (this.#holdStartX === null || this.#holdStartY === null) return;
+    const point = event.touches?.[0] || event;
+    if (point.clientX === undefined || point.clientY === undefined) return;
+    if (
+      Math.hypot(
+        point.clientX - this.#holdStartX,
+        point.clientY - this.#holdStartY
+      ) > YT_HOLD_MOVE_CANCEL_PX
+    ) {
+      clearTimeout(this.#holdPrehideTimer);
+      this.#holdPrehideTimer = null;
+      this.#setHoldPrehide(false);
+    }
+  };
+
+  #onHoldPointerUp = () => {
+    const was2x = this.#hold2xActive;
+    this.#holdPointer = false;
+    this.#holdRateBefore = null;
+    this.#holdStartX = null;
+    this.#holdStartY = null;
+    clearTimeout(this.#holdPrehideTimer);
+    this.#holdPrehideTimer = null;
+    this.#setHold2x(false);
+    // 真进过 2x 才走松手保持隐藏；仅预隐藏（没进倍速）立即恢复，
+    // 否则控制层本要正常显示时会被多藏一截再弹出。倍速先于松手
+    // 恢复时已进入保持隐藏（was2x 为 false），此时 pointerup 不能
+    // 把保持隐藏撤掉，否则压暗正好在松手瞬间露出来闪一下。
+    if (was2x || this.#holdReleaseTimer) this.#beginHoldRelease();
+    else this.#setHoldPrehide(false);
+  };
+
+  // 松手保持隐藏：标志已撤，但控制层继续藏满固定时长再恢复。
+  // 不再以 fadein 是否存在为恢复条件——真机仍闪说明 fadein 可能
+  // 松手后才被重新加上、或压暗层与 fadein 不同步；固定时长覆盖
+  // 重新显示窗口，常驻去压暗再兜底。保持期间新点按立即恢复。
+  #beginHoldRelease() {
+    this.#ensureHoldStyle();
+    this.#setHoldPrehide(true);
+    clearTimeout(this.#holdReleaseTimer);
+    this.#holdReleaseTimer = setTimeout(
+      () => this.#endHoldRelease(),
+      YT_HOLD_RELEASE_MS
+    );
+  }
+
+  #endHoldRelease() {
+    clearTimeout(this.#holdReleaseTimer);
+    this.#holdReleaseTimer = null;
+    this.#setHoldPrehide(false);
+  }
+
+  #setHoldPrehide(active) {
+    if (active === this.#holdPrehide) return;
+    this.#holdPrehide = active;
+    document.documentElement.classList.toggle(YT_HOLD_PREHIDE_CLASS, active);
+  }
+
+  #onRateChange = () => {
+    const rate = this.#getVideoEl()?.playbackRate;
+    if (
+      this.#holdPointer &&
+      rate >= 1.9 &&
+      rate <= 2.1 &&
+      this.#holdRateBefore !== null &&
+      this.#holdRateBefore < 1.9
+    ) {
+      clearTimeout(this.#holdPrehideTimer);
+      this.#holdPrehideTimer = null;
+      this.#setHold2x(true);
+    } else if (this.#hold2xActive && !(rate >= 1.9 && rate <= 2.1)) {
+      // 倍速先于松手恢复（或被其他逻辑改掉）时同步退出标志状态；
+      // 控制层同样走松手保持隐藏，等 fadein 移除再恢复不闪，
+      // 超时兜底保证手指还按着时也不会一直藏着。
+      this.#setHold2x(false);
+      this.#beginHoldRelease();
+    }
+  };
+
+  // 隐藏样式只注入一次；预隐藏与正式 2x 共用同一套选择器，
+  // 两类同时存在时无缝衔接。transition: none 是防闪关键：
+  // YouTube 控制层 fadein 带 opacity 过渡，不关掉的话即使我们
+  // 同帧设 opacity 0，也会看到一截淡出动画（真机闪烁）。
+  // 只改视觉不拆节点：控制层仍是手势层，display/visibility 隐藏
+  // 可能让 YouTube 取消长按倍速；opacity 0 + 背景透明保留触摸
+  // 目标，压暗渐变（overlay 背景/伪元素）与进度条/底部操作
+  // （.player-controls-content 内）一并消失。原生 2x 标志若在
+  // 控制层内也会被隐藏，故另绘胶囊标志替代。
+  // 常驻去压暗同步：开关开时挂类并确保样式在，关时撤类完全
+  // 恢复原生。provider 每秒同步调用 #watchHold2x 时一并同步，
+  // 设置页改开关后最多约 1 秒生效，无需刷新。
+  #syncNoDim() {
+    const enabled = this.#getSetting().hold2xNoDim !== false;
+    if (enabled) this.#ensureHoldStyle();
+    document.documentElement.classList.toggle(YT_NO_DIM_CLASS, enabled);
+    if (!enabled) {
+      this.#endHoldRelease();
+      this.#setHoldPrehide(false);
+      this.#setHold2x(false);
+    }
+  }
+
+  #ensureHoldStyle() {
+    if (document.getElementById(YT_HOLD_2X_STYLE_ID)) return;
+    const scope = `html:is(.${YT_HOLD_2X_CLASS}, .${YT_HOLD_PREHIDE_CLASS})`;
+    const noDim = `html.${YT_NO_DIM_CLASS}`;
+    // 压暗渐变可能挂在控制层任一层级或其伪元素上（公开资料只
+    // 证实 fadein 是可见标记，未给出压暗层位置），常驻规则把
+    // 各层背景一并透明化；只动背景不动 opacity，控件照常显隐，
+    // 亮画面下控件自带阴影/底衬可读性一般足够。
+    const dimLayers = [
+      "#player-control-container",
+      "#player-control-overlay",
+      ".player-controls-content",
+      ".player-controls-top",
+      ".player-controls-bottom",
+      ".player-controls-pb",
+      "ytm-watch-player-controls",
+      "ytm-custom-control",
+      "player-top-controls",
+    ];
+    const noDimRules = dimLayers
+      .flatMap((sel) => [
+        `${noDim} ${sel}`,
+        `${noDim} ${sel}::before`,
+        `${noDim} ${sel}::after`,
+      ])
+      .join(",\n");
+    const style = document.createElement("style");
+    style.id = YT_HOLD_2X_STYLE_ID;
+    style.textContent = `
+${noDimRules} {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+${scope} #player-control-overlay,
+${scope} #player-control-container {
+  background: transparent !important;
+  transition: none !important;
+}
+${scope} #player-control-overlay::before,
+${scope} #player-control-overlay::after {
+  background: transparent !important;
+  opacity: 0 !important;
+  transition: none !important;
+}
+${scope} #player-control-overlay > *,
+${scope} #player-control-container .player-controls-bottom,
+${scope} #player-control-container .player-controls-pb {
+  opacity: 0 !important;
+  transition: none !important;
+}`;
+    document.head.appendChild(style);
+  }
+
+  #setHold2x(active) {
+    if (active === this.#hold2xActive) return;
+    this.#hold2xActive = active;
+    document.documentElement.classList.toggle(YT_HOLD_2X_CLASS, active);
+    if (!active) {
+      this.#hold2xBadge?.remove();
+      this.#hold2xBadge = null;
+      return;
+    }
+    // 先挂正式隐藏类再撤预隐藏类，两类选择器相同，中间无可见帧。
+    this.#setHoldPrehide(false);
+    this.#ensureHoldStyle();
+    const container =
+      document.getElementById("player-container-id") || this.#playerEl();
+    if (!container) return;
+    if (getComputedStyle(container).position === "static")
+      container.style.position = "relative";
+    const badge = document.createElement("div");
+    badge.className = "notranslate kiss-yt-hold-2x-badge";
+    badge.textContent = "2x »";
+    Object.assign(badge.style, {
+      position: "absolute",
+      top: "12px",
+      left: "50%",
+      transform: "translateX(-50%)",
+      zIndex: "2147483647",
+      pointerEvents: "none",
+      background: "rgba(0,0,0,.65)",
+      color: "#fff",
+      padding: "6px 16px",
+      borderRadius: "999px",
+      fontSize: "15px",
+      fontWeight: "600",
+      lineHeight: "1.4",
+      whiteSpace: "nowrap",
+    });
+    container.appendChild(badge);
+    this.#hold2xBadge = badge;
+  }
+
+  // 监听按住/松手与倍速变化；provider 每秒同步会重复调用，
+  // document 监听只装一次，video 元素变化（换视频）时重绑 ratechange。
+  #watchHold2x() {
+    this.#syncNoDim();
+    if (!this.#holdWatching) {
+      this.#holdWatching = true;
+      document.addEventListener("pointerdown", this.#onHoldPointerDown, {
+        capture: true,
+        passive: true,
+      });
+      document.addEventListener("touchstart", this.#onHoldPointerDown, {
+        capture: true,
+        passive: true,
+      });
+      document.addEventListener("pointermove", this.#onHoldPointerMove, {
+        capture: true,
+        passive: true,
+      });
+      document.addEventListener("touchmove", this.#onHoldPointerMove, {
+        capture: true,
+        passive: true,
+      });
+      for (const type of [
+        "pointerup",
+        "pointercancel",
+        "touchend",
+        "touchcancel",
+      ]) {
+        document.addEventListener(type, this.#onHoldPointerUp, {
+          capture: true,
+          passive: true,
+        });
+      }
+    }
+    const video = this.#getVideoEl();
+    if (video && video !== this.#holdVideoEl) {
+      this.#holdVideoEl?.removeEventListener("ratechange", this.#onRateChange);
+      this.#holdVideoEl = video;
+      video.addEventListener("ratechange", this.#onRateChange);
+    }
+  }
+
+  #unwatchHold2x() {
+    if (this.#holdWatching) {
+      this.#holdWatching = false;
+      document.removeEventListener("pointerdown", this.#onHoldPointerDown, {
+        capture: true,
+      });
+      document.removeEventListener("touchstart", this.#onHoldPointerDown, {
+        capture: true,
+      });
+      document.removeEventListener("pointermove", this.#onHoldPointerMove, {
+        capture: true,
+      });
+      document.removeEventListener("touchmove", this.#onHoldPointerMove, {
+        capture: true,
+      });
+      for (const type of [
+        "pointerup",
+        "pointercancel",
+        "touchend",
+        "touchcancel",
+      ]) {
+        document.removeEventListener(type, this.#onHoldPointerUp, {
+          capture: true,
+        });
+      }
+    }
+    this.#holdVideoEl?.removeEventListener("ratechange", this.#onRateChange);
+    this.#holdVideoEl = null;
+    this.#holdPointer = false;
+    this.#holdRateBefore = null;
+    this.#holdStartX = null;
+    this.#holdStartY = null;
+    clearTimeout(this.#holdPrehideTimer);
+    this.#holdPrehideTimer = null;
+    this.#endHoldRelease();
+    this.#setHold2x(false);
+    document.documentElement.classList.remove(YT_NO_DIM_CLASS);
+    document.getElementById(YT_HOLD_2X_STYLE_ID)?.remove();
+  }
+
+  injectToggleButton(ytControls) {
+    if (this.#getSetting().hideSubtitleButton === true || !ytControls) {
+      return;
+    }
+    const desktop = ytControls.matches(CONTROLS_SELECTOR);
+    if (!desktop) this.#watchHold2x();
+    // 已注入按钮可能在顶部栏里（播放器外层），不能只在 ytControls 内找，
+    // 否则每秒同步都会重复创建。优先认本实例持有的按钮节点。
+    const existing =
+      (this.#toggleButton?.isConnected ? this.#toggleButton : null) ||
+      ytControls.querySelector(".kiss-subtitle-button") ||
+      (!desktop
+        ? this.#mobileSearchRoot(ytControls).querySelector(
+            ".kiss-subtitle-button"
+          )
+        : null);
+    if (existing) {
+      if (!desktop) {
+        const kissControls = existing.closest(".kiss-subtitle-controls");
+        const anchor = this.#mobileTopBarAnchor(ytControls);
+        // 浮动落位后顶部栏出现则迁移；顶部栏被播放器重建冲掉按钮
+        // （节点仍连通但不在新顶部栏内）则重新插入同一节点。
+        if (
+          kissControls &&
+          anchor &&
+          kissControls.parentElement !== anchor.parent
+        ) {
+          this.#placeKissControls(kissControls, ytControls, anchor);
+        }
+      }
+      return;
+    }
+    if (!desktop && this.#toggleButton) {
+      // 按钮节点已被播放器重建移除（isConnected=false）：复用原容器
+      // 重新落位，保留菜单挂载与事件，不重复创建。
+      const kissControls = this.#toggleButton.closest(
+        ".kiss-subtitle-controls"
+      );
+      if (kissControls) {
+        this.#placeKissControls(
+          kissControls,
+          ytControls,
+          this.#mobileTopBarAnchor(ytControls)
+        );
+        return;
+      }
     }
 
     const kissControls = document.createElement("div");
@@ -152,24 +876,54 @@ export class YouTubePlayerUi {
       height: "100%",
       position: "relative",
     });
-    if (ytControls.matches(".html5-video-player")) {
-      Object.assign(kissControls.style, {
-        position: "absolute",
-        bottom: "48px",
-        right: "12px",
-        height: "36px",
-        zIndex: 60,
-      });
-    }
+    // 无桌面控制栏时（手机版/Shorts）：优先插到顶部控制栏 CC 左侧同排
+    // （跟随控制栏显隐、不遮字幕）；找不到控制栏才浮右下角兜底。
+    const anchor = desktop ? null : this.#mobileTopBarAnchor(ytControls);
+    if (desktop) this.#placement = "desktop";
 
     const toggleButton = document.createElement("button");
     toggleButton.className = "ytp-button kiss-subtitle-button";
+    if (!desktop) {
+      // 手机触控目标 40px；顶部栏里用半透明底衬与 CC/齿轮同排协调，
+      // 浮动兜底时同样加底衬避免与画面混在一起。
+      Object.assign(toggleButton.style, {
+        width: "40px",
+        height: "40px",
+        // 必须 border-box：否则 40px 内容区 + 两侧 padding
+        // 实际圆圈约 52px，比同排 CC/齿轮大一圈且顶部更高。
+        boxSizing: "border-box",
+        padding: "8px",
+        margin: "0",
+        border: "none",
+        borderRadius: "50%",
+        background: "rgba(0,0,0,.35)",
+        color: "#fff",
+        cursor: "pointer",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        alignSelf: "center",
+        verticalAlign: "middle",
+        lineHeight: "0",
+        fontSize: "0",
+        pointerEvents: "auto",
+        touchAction: "manipulation",
+        WebkitTapHighlightColor: "transparent",
+      });
+    }
+    // 阻止触摸冒泡到播放器整层点击区，否则点按钮/菜单会先触发
+    // 播放器暂停或控制栏显隐，菜单开关表现为点不动。
+    for (const type of ["touchstart", "touchend", "pointerdown", "click"]) {
+      kissControls.addEventListener(type, (event) => event.stopPropagation(), {
+        passive: true,
+      });
+    }
     toggleButton.title = APP_NAME;
     toggleButton.setAttribute("aria-label", APP_NAME);
     toggleButton.setAttribute("aria-haspopup", "dialog");
     toggleButton.setAttribute("aria-expanded", "false");
 
-    toggleButton.appendChild(createLogoSVG());
+    toggleButton.appendChild(this.#createLogo());
     kissControls.appendChild(toggleButton);
 
     // 使用 DomManager 挂载 React 菜单，避免直接把菜单结构散落到 provider 编排层。
@@ -188,10 +942,10 @@ export class YouTubePlayerUi {
     toggleButton.onclick = () => {
       if (!this.#isMenuShow) {
         this.#isMenuShow = true;
-        this.#toggleButton?.replaceChildren(
-          createLogoSVG({ isSelected: true })
-        );
+        this.#toggleButton?.replaceChildren(this.#createLogo(true));
         this.#menuManager.show();
+        this.#addOutsideCloseListeners();
+        this.#fitMenu();
         this.updateMenuProps();
         toggleButton.setAttribute("aria-expanded", "true");
         this.#menuFrame = requestAnimationFrame(() => {
@@ -201,6 +955,8 @@ export class YouTubePlayerUi {
             ) ?? null
           );
           this.#fitMenu();
+          // React 菜单可能晚一帧挂载，补一次定位/层级修正。
+          setTimeout(this.#fitMenu, 50);
         });
       } else {
         this.closeMenu();
@@ -211,11 +967,12 @@ export class YouTubePlayerUi {
     document.addEventListener("fullscreenchange", this.#fitMenu);
     if (typeof ResizeObserver !== "undefined") {
       this.#resizeObserver = new ResizeObserver(this.#fitMenu);
-      const player = this.#getVideoEl()?.closest(".html5-video-player");
+      const player = this.#playerEl();
       if (player) this.#resizeObserver.observe(player);
     }
 
-    ytControls?.prepend(kissControls);
+    if (desktop) ytControls.prepend(kissControls);
+    else this.#placeKissControls(kissControls, ytControls, anchor);
   }
 
   /**
@@ -224,6 +981,7 @@ export class YouTubePlayerUi {
    * @returns {void}
    */
   removeToggleButton() {
+    this.#unwatchHold2x();
     clearTimeout(this.#notificationTimeout);
     this.resetTaskFeedback();
     this.#topContainer?.remove();
@@ -235,6 +993,7 @@ export class YouTubePlayerUi {
     this.#resizeObserver?.disconnect();
     window.removeEventListener("resize", this.#fitMenu);
     document.removeEventListener("fullscreenchange", this.#fitMenu);
+    this.#removeOutsideCloseListeners();
     this.#isMenuShow = false;
     // 仅在本次实例确曾挂载菜单时才销毁并释放焦点模态持有——retain 与
     // #menuManager 创建同址成对；未挂载/重复调用时 manager 为 null，
@@ -257,9 +1016,7 @@ export class YouTubePlayerUi {
    * @returns {void}
    */
   hideYtCaption() {
-    const player = this.#getVideoEl()?.closest(
-      ".html5-video-player, #movie_player"
-    );
+    const player = this.#playerEl();
     const ytCaption =
       player?.querySelector(YT_CAPTION_SELECTOR) ||
       document.querySelector(YT_CAPTION_SELECTOR);
@@ -267,9 +1024,12 @@ export class YouTubePlayerUi {
     if (!document.getElementById(YT_CAPTION_STYLE_ID)) {
       const style = document.createElement("style");
       style.id = YT_CAPTION_STYLE_ID;
+      // 手机版原生字幕窗口类名为 .caption-window，一并隐藏避免与双语浮层重叠；
+      // 本扩展浮层类名 kiss-caption-container 不会被该选择器命中。
       style.textContent = `
 [${YT_PLAYER_CAPTIONS_HIDDEN_ATTR}="true"] #ytp-caption-window-container,
 [${YT_PLAYER_CAPTIONS_HIDDEN_ATTR}="true"] .ytp-caption-window-container,
+[${YT_PLAYER_CAPTIONS_HIDDEN_ATTR}="true"] .caption-window,
 [${YT_CAPTION_HIDDEN_ATTR}="true"] {
   display: none !important;
 }`;
@@ -302,11 +1062,10 @@ export class YouTubePlayerUi {
    * @returns {void}
    */
   createNotificationElement() {
-    const video = this.#getVideoEl();
-    const player =
-      video?.closest(".html5-video-player, #movie_player") ||
-      video?.parentElement?.parentElement;
+    const player = this.#playerEl();
     if (!player) return;
+    if (getComputedStyle(player).position === "static")
+      player.style.position = "relative";
     const container = document.createElement("div");
     container.className = "kiss-player-feedback";
     Object.assign(container.style, {

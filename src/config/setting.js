@@ -234,6 +234,7 @@ export const DEFAULT_SUBTITLE_SETTING = {
   rememberPosition: false, // 是否记住字幕拖动后的相对位置
   positionRatio: 0.05, // 字幕底边相对播放器高度的比例
   aiContextSlug: "-", // 是否为字幕启用智能上下文，以获取更好的代词翻译效果
+  hold2xNoDim: true, // 手机版长按 2 倍速时是否隐藏控制层压暗、只留 2x 标志（默认开，用户要求；已手动关的用户存档为 false，保持关）
   segPromptMode: PROMPT_MODE_FOLLOW_API, // AI 断句提示词来源：接口默认或指定 subtitle prompt
   segPromptSlug: DEFAULT_SUBTITLE_PROMPT_SLUG, // 指定的 subtitle prompt slug，仅在指定提示词模式下生效
   summaryApiSlug: "-", // 视频总结服务 ("-" 表示禁用)

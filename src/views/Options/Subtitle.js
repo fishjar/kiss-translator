@@ -561,6 +561,7 @@ export default function SubtitleSetting() {
     showList = OPT_ENHANCE_MOBILE_OFF,
     skipAd = false,
     aiContextSlug = "-",
+    hold2xNoDim = true,
     segPromptMode = PROMPT_MODE_FOLLOW_API,
     segPromptSlug,
     windowStyle,
@@ -883,6 +884,14 @@ export default function SubtitleSetting() {
                 onChange={(checked) =>
                   updateSubtitle({ autoTranslate: checked })
                 }
+              />
+            </SettingsRow>
+            {/* 手机版长按 2 倍速不压暗：放靠前位置方便找到，默认开 */}
+            <SettingsRow label={i18n("hold_2x_no_dim")}>
+              <SettingsSwitch
+                checked={hold2xNoDim}
+                label={i18n("hold_2x_no_dim")}
+                onChange={(checked) => updateSubtitle({ hold2xNoDim: checked })}
               />
             </SettingsRow>
             <SettingsRow label={i18n("is_bilingual_view")}>

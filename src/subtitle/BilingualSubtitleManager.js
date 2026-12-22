@@ -155,11 +155,16 @@ export class BilingualSubtitleManager {
    * 字幕贴近底部时，控制条弹出需要临时上浮，控制条隐退后回到用户确认的基础位置。
    */
   #observePlayerControlBar() {
-    const player = this.#videoEl.closest(".html5-video-player");
+    // 手机版没有 .html5-video-player/.ytp-left-controls：退到播放器容器，
+    // 控制栏高度按 48px 估算，只做底部定位，不监听桌面版 autohide 类。
+    const player =
+      this.#videoEl.closest(".html5-video-player, ytm-player, #player") ||
+      this.#videoEl.parentElement?.parentElement;
     if (!player) return;
     const controlBar = player.querySelector(".ytp-left-controls");
-    if (!controlBar) return;
-    const controlBarHeight = parseFloat(getComputedStyle(controlBar).height);
+    const controlBarHeight = controlBar
+      ? parseFloat(getComputedStyle(controlBar).height)
+      : 48;
     const rememberPosition = this.#setting.rememberPosition === true;
     const configuredRatio = Number(this.#setting.positionRatio);
     let positionRatio =
@@ -231,7 +236,10 @@ export class BilingualSubtitleManager {
     observer.observe(player, { attributes: true, attributeFilter: ["class"] });
     this.#playerControlBarObserver = observer;
 
-    if (rememberPosition && typeof ResizeObserver === "function") {
+    // 旋转屏幕/进出全屏都会改变播放器尺寸：无论是否记住位置都监听，
+    // 记住位置时按比例还原，否则至少把拖过的位置钳制回画面内，
+    // 避免横屏拖到高处、切回竖屏后字幕跑出可视区。
+    if (typeof ResizeObserver === "function") {
       this.#playerResizeObserver = new ResizeObserver(() => {
         syncPaperElBottom({ force: true });
       });
@@ -252,6 +260,7 @@ export class BilingualSubtitleManager {
       height: "100%",
       left: "0",
       top: "0",
+      zIndex: "55",
       pointerEvents: "none", // 允许穿透，不阻碍原生播放器点击
     });
 
@@ -262,6 +271,9 @@ export class BilingualSubtitleManager {
       position: "absolute",
       width: "80%",
       left: "50%",
+      // 默认贴近底部（原字幕位置）；桌面版随后由控制栏监听按比例修正，
+      // 手机版没有该监听时靠此默认值定位，避免浮层跑到视频顶部。
+      bottom: "48px",
       transform: "translateX(-50%)",
       textAlign: "center",
       containerType: "inline-size",
@@ -279,19 +291,50 @@ export class BilingualSubtitleManager {
     this.#captionWindowEl.style.pointerEvents = "auto";
     this.#captionWindowEl.style.cursor = "grab";
     this.#captionWindowEl.style.opacity = "1";
+    // 触摸拖动时禁止浏览器把手势接管为滚动/缩放，否则 pointermove
+    // 会被取消（pointercancel），手机版表现为字幕拖不动。
+    this.#captionWindowEl.style.touchAction = "none";
 
     this.#paperEl.appendChild(this.#captionWindowEl);
     container.appendChild(this.#paperEl);
 
-    // 寻找到 YouTube 原生的视频包裹容器节点，以将其挂载进去
-    const videoContainer = this.#videoEl.parentElement?.parentElement;
+    // 寻找到 YouTube 原生的视频包裹容器节点，以将其挂载进去。
+    // 桌面版 video 上两级即播放器；手机版结构不同，优先找播放器容器，
+    // 找不到再退回上两级，保证浮层覆盖整个视频区域（含全屏）。
+    const videoContainer =
+      this.#videoEl.closest(".html5-video-player, ytm-player, #player") ||
+      this.#videoEl.parentElement?.parentElement ||
+      this.#videoEl.parentElement;
     if (!videoContainer) {
       logger.child("subtitle").debug("could not find videoContainer");
       return;
     }
 
-    videoContainer.style.position = "relative";
-    videoContainer.appendChild(container);
+    // 手机版真机结构：控制栏 #player-control-container 与播放器
+    // .html5-video-player 在 #player-container-id 下互为兄弟，控制栏
+    // 整层透明手势区盖在播放器之上。浮层若挂在播放器内部，触摸
+    // 永远先被控制栏手势层吃掉，字幕拖不动（真机反馈）。故有此
+    // 兄弟结构时把浮层挂到共同祖先并拉满层级（仍低于菜单宿主），
+    // 容器本身 pointerEvents:none，只有字幕框拦截触摸。
+    // 逐级上溯找同时含播放器与控制栏的共同祖先（真机为
+    // #player-container-id，播放器中间还隔着 #player 一层）。
+    let mountContainer = videoContainer;
+    let controlSibling = null;
+    for (
+      let node = videoContainer.parentElement;
+      node && node !== document.body;
+      node = node.parentElement
+    ) {
+      controlSibling = node.querySelector(":scope > #player-control-container");
+      if (controlSibling) {
+        mountContainer = node;
+        break;
+      }
+    }
+    if (controlSibling) container.style.zIndex = "2147483646";
+    if (getComputedStyle(mountContainer).position === "static")
+      mountContainer.style.position = "relative";
+    mountContainer.appendChild(container);
 
     const isHoverLookupEnabled = this.#isHoverLookupEnabled();
 
@@ -365,15 +408,32 @@ export class BilingualSubtitleManager {
     let initialBottom;
     let dragElementHeight;
     let syncTimeout = null;
+    let activePointerId = null;
+    // 移动阈值：小于此位移视为点击（查词/选词），不算拖动，
+    // 避免轻点字幕就把位置改掉或把点击吞掉。
+    const DRAG_THRESHOLD = 4;
+
+    const eventY = (e) =>
+      e.type.startsWith("touch")
+        ? (e.touches[0]?.clientY ?? e.changedTouches?.[0]?.clientY)
+        : e.clientY;
 
     const stopDragging = () => {
       this.#isDragging = false;
+      activePointerId = null;
       handleElement.style.cursor = "grab";
       document.removeEventListener("mousemove", onDragMove, { capture: true });
       document.removeEventListener("touchmove", onDragMove, { capture: true });
+      document.removeEventListener("pointermove", onDragMove, {
+        capture: true,
+      });
       document.removeEventListener("mouseup", onDragEnd, { capture: true });
       document.removeEventListener("touchend", onDragEnd, { capture: true });
       document.removeEventListener("touchcancel", onDragEnd, { capture: true });
+      document.removeEventListener("pointerup", onDragEnd, { capture: true });
+      document.removeEventListener("pointercancel", onDragEnd, {
+        capture: true,
+      });
       window.removeEventListener("blur", onDragEnd);
       clearTimeout(syncTimeout);
       syncTimeout = null;
@@ -381,15 +441,26 @@ export class BilingualSubtitleManager {
 
     const onDragStart = (e) => {
       // 限制仅允许鼠标左键拖拽
-      if (e.type === "mousedown" && e.button !== 0) return;
+      if (
+        (e.type === "mousedown" || e.pointerType === "mouse") &&
+        e.button !== undefined &&
+        e.button !== 0
+      )
+        return;
+      // 真机上 pointerdown/touchstart/mousedown 会连发，只认第一个，
+      // 否则后到事件会重置起点、拖动跳变。
+      if (this.#isDragging) return;
 
-      e.preventDefault();
+      // 先拦住冒泡，避免点字幕触发播放器暂停/控制栏显隐；
+      // preventDefault 等真正拖动（过阈值）后再做，轻点仍能查词。
+      e.stopPropagation?.();
+      if (e.type === "mousedown") e.preventDefault();
 
       this.#isDragging = true;
       hasDragged = false;
+      activePointerId = e.pointerId ?? null;
       handleElement.style.cursor = "grabbing";
-      // 兼容触屏端拖拽
-      startY = e.type === "touchstart" ? e.touches[0].clientY : e.clientY;
+      startY = eventY(e);
 
       // 记录开始拖动时，字幕框底部与包裹容器底部的绝对间距数值 (bottom)
       initialBottom =
@@ -398,26 +469,45 @@ export class BilingualSubtitleManager {
 
       dragElementHeight = dragElement.offsetHeight;
 
-      // 全局捕获鼠标与触控事件，防止拖拽过快导致指针移出把手时拖拽中断
+      // 全局捕获移动与结束事件，防止拖拽过快导致指针移出把手时中断；
+      // capture 阶段拦截并 stopPropagation，拖动不穿透到播放器手势层
+      // （暂停/上滑推荐）。pointer 事件统一鼠标与触摸，mouse/touch
+      // 保留兼容桌面版与无 pointer 事件的环境。
       document.addEventListener("mousemove", onDragMove, { capture: true });
       document.addEventListener("touchmove", onDragMove, {
+        capture: true,
+        passive: false,
+      });
+      document.addEventListener("pointermove", onDragMove, {
         capture: true,
         passive: false,
       });
       document.addEventListener("mouseup", onDragEnd, { capture: true });
       document.addEventListener("touchend", onDragEnd, { capture: true });
       document.addEventListener("touchcancel", onDragEnd, { capture: true });
+      document.addEventListener("pointerup", onDragEnd, { capture: true });
+      document.addEventListener("pointercancel", onDragEnd, {
+        capture: true,
+      });
       window.addEventListener("blur", onDragEnd);
     };
 
     const onDragMove = (e) => {
       if (!this.#isDragging) return;
+      if (
+        activePointerId !== null &&
+        e.pointerId !== undefined &&
+        e.pointerId !== activePointerId
+      )
+        return;
+
+      const currentY = eventY(e);
+      if (currentY === undefined) return;
+      const deltaY = currentY - startY; // 垂直位移差值
+      if (!hasDragged && Math.abs(deltaY) <= DRAG_THRESHOLD) return;
 
       e.preventDefault();
-
-      const currentY =
-        e.type === "touchmove" ? e.touches[0].clientY : e.clientY;
-      const deltaY = currentY - startY; // 垂直位移差值
+      e.stopPropagation?.();
       let newBottom = initialBottom - deltaY;
 
       // 进行物理视口边界约束计算，防止将字幕框拉出视频范围之外
@@ -434,14 +524,43 @@ export class BilingualSubtitleManager {
 
     const onDragEnd = (e) => {
       if (!this.#isDragging) return;
+      if (
+        activePointerId !== null &&
+        e.pointerId !== undefined &&
+        e.pointerId !== activePointerId
+      )
+        return;
 
-      e.preventDefault();
+      if (hasDragged) {
+        e.preventDefault();
+        e.stopPropagation?.();
+        // 拖完紧随的 click 要吞掉，避免误触发查词/播放器点击。
+        const suppressClick = (clickEvent) => {
+          clickEvent.preventDefault();
+          clickEvent.stopPropagation();
+        };
+        document.addEventListener("click", suppressClick, {
+          capture: true,
+          once: true,
+        });
+        setTimeout(
+          () =>
+            document.removeEventListener("click", suppressClick, {
+              capture: true,
+            }),
+          350
+        );
+      }
 
       // 卸载全局移动监听，避免内存泄漏与事件漂移
       stopDragging();
 
       // A cancelled gesture restores the saved position without persisting the drag.
-      if (e.type === "touchcancel" || e.type === "blur") {
+      if (
+        e.type === "touchcancel" ||
+        e.type === "pointercancel" ||
+        e.type === "blur"
+      ) {
         if (e.type === "blur") this.#captionHovered = false;
         this.#syncPaperPosition?.();
         return;
@@ -463,10 +582,12 @@ export class BilingualSubtitleManager {
     handleElement.addEventListener("touchstart", onDragStart, {
       passive: false,
     });
+    handleElement.addEventListener("pointerdown", onDragStart);
     this.#cleanupDragging = () => {
       stopDragging();
       handleElement.removeEventListener("mousedown", onDragStart);
       handleElement.removeEventListener("touchstart", onDragStart);
+      handleElement.removeEventListener("pointerdown", onDragStart);
     };
   }
 

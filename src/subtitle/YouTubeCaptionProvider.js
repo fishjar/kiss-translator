@@ -26,6 +26,7 @@ import { isSameLang } from "./youtubeCaptionTracks.js";
 import { YoutubeAsrController, youtubeAsrSupported } from "./asr/controller";
 import {
   activeYoutubePlayer,
+  isMobileYoutube,
   youtubeVideoId,
   captionTrackId,
   selectCaptionTrack,
@@ -533,9 +534,12 @@ export class YouTubeCaptionProvider {
       const ads = player.querySelector(YT_AD_SELECTOR);
       if (ads) this.#moAds(ads);
     }
+    // 手机版没有桌面控制栏，KISS 标志直接浮在播放器上（同 Shorts 做法）。
     const controls =
       player.querySelector(CONTROLS_SELECTOR) ||
-      (window.location.pathname.startsWith("/shorts/") ? player : null);
+      (window.location.pathname.startsWith("/shorts/") || isMobileYoutube()
+        ? player
+        : null);
     this.#playerUi.injectToggleButton(controls);
     const cc = player.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
     if (cc !== this.#boundCc) {
@@ -1261,7 +1265,8 @@ export class YouTubeCaptionProvider {
         this.#playerUi.removeToggleButton();
       } else {
         this.#playerUi.injectToggleButton(
-          document.querySelector(CONTROLS_SELECTOR)
+          document.querySelector(CONTROLS_SELECTOR) ||
+            (isMobileYoutube() ? activeYoutubePlayer() : null)
         );
       }
     }
