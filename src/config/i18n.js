@@ -6277,6 +6277,15 @@ export const I18N = {
     tr: `Kaynak Dil Hedef Dil İle Aynı`,
     vi: "Ngôn ngữ nguồn giống ngôn ngữ đích, phụ đề sẽ không được xử lý",
   },
+  subtitle_to_lang2_helper: {
+    zh: `当视频字幕语言与主目标语言相同时，自动切换为此语言`,
+    en: `Automatically switch to this language when the video's caption language matches the primary target language`,
+    zh_TW: `當影片字幕語言與主目標語言相同時，自動切換為此語言`,
+    ja: `動画の字幕言語が主対象言語と同じ場合、自動的にこの言語に切り替えます`,
+    ko: `동영상 자막 언어가 기본 대상 언어와 같을 때 자동으로 이 언어로 전환합니다`,
+    tr: `Videonun altyazı dili birincil hedef dille eşleştiğinde otomatik olarak bu dile geç`,
+    vi: "Tự động chuyển sang ngôn ngữ này khi ngôn ngữ phụ đề video trùng với ngôn ngữ đích chính",
+  },
   plain_text_translate: {
     zh: `纯文本翻译`,
     en: `Plain text translation`,
