@@ -6,7 +6,10 @@ import {
   TERMINOLOGY_INDEX,
 } from "../libs/terminologyStorage";
 import { apiSubtitle, apiSummarizeContext } from "../apis/index.js";
-import { BilingualSubtitleManager } from "./BilingualSubtitleManager.js";
+import {
+  BilingualSubtitleManager,
+  buildHoverTranslationConfig,
+} from "./BilingualSubtitleManager.js";
 import { YouTubeSubtitleList } from "./YouTubeSubtitleList.js";
 import { API_SPE_TYPES } from "../config";
 import { supportsApiCapability } from "../config/serviceSelection";
@@ -2222,6 +2225,7 @@ export class YouTubeCaptionProvider {
           toLang: this.#asrState.translationLanguage || toLang,
         }),
         fromLang: this.#fromLang,
+        getTranslationConfig: () => this.#getHoverTranslationConfig(),
         docInfo: this.#docInfo,
         beforeTranslate: () => this.#ensureCaptionContext(processingVersion),
         onTranslationComplete: (cue) => {
@@ -2249,6 +2253,19 @@ export class YouTubeCaptionProvider {
     this.#managerInstance.start();
 
     this.#playerUi.hideYtCaption();
+  }
+
+  #getHoverTranslationConfig() {
+    // 复用解析后的有效目标语言（包含 toLang2 自动互译结果），避免悬停查词回退到未切换的 toLang。
+    const resolvedToLang = this.#resolveTargetLang();
+    const toLang = this.#asr?.active
+      ? this.#asrState.translationLanguage || resolvedToLang
+      : resolvedToLang;
+    return buildHoverTranslationConfig({
+      ...this.#setting,
+      fromLang: this.#fromLang,
+      toLang,
+    });
   }
 
   #ensureSubtitleList() {
@@ -2289,6 +2306,7 @@ export class YouTubeCaptionProvider {
       ),
       autoFavWord: this.#setting.autoFavWord === true,
       hoverLookupCloseDelay: this.#setting.hoverLookupCloseDelay,
+      getTranslationConfig: () => this.#getHoverTranslationConfig(),
       getSummaryConfig: () => ({
         summaryApiSlug: this.#setting.summaryApiSlug,
         summaryPromptSlug: this.#setting.summaryPromptSlug,
