@@ -13,6 +13,8 @@ import {
   sanitizeSyncInspectError,
 } from "../../libs/syncStatus";
 
+const AUTO_REFRESH_DEBOUNCE_MS = 300;
+
 const CONNECTION_FIELDS = [
   "syncType",
   "syncUrl",
@@ -40,6 +42,20 @@ const hasConnectionChanged = (prev, next) =>
 
 const isAbortError = (error) => error?.name === "AbortError";
 
+const normalizeSyncAt = (value) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : 0;
+
+const pickSyncAtBaseline = (syncMeta = {}, dataTypes = []) => {
+  const baseline = {};
+  for (const type of dataTypes) {
+    const key = SYNC_DATA_KEYS[type];
+    baseline[key] = normalizeSyncAt(syncMeta?.[key]?.syncAt);
+  }
+  return baseline;
+};
+
 /**
  * 同步状态只读检查 Hook。
  * 供 SyncSetting 将汇总条与单项状态无缝融合进「同步范围」卡片。
@@ -63,6 +79,7 @@ export function useSyncStatus({
   const mountedRef = useRef(true);
   const checkingRef = useRef(false);
   const abortControllerRef = useRef(null);
+  const autoRefreshTimerRef = useRef(null);
   const requestSeqRef = useRef(0);
   const prevConnectionRef = useRef(null);
   const initialCheckedRef = useRef(false);
@@ -73,12 +90,20 @@ export function useSyncStatus({
   latestSyncRef.current = sync;
   latestSelectedTypesRef.current = selectedTypes;
 
+  const clearAutoRefreshTimer = useCallback(() => {
+    if (autoRefreshTimerRef.current !== null) {
+      clearTimeout(autoRefreshTimerRef.current);
+      autoRefreshTimerRef.current = null;
+    }
+  }, []);
+
   const cancelInFlight = useCallback(() => {
+    clearAutoRefreshTimer();
     requestSeqRef.current += 1;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     checkingRef.current = false;
-  }, []);
+  }, [clearAutoRefreshTimer]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -105,6 +130,11 @@ export function useSyncStatus({
       cancelInFlight();
       const requestSeq = requestSeqRef.current;
       const controller = new AbortController();
+      // 在请求发出前记录本地 syncAt 基线，确保请求在途期间发生的后台同步也能被捕获。
+      const baselineSyncAtByKey = pickSyncAtBaseline(
+        currentSync.syncMeta,
+        currentTypes
+      );
       abortControllerRef.current = controller;
       checkingRef.current = true;
 
@@ -121,6 +151,7 @@ export function useSyncStatus({
         setRemoteSnapshot({
           ...snapshot,
           checkedTypes: [...currentTypes],
+          baselineSyncAtByKey,
         });
       } catch (error) {
         if (
@@ -257,10 +288,61 @@ export function useSyncStatus({
     [remoteSnapshot, checkedSelectedTypes.length, selectedTypes.length]
   );
 
+  // 已检查项的本地 syncAt 晚于快照基线时，说明后台或其他标签页刚完成同步，旧远端快照已过期。
+  const hasStaleRemoteSnapshot = useMemo(() => {
+    if (
+      !remoteSnapshot ||
+      isConfigChanged ||
+      checkedSelectedTypes.length === 0
+    ) {
+      return false;
+    }
+    const baselineSyncAtByKey = remoteSnapshot.baselineSyncAtByKey || {};
+    return checkedSelectedTypes.some((type) => {
+      const key = SYNC_DATA_KEYS[type];
+      const currentSyncAt = normalizeSyncAt(sync?.syncMeta?.[key]?.syncAt);
+      const baselineSyncAt = normalizeSyncAt(baselineSyncAtByKey[key]);
+      return currentSyncAt > baselineSyncAt;
+    });
+  }, [remoteSnapshot, isConfigChanged, checkedSelectedTypes, sync?.syncMeta]);
+
+  const shouldAutoRefreshStaleSnapshot =
+    hasStaleRemoteSnapshot &&
+    !isSyncLoading &&
+    !isStartupSyncing &&
+    inspectable &&
+    configComplete &&
+    !isConfigChanged &&
+    selectedTypes.length > 0;
+
+  // 后台自动同步或其他标签页同步推进已检查项的 syncAt 后，防抖刷新远端快照，
+  // 避免用新 syncMeta 对比旧 remoteSnapshot 误报“本地较新”。
+  useEffect(() => {
+    if (!shouldAutoRefreshStaleSnapshot) {
+      clearAutoRefreshTimer();
+      return;
+    }
+    if (checkingRef.current) {
+      return;
+    }
+    clearAutoRefreshTimer();
+    autoRefreshTimerRef.current = setTimeout(() => {
+      autoRefreshTimerRef.current = null;
+      void runCheck({ force: true });
+    }, AUTO_REFRESH_DEBOUNCE_MS);
+    return clearAutoRefreshTimer;
+  }, [
+    shouldAutoRefreshStaleSnapshot,
+    sync?.syncMeta,
+    clearAutoRefreshTimer,
+    runCheck,
+  ]);
+
   const evaluated = useMemo(() => {
     if (
       !remoteSnapshot ||
       isConfigChanged ||
+      hasStaleRemoteSnapshot ||
       checkedSelectedTypes.length === 0
     ) {
       return null;
@@ -275,6 +357,7 @@ export function useSyncStatus({
   }, [
     remoteSnapshot,
     isConfigChanged,
+    hasStaleRemoteSnapshot,
     syncType,
     sync?.syncMeta,
     checkedSelectedTypes,
@@ -293,7 +376,7 @@ export function useSyncStatus({
   return {
     inspectable,
     configComplete,
-    checking,
+    checking: checking || shouldAutoRefreshStaleSnapshot,
     isConfigChanged,
     missingCheckedTypes,
     fatalError,

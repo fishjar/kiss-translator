@@ -1092,4 +1092,156 @@ describe("SyncSetting status panel", () => {
     );
     view.unmount();
   });
+
+  test("debounces a remote refresh when background sync advances syncAt without showing stale local-newer", async () => {
+    jest.useFakeTimers();
+    const view = renderSyncSetting(OPT_SYNCTYPE_WEBDAV, "", baseWebdav);
+    try {
+      await act(async () => Promise.resolve());
+      expect(fetchRemoteSyncSnapshots).toHaveBeenCalledTimes(1);
+      expect(view.container.textContent).toContain("sync_status_summary_mixed");
+
+      fetchRemoteSyncSnapshots.mockResolvedValueOnce({
+        checkedAt: 1_700_000_600_000,
+        remoteByKey: {
+          [KV_SETTING_KEY]: { state: "present", updateAt: 1_700_000_500_000 },
+          [KV_RULES_KEY]: { state: "present", updateAt: 1_700_000_500_000 },
+          [KV_WORDS_KEY]: { state: "present", updateAt: 1_700_000_100_000 },
+        },
+      });
+
+      // 模拟后台连续完成 setting 与 rules 的自动同步，推进 syncAt。
+      await act(async () => {
+        mockReceiveSync((current) => ({
+          ...current,
+          syncMeta: {
+            ...current.syncMeta,
+            [KV_SETTING_KEY]: {
+              updateAt: 1_700_000_500_000,
+              syncAt: 1_700_000_500_000,
+            },
+          },
+        }));
+      });
+      await act(async () => {
+        mockReceiveSync((current) => ({
+          ...current,
+          syncMeta: {
+            ...current.syncMeta,
+            [KV_RULES_KEY]: {
+              updateAt: 1_700_000_500_000,
+              syncAt: 1_700_000_500_000,
+            },
+          },
+        }));
+      });
+
+      // 防抖等待窗口内进入检查态，不拿新 syncMeta 对比旧快照误报“本地较新”。
+      expect(view.container.textContent).toContain("sync_status_checking");
+      expect(view.container.textContent).not.toContain(
+        "sync_status_diff_local_newer"
+      );
+      expect(fetchRemoteSyncSnapshots).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        jest.advanceTimersByTime(350);
+      });
+      await act(async () => Promise.resolve());
+
+      expect(fetchRemoteSyncSnapshots).toHaveBeenCalledTimes(2);
+      expect(view.container.textContent).toContain(
+        "sync_status_summary_in_sync"
+      );
+    } finally {
+      view.unmount();
+      jest.useRealTimers();
+    }
+  });
+
+  test("refreshes again when background sync completes while an initial check is in flight", async () => {
+    jest.useFakeTimers();
+    const initialRequest = deferred();
+    fetchRemoteSyncSnapshots.mockReturnValueOnce(initialRequest.promise);
+
+    const view = renderSyncSetting(OPT_SYNCTYPE_WEBDAV, "", baseWebdav);
+    try {
+      await act(async () => Promise.resolve());
+      expect(fetchRemoteSyncSnapshots).toHaveBeenCalledTimes(1);
+
+      // 初始检查尚未返回时，后台同步完成了 setting 上传并推进 syncAt。
+      await act(async () => {
+        mockReceiveSync((current) => ({
+          ...current,
+          syncMeta: {
+            ...current.syncMeta,
+            [KV_SETTING_KEY]: {
+              updateAt: 1_700_000_500_000,
+              syncAt: 1_700_000_500_000,
+            },
+          },
+        }));
+      });
+
+      fetchRemoteSyncSnapshots.mockResolvedValueOnce({
+        checkedAt: 1_700_000_600_000,
+        remoteByKey: {
+          [KV_SETTING_KEY]: { state: "present", updateAt: 1_700_000_500_000 },
+          [KV_RULES_KEY]: { state: "present", updateAt: 1_700_000_100_000 },
+          [KV_WORDS_KEY]: { state: "present", updateAt: 1_700_000_100_000 },
+        },
+      });
+
+      await act(async () => {
+        initialRequest.resolve({
+          checkedAt: 1_700_000_400_000,
+          remoteByKey: {
+            [KV_SETTING_KEY]: { state: "present", updateAt: 1_700_000_100_000 },
+            [KV_RULES_KEY]: { state: "present", updateAt: 1_700_000_100_000 },
+            [KV_WORDS_KEY]: { state: "present", updateAt: 1_700_000_100_000 },
+          },
+        });
+      });
+
+      await act(async () => {
+        jest.advanceTimersByTime(350);
+      });
+      await act(async () => Promise.resolve());
+
+      expect(fetchRemoteSyncSnapshots).toHaveBeenCalledTimes(2);
+      expect(view.container.textContent).toContain(
+        "sync_status_summary_in_sync"
+      );
+    } finally {
+      view.unmount();
+      jest.useRealTimers();
+    }
+  });
+
+  test("shows a single scope-changed hint when replacing all checked items with an unchecked item", async () => {
+    const view = renderSyncSetting(OPT_SYNCTYPE_WEBDAV, "", baseWebdav);
+    await act(async () => Promise.resolve());
+    expect(fetchRemoteSyncSnapshots).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      view.container.querySelector('input[name="sync-terminology"]').click();
+    });
+    await act(async () => {
+      view.container.querySelector('input[name="sync-setting"]').click();
+    });
+    await act(async () => {
+      view.container.querySelector('input[name="sync-rules"]').click();
+    });
+    await act(async () => {
+      view.container.querySelector('input[name="sync-words"]').click();
+    });
+
+    const statusBar = view.container.querySelector(".kt-sync-status");
+    expect(statusBar.textContent).toContain("sync_status_scope_changed");
+    expect(statusBar.textContent).not.toContain("sync_status_not_checked");
+    expect(
+      (statusBar.textContent.match(/sync_status_scope_changed/g) || []).length
+    ).toBe(1);
+    expect(statusBar.querySelectorAll(".MuiAlert-root")).toHaveLength(0);
+    view.unmount();
+  });
 });

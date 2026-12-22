@@ -74,7 +74,13 @@ export function SyncStatusBar({
     if (!configComplete) return i18n("sync_status_incomplete");
     if (selectedCount === 0) return i18n("sync_status_empty_scope");
     if (isConfigChanged) return i18n("sync_status_config_changed");
-    if (!evaluated) return i18n("sync_status_not_checked");
+    if (!evaluated) {
+      return i18n(
+        missingCheckedTypes
+          ? "sync_status_scope_changed"
+          : "sync_status_not_checked"
+      );
+    }
 
     switch (evaluated.summary) {
       case "in_sync":
@@ -166,11 +172,14 @@ export function SyncStatusBar({
         </LoadingButton>
       </Stack>
 
-      {missingCheckedTypes && !checking && !isConfigChanged && (
-        <Alert severity="info" sx={{ mt: 1 }}>
-          {i18n("sync_status_scope_changed")}
-        </Alert>
-      )}
+      {Boolean(evaluated) &&
+        missingCheckedTypes &&
+        !checking &&
+        !isConfigChanged && (
+          <Alert severity="info" sx={{ mt: 1 }}>
+            {i18n("sync_status_scope_changed")}
+          </Alert>
+        )}
 
       {evaluated?.hasClockSkew && (
         <Alert severity="warning" sx={{ mt: 1 }}>

@@ -13,16 +13,6 @@ jest.mock("./s3", () => ({
   putS3Object: jest.fn(),
 }));
 
-jest.mock("./storage", () => ({
-  getSyncWithDefault: jest.fn(),
-  putSync: jest.fn(),
-  updateSyncState: jest.fn(),
-  storage: {
-    withTransaction: jest.fn(),
-    readSyncSnapshot: jest.fn(),
-  },
-}));
-
 import { createClient, getPatcher } from "webdav";
 import {
   KV_RULES_KEY,
@@ -34,12 +24,11 @@ import {
   OPT_SYNCTYPE_WORKER,
 } from "../config";
 import { getS3Object, putS3Object } from "./s3";
-import { getSyncWithDefault, putSync, updateSyncState } from "./storage";
 import { loadWebdav } from "./sync";
 import {
   CLOCK_SKEW_THRESHOLD_MS,
   evaluateSyncStatus,
-  inspectSyncStatus,
+  fetchRemoteSyncSnapshots,
   isInspectConfigComplete,
   isInspectableSyncType,
   parseSyncEnvelopeMetadata,
@@ -255,27 +244,23 @@ describe("evaluateSyncStatus pure state machine", () => {
   });
 });
 
-describe("inspectSyncStatus read-only adapters", () => {
-  test("returns unsupported/incomplete without network calls", async () => {
-    const workerRes = await inspectSyncStatus({
-      syncType: OPT_SYNCTYPE_WORKER,
-      syncUrl: "https://w.example.com",
-      syncKey: "k",
+describe("fetchRemoteSyncSnapshots read-only adapters", () => {
+  const inspect = async (syncConfig, options) => {
+    const snapshot = await fetchRemoteSyncSnapshots(syncConfig, options);
+    return evaluateSyncStatus({
+      syncType: syncConfig.syncType,
+      syncMeta: syncConfig.syncMeta || {},
+      dataTypes: options?.dataTypes,
+      remoteByKey: snapshot.remoteByKey,
+      checkedAt: snapshot.checkedAt,
     });
-    expect(workerRes.state).toBe("unsupported");
+  };
 
-    const gistRes = await inspectSyncStatus({
-      syncType: OPT_SYNCTYPE_GIST,
-      syncKey: "k",
+  test("returns empty remoteByKey without network calls when dataTypes is empty", async () => {
+    const snapshot = await fetchRemoteSyncSnapshots(BASE_WEBDAV_CONFIG, {
+      dataTypes: [],
     });
-    expect(gistRes.state).toBe("unsupported");
-
-    const incompleteRes = await inspectSyncStatus({
-      ...BASE_WEBDAV_CONFIG,
-      syncUser: "",
-    });
-    expect(incompleteRes.state).toBe("incomplete");
-
+    expect(snapshot.remoteByKey).toEqual({});
     expect(createClient).not.toHaveBeenCalled();
     expect(getS3Object).not.toHaveBeenCalled();
   });
@@ -295,14 +280,17 @@ describe("inspectSyncStatus read-only adapters", () => {
     };
     createClient.mockReturnValue(client);
 
-    const res = await inspectSyncStatus({
-      ...BASE_WEBDAV_CONFIG,
-      syncMeta: {
-        [KV_SETTING_KEY]: { updateAt: 200, syncAt: 100 },
-        [KV_RULES_KEY]: { updateAt: 200, syncAt: 100 },
-        [KV_WORDS_KEY]: { updateAt: 200, syncAt: 100 },
+    const res = await inspect(
+      {
+        ...BASE_WEBDAV_CONFIG,
+        syncMeta: {
+          [KV_SETTING_KEY]: { updateAt: 200, syncAt: 100 },
+          [KV_RULES_KEY]: { updateAt: 200, syncAt: 100 },
+          [KV_WORDS_KEY]: { updateAt: 200, syncAt: 100 },
+        },
       },
-    });
+      { dataTypes: ["setting", "rules", "words"] }
+    );
 
     expect(res.summary).toBe("mixed");
     expect(res.items.map((item) => item.status)).toEqual([
@@ -314,8 +302,6 @@ describe("inspectSyncStatus read-only adapters", () => {
     expect(client.exists).not.toHaveBeenCalled();
     expect(client.createDirectory).not.toHaveBeenCalled();
     expect(client.putFileContents).not.toHaveBeenCalled();
-    expect(putSync).not.toHaveBeenCalled();
-    expect(updateSyncState).not.toHaveBeenCalled();
     expect(JSON.stringify(res)).not.toMatch(
       /SECRET_SETTING|SECRET_RULES|SECRET_WORDS|SUPER_SECRET_PASSWORD|SUPER_SECRET_PASSPHRASE/
     );
@@ -333,12 +319,16 @@ describe("inspectSyncStatus read-only adapters", () => {
     };
     createClient.mockReturnValue(client);
 
-    const missingRes = await inspectSyncStatus(BASE_WEBDAV_CONFIG);
+    const missingRes = await inspect(BASE_WEBDAV_CONFIG, {
+      dataTypes: ["setting", "rules", "words"],
+    });
     expect(client.exists).toHaveBeenCalledTimes(1);
     expect(client.exists).toHaveBeenCalledWith("/", {});
     expect(missingRes.summary).toBe("remote_missing");
 
-    const badRootRes = await inspectSyncStatus(BASE_WEBDAV_CONFIG);
+    const badRootRes = await inspect(BASE_WEBDAV_CONFIG, {
+      dataTypes: ["setting", "rules", "words"],
+    });
     expect(client.exists).toHaveBeenCalledTimes(2);
     expect(badRootRes.summary).toBe("error");
     expect(badRootRes.items.every((item) => item.status === "unknown")).toBe(
@@ -355,28 +345,32 @@ describe("inspectSyncStatus read-only adapters", () => {
     };
     createClient.mockReturnValue(client);
 
-    const res = await inspectSyncStatus(BASE_WEBDAV_CONFIG);
+    const res = await inspect(BASE_WEBDAV_CONFIG, {
+      dataTypes: ["setting", "rules", "words"],
+    });
     expect(client.getFileContents).toHaveBeenCalledTimes(1);
     expect(res.summary).toBe("error");
     expect(res.sharedError).toContain("401");
   });
 
   test("S3 reads in parallel, handles NoSuchKey vs 403/500, and never calls putS3Object", async () => {
-    getSyncWithDefault.mockResolvedValue({
-      ...BASE_S3_CONFIG,
-      syncMeta: {
-        [KV_SETTING_KEY]: { updateAt: 200, syncAt: 100 },
-        [KV_RULES_KEY]: { updateAt: 200, syncAt: 100 },
-        [KV_WORDS_KEY]: { updateAt: 200, syncAt: 100 },
-      },
-    });
     getS3Object.mockImplementation(async (_cfg, key) => {
       if (key === KV_SETTING_KEY) return null;
       if (key === KV_RULES_KEY) throw new Error("HTTP 403 Forbidden");
       return makePackage(KV_WORDS_KEY, 250, "SECRET_S3_PAYLOAD");
     });
 
-    const res = await inspectSyncStatus();
+    const res = await inspect(
+      {
+        ...BASE_S3_CONFIG,
+        syncMeta: {
+          [KV_SETTING_KEY]: { updateAt: 200, syncAt: 100 },
+          [KV_RULES_KEY]: { updateAt: 200, syncAt: 100 },
+          [KV_WORDS_KEY]: { updateAt: 200, syncAt: 100 },
+        },
+      },
+      { dataTypes: ["setting", "rules", "words"] }
+    );
     expect(getS3Object).toHaveBeenCalledTimes(3);
     expect(putS3Object).not.toHaveBeenCalled();
     expect(res.summary).toBe("partial_error");
@@ -397,12 +391,14 @@ describe("inspectSyncStatus read-only adapters", () => {
       getFileContents: jest.fn().mockRejectedValue(abortErr),
     });
     await expect(
-      inspectSyncStatus(BASE_WEBDAV_CONFIG, { signal: controller.signal })
+      fetchRemoteSyncSnapshots(BASE_WEBDAV_CONFIG, {
+        signal: controller.signal,
+      })
     ).rejects.toMatchObject({ name: "AbortError" });
 
     getS3Object.mockRejectedValue(abortErr);
     await expect(
-      inspectSyncStatus(BASE_S3_CONFIG, { signal: controller.signal })
+      fetchRemoteSyncSnapshots(BASE_S3_CONFIG, { signal: controller.signal })
     ).rejects.toMatchObject({ name: "AbortError" });
   });
 });

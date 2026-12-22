@@ -8,7 +8,6 @@
 import { APP_LCNAME, OPT_SYNCTYPE_S3, OPT_SYNCTYPE_WEBDAV } from "../config";
 import { scrub } from "./diagnostics/privacy";
 import { getS3Object } from "./s3";
-import { getSyncWithDefault } from "./storage";
 import { ensureWebdavRequestPatched, loadWebdav } from "./sync";
 import { parseSyncValueEnvelope } from "./syncCrypto";
 import { getSyncDataTypes, SYNC_DATA_KEYS, SYNC_DATA_TYPES } from "./syncScope";
@@ -487,76 +486,4 @@ export const fetchRemoteSyncSnapshots = async (
         });
 
   return { checkedAt: Date.now(), remoteByKey };
-};
-
-/**
- * 同步状态只读检查总入口。
- * 不传 syncConfig 时从持久化配置读取；不改变任何本地数据、元数据或远端对象。
- *
- * @param {Object} [syncConfigInput]
- * @param {Object} [options]
- * @param {Array<string>} [options.dataTypes]
- * @param {AbortSignal} [options.signal]
- * @param {number} [options.now]
- * @returns {Promise<Object>}
- */
-export const inspectSyncStatus = async (
-  syncConfigInput,
-  { dataTypes, signal, now } = {}
-) => {
-  const syncConfig = syncConfigInput || (await getSyncWithDefault());
-  const syncType = syncConfig?.syncType;
-
-  if (!isInspectableSyncType(syncType)) {
-    return {
-      state: "unsupported",
-      syncType,
-      checkedAt: 0,
-      summary: "unsupported",
-      firstSyncPreferred: false,
-      hasClockSkew: false,
-      items: [],
-    };
-  }
-
-  if (!isInspectConfigComplete(syncConfig)) {
-    return {
-      state: "incomplete",
-      syncType,
-      checkedAt: 0,
-      summary: "incomplete",
-      firstSyncPreferred: false,
-      hasClockSkew: false,
-      items: [],
-    };
-  }
-
-  const resolvedTypes = resolveDataTypes(dataTypes, syncConfig);
-  if (resolvedTypes.length === 0) {
-    return evaluateSyncStatus({
-      syncType,
-      syncMeta: syncConfig.syncMeta || {},
-      dataTypes: [],
-      remoteByKey: {},
-      checkedAt: Date.now(),
-      now,
-    });
-  }
-
-  const { checkedAt, remoteByKey } = await fetchRemoteSyncSnapshots(
-    syncConfig,
-    {
-      dataTypes: resolvedTypes,
-      signal,
-    }
-  );
-
-  return evaluateSyncStatus({
-    syncType,
-    syncMeta: syncConfig.syncMeta || {},
-    dataTypes: resolvedTypes,
-    remoteByKey,
-    checkedAt,
-    now,
-  });
 };
