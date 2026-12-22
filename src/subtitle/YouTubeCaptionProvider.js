@@ -2256,9 +2256,11 @@ export class YouTubeCaptionProvider {
   }
 
   #getHoverTranslationConfig() {
+    // 复用解析后的有效目标语言（包含 toLang2 自动互译结果），避免悬停查词回退到未切换的 toLang。
+    const resolvedToLang = this.#resolveTargetLang();
     const toLang = this.#asr?.active
-      ? this.#asrState.translationLanguage || this.#setting.toLang
-      : this.#setting.toLang;
+      ? this.#asrState.translationLanguage || resolvedToLang
+      : resolvedToLang;
     return buildHoverTranslationConfig({
       ...this.#setting,
       fromLang: this.#fromLang,

@@ -201,6 +201,7 @@ jest.mock("./youtubeAiSegmentation.js", () => ({
 }));
 
 jest.mock("./BilingualSubtitleManager.js", () => ({
+  buildHoverTranslationConfig: (config) => ({ ...config }),
   BilingualSubtitleManager: class {
     constructor({ formattedSubtitles, setting }) {
       this.formattedSubtitles = formattedSubtitles;
@@ -2234,7 +2235,10 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
   test("auto-swaps to toLang2 when caption language matches toLang", async () => {
     const prev = mockIsSameLang.getMockImplementation();
     mockIsSameLang.mockImplementation((a, b) => {
-      const norm = (v) => String(v || "").toLowerCase().split("-")[0];
+      const norm = (v) =>
+        String(v || "")
+          .toLowerCase()
+          .split("-")[0];
       return norm(a) === norm(b);
     });
     try {
@@ -2264,6 +2268,8 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
 
       const listOptions = YouTubeSubtitleList.mock.calls.at(-1)[2];
       expect(listOptions.getSummaryConfig().to).toBe("es");
+      expect(listOptions.getTranslationConfig().toLang).toBe("es");
+      expect(mockManagers[0].setting.getTranslationConfig().toLang).toBe("es");
 
       const putCall = captionCacheRequest.mock.calls.find(
         ([action, payload]) => action === "put" && payload?.entry?.bilingual
@@ -2278,11 +2284,17 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
 
   test.each([
     ["toLang2 is empty", { toLang: "en", toLang2: "" }],
-    ["toLang2 also matches caption language", { toLang: "en", toLang2: "en-US" }],
+    [
+      "toLang2 also matches caption language",
+      { toLang: "en", toLang2: "en-US" },
+    ],
   ])("skips same-lang subtitles when %s", async (_case, overrides) => {
     const prev = mockIsSameLang.getMockImplementation();
     mockIsSameLang.mockImplementation((a, b) => {
-      const norm = (v) => String(v || "").toLowerCase().split("-")[0];
+      const norm = (v) =>
+        String(v || "")
+          .toLowerCase()
+          .split("-")[0];
       return norm(a) === norm(b);
     });
     try {
@@ -2302,7 +2314,10 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
   test("keeps toLang when caption language is auto even if toLang2 is set", async () => {
     const prev = mockIsSameLang.getMockImplementation();
     mockIsSameLang.mockImplementation((a, b) => {
-      const norm = (v) => String(v || "").toLowerCase().split("-")[0];
+      const norm = (v) =>
+        String(v || "")
+          .toLowerCase()
+          .split("-")[0];
       return norm(a) === norm(b);
     });
     try {
