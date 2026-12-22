@@ -89,6 +89,8 @@ describe("Translator built-in editor ignore selectors", () => {
         <div class="CodeMirror" id="cm5"><div>x = 1 + 2</div></div>
         <div contenteditable="" id="editable-empty">editable snippet</div>
         <div contenteditable="plaintext-only" id="editable-plain">plain snippet</div>
+        <div contenteditable="TRUE" id="editable-upper">upper true snippet</div>
+        <div contenteditable="PlainText-Only" id="editable-mixed">mixed plain snippet</div>
       </main>
     `;
 
@@ -126,6 +128,8 @@ describe("Translator built-in editor ignore selectors", () => {
       "cm5",
       "editable-empty",
       "editable-plain",
+      "editable-upper",
+      "editable-mixed",
     ]) {
       expect(
         document
