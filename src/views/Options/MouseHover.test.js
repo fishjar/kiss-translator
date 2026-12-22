@@ -64,6 +64,9 @@ describe("MouseHover settings", () => {
       const direction = view.container.querySelector(
         '[aria-label="touch_direction"]'
       );
+      expect(
+        modes.classList.contains("kt-settings-segmented--touch-mode")
+      ).toBe(true);
       expect(modes.querySelector('[aria-checked="true"]').value).toBe(
         touchMode || "off"
       );
