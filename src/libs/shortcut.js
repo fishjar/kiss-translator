@@ -1,17 +1,23 @@
 import { isSameSet } from "./utils";
 
+// 修饰键：松开 Meta 时仍需保留，其抬起由各自的 keyup 事件负责
+const MODIFIER_KEY = /^(Meta|Control|Alt|Shift)(Left|Right)$/;
+
 /**
  * 键盘快捷键状态监听器。
  * 跟踪当前页面上按下并保持的所有物理按键，支持高精度组合键状态监听。
  * @param {(pressedKeys: Set<string>, event: KeyboardEvent) => void} onKeyDown - 任意物理键按下（非重复）时的回调
  * @param {(pressedKeys: Set<string>, event: KeyboardEvent) => void} onKeyUp - 任意物理键松开时的回调
  * @param {EventTarget} target - 事件监听的目标 DOM 节点，默认为 window
+ * @param {object} [options] - 可选配置
+ * @param {(remainingKeys: Set<string>) => void} [options.onResync] - 松开 Meta 后清理残留非修饰键时的回调，参数为仍按住的按键集合
  * @returns {() => void} - 用于注销事件监听和清空内存状态的清理函数
  */
 export const shortcutListener = (
   onKeyDown = () => {},
   onKeyUp = () => {},
-  target = window
+  target = window,
+  { onResync } = {}
 ) => {
   const pressedKeys = new Set(); // 用于缓存当前所有正被按下的按键 (e.code)
 
@@ -21,7 +27,9 @@ export const shortcutListener = (
       return;
     }
 
-    // 屏蔽操作系统级别的 keydown 自动连续重复触发机制
+    // 屏蔽操作系统级别的 keydown 自动连续重复触发机制；
+    // 在 Windows/Linux 上松开 Meta 后若仍按住普通键，忽略 repeat 可防止其被重新加入 pressedKeys。
+    if (e.repeat) return;
     if (pressedKeys.has(e.code)) return;
     pressedKeys.add(e.code);
     onKeyDown(new Set(pressedKeys), e);
@@ -36,6 +44,22 @@ export const shortcutListener = (
     // 以便在回调执行时，pressedKeys 内部依然能保持松开瞬间的完整多键组合状态。
     onKeyUp(new Set(pressedKeys), e);
     pressedKeys.delete(e.code);
+
+    // macOS Firefox 在 Command 组合键下不派发普通键的 keyup（Mozilla Bug 1299553），
+    // 且页面焦点未变化时 blur 兜底也不会触发。松开 Meta 时同步清理残留的非修饰键，
+    // 避免普通键永久卡在 pressedKeys 中影响后续快捷键匹配。
+    if (e.code === "MetaLeft" || e.code === "MetaRight") {
+      let resynced = false;
+      for (const code of [...pressedKeys]) {
+        if (!MODIFIER_KEY.test(code)) {
+          pressedKeys.delete(code);
+          resynced = true;
+        }
+      }
+      if (resynced) {
+        onResync?.(new Set(pressedKeys));
+      }
+    }
   };
 
   // REVIEW: 极具鲁棒性的设计。当窗口失焦时，浏览器可能无法捕获到后续的 keyup 事件，
@@ -89,7 +113,15 @@ export const shortcutRegister = (targetKeys = [], fn, target = window) => {
     }
   };
 
-  return shortcutListener(onKeyDown, onKeyUp, target);
+  // 按下集合被 Meta 释放清理后，仅当没有其它按键仍被按住时才复位抗干扰标志；
+  // 若此时仍按住其它修饰键（如 AltLeft），保留干扰标志直到其松开，避免误触发单键快捷键。
+  const onResync = (remaining) => {
+    if (remaining.size === 0) {
+      hasInterference = false;
+    }
+  };
+
+  return shortcutListener(onKeyDown, onKeyUp, target, { onResync });
 };
 
 /**

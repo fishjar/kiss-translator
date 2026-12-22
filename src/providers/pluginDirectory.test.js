@@ -1,5 +1,4 @@
 import { webcrypto, createHash } from "crypto";
-import { zipSync, strToU8 } from "fflate";
 import {
   OFFICIAL_BASE,
   communityPluginIconUrl,
@@ -11,7 +10,7 @@ import {
   fetchDirectoryJson,
   newerPluginVersion,
 } from "./pluginDirectory";
-import { readProviderPackage } from "./package";
+import { parseProviderJson } from "./package";
 const { TextEncoder, TextDecoder } = require("util");
 global.TextEncoder ||= TextEncoder;
 global.TextDecoder ||= TextDecoder;
@@ -19,6 +18,16 @@ Object.defineProperty(global, "crypto", {
   configurable: true,
   value: webcrypto,
 });
+const rules = {
+  format: "protocol",
+  handlers: {
+    chat: {
+      protocol: "openai-chat-completions",
+      task: "chat",
+      request: { baseUrl: "https://example.invalid/v1", model: "demo" },
+    },
+  },
+};
 const manifest = {
   apiVersion: 1,
   id: "test-plugin",
@@ -27,17 +36,14 @@ const manifest = {
   services: [
     {
       id: "chat",
-      implementation: { kind: "script", entry: "chat.js" },
+      implementation: { kind: "declarative", rules },
       capabilities: { chat: { handler: "chat" } },
     },
   ],
 };
-const bytes = zipSync({
-  "manifest.json": strToU8(JSON.stringify(manifest)),
-  "chat.js": strToU8("exports.chat = () => ({text:'ok'})"),
-});
+const bytes = new TextEncoder().encode(JSON.stringify(manifest));
 const catalog = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   plugins: [
     {
       id: manifest.id,
@@ -45,7 +51,7 @@ const catalog = {
       version: manifest.version,
       apiVersion: manifest.apiVersion,
       capabilities: ["chat"],
-      downloadUrl: `${OFFICIAL_BASE}${manifest.id}/${manifest.version}.zip`,
+      downloadUrl: `${OFFICIAL_BASE}${manifest.id}/${manifest.version}.json`,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     },
   ],
@@ -78,7 +84,7 @@ test("catalog preserves unsupported declarations for explanation, while installa
     kind: "page",
   };
   expect(
-    validateOfficialDirectory({ schemaVersion: 1, plugins: [entry] }).plugins[0]
+    validateOfficialDirectory({ schemaVersion: 2, plugins: [entry] }).plugins[0]
   ).toEqual(entry);
   const fetchImpl = jest.fn();
   await expect(
@@ -88,15 +94,15 @@ test("catalog preserves unsupported declarations for explanation, while installa
 });
 
 test("unsupported integer API versions remain visible but cannot be downloaded", async () => {
-  const entry = { ...catalog.plugins[0], apiVersion: 3 };
+  const entry = { ...catalog.plugins[0], apiVersion: 99 };
   const directory = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     plugins: [
       catalog.plugins[0],
       {
         ...entry,
         id: "future-plugin",
-        downloadUrl: `${OFFICIAL_BASE}future-plugin/${entry.version}.zip`,
+        downloadUrl: `${OFFICIAL_BASE}future-plugin/${entry.version}.json`,
       },
     ],
   };
@@ -129,21 +135,21 @@ beforeEach(() => localStorage.clear());
 test("official directory accepts only the configured origin, exact paths and unique IDs", () => {
   expect(validateOfficialDirectory(catalog)).toEqual(catalog);
   for (const change of [
-    { downloadUrl: "https://evil.invalid/package.zip" },
-    { downloadUrl: `${OFFICIAL_BASE}../package.zip` },
+    { downloadUrl: "https://evil.invalid/package.json" },
+    { downloadUrl: `${OFFICIAL_BASE}../package.json` },
     { sha256: "bad" },
     { apiVersion: "99" },
   ]) {
     expect(() =>
       validateOfficialDirectory({
-        schemaVersion: 1,
+        schemaVersion: 2,
         plugins: [{ ...catalog.plugins[0], ...change }],
       })
     ).toThrow();
   }
   expect(() =>
     validateOfficialDirectory({
-      schemaVersion: 1,
+      schemaVersion: 2,
       plugins: [catalog.plugins[0], catalog.plugins[0]],
     })
   ).toThrow();
@@ -154,7 +160,7 @@ test("official preview icons are optional and bound to the exact plugin version"
   const iconUrl = `${OFFICIAL_BASE}${entry.id}/${entry.version}.icon.png`;
   const validate = (url) =>
     validateOfficialDirectory({
-      schemaVersion: 1,
+      schemaVersion: 2,
       plugins: [{ ...entry, iconUrl: url }],
     }).plugins[0];
   expect(validate(iconUrl)).toEqual({ ...entry, iconUrl });
@@ -173,7 +179,7 @@ test("official preview icons are optional and bound to the exact plugin version"
 test.each(catalog.plugins)(
   "$id archive passes the production parser and verified official download",
   async (entry) => {
-    const pack = readProviderPackage(new Uint8Array(bytes));
+    const pack = parseProviderJson(new Uint8Array(bytes));
     expect(pack.manifest.id).toBe(entry.id);
     const fetchImpl = jest.fn(async () => stream(bytes));
     const downloaded = await downloadOfficialPlugin(
@@ -199,7 +205,7 @@ test.each(catalog.plugins)(
         {
           ...entry,
           id: "different",
-          downloadUrl: `${OFFICIAL_BASE}different/${entry.version}.zip`,
+          downloadUrl: `${OFFICIAL_BASE}different/${entry.version}.json`,
         },
         undefined,
         fetchImpl
@@ -210,7 +216,7 @@ test.each(catalog.plugins)(
         {
           ...entry,
           version: "2.0.0",
-          downloadUrl: `${OFFICIAL_BASE}${entry.id}/2.0.0.zip`,
+          downloadUrl: `${OFFICIAL_BASE}${entry.id}/2.0.0.json`,
         },
         undefined,
         fetchImpl
@@ -282,6 +288,7 @@ test("community metadata reads one default-branch manifest and caches only its d
       services: [
         ...manifest.services,
         {
+          implementation: { kind: "declarative", rules },
           capabilities: {
             chat: { handler: "chat" },
             translate: { handler: "translate" },
@@ -292,6 +299,8 @@ test("community metadata reads one default-branch manifest and caches only its d
     })
   );
   const summary = {
+    id: manifest.id,
+    apiVersion: manifest.apiVersion,
     name: manifest.name,
     version: manifest.version,
     description: "Plugin description",
@@ -314,7 +323,7 @@ test("community metadata reads one default-branch manifest and caches only its d
   expect(
     JSON.parse(
       localStorage.getItem(
-        "kiss-plugin-directory-v1:community:manifest:author/plugin"
+        "kiss-plugin-directory-v1:community:manifest:v3:author/plugin"
       )
     ).data
   ).toEqual(summary);
@@ -323,6 +332,36 @@ test("community metadata reads one default-branch manifest and caches only its d
   ).resolves.toEqual(summary);
   await expect(
     loadCommunityPluginMetadata("author/..", { fetchImpl })
+  ).resolves.toBeNull();
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+test("legacy community manifest cache entries are bypassed and script manifests are not served from stale v1 summaries", async () => {
+  localStorage.setItem(
+    "kiss-plugin-directory-v1:community:manifest:test/legacy",
+    JSON.stringify({
+      time: Date.now(),
+      data: {
+        name: "Legacy script plugin",
+        version: "1.0.0",
+        capabilities: ["chat"],
+      },
+    })
+  );
+  const fetchImpl = jest.fn(async () =>
+    json({
+      ...manifest,
+      services: [
+        {
+          id: "chat",
+          implementation: { kind: "script", entry: "services/chat.js" },
+          capabilities: { chat: { handler: "chat" } },
+        },
+      ],
+    })
+  );
+  await expect(
+    loadCommunityPluginMetadata("test/legacy", { fetchImpl })
   ).resolves.toBeNull();
   expect(fetchImpl).toHaveBeenCalledTimes(1);
 });

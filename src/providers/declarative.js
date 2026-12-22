@@ -1,8 +1,18 @@
 import { supportsSdkVersion } from "./sdk/version";
 import { buildTextTaskMessages, parseTextTaskResult } from "./sdk/textTasks";
+import { resolveAudioFormat } from "./sdk/audio";
+import { encodeBytes } from "./sdk/encoding";
+import { toIso6391 } from "./sdk/languages";
 import { providerError } from "./capabilities";
 import { validateDeclarativeRules, validRuleUrlPath } from "./declarativeRules";
 import { protocolCapabilities } from "./protocolCapabilities";
+import {
+  runDashscopeMultimodalAsr,
+  runDashscopeOmniTranscribe,
+  runDashscopeOmniVision,
+  runDashscopeMtUni,
+} from "./protocols/dashscopeAsr";
+import { runPaddleOcrAsync } from "./protocols/paddleocrAsync";
 
 const OMIT = Symbol("omit");
 const unsafe = new Set(["__proto__", "prototype", "constructor"]);
@@ -40,10 +50,28 @@ function resolve(node, roots, ctx, depth = 0) {
         "INVALID_RULE",
         "Conditional rules require protocol format."
       );
-    const value = read(node.$if.$ref, roots);
-    const condition = Object.hasOwn(node.$if, "equals")
-      ? value === node.$if.equals
-      : value;
+    const cond = node.$if;
+    const rawValue = read(cond.$ref, roots);
+    const normalize = (v) =>
+      cond.caseInsensitive && typeof v === "string"
+        ? v.trim().toLowerCase()
+        : v;
+    let condition;
+    if (Object.hasOwn(cond, "equals")) {
+      condition = normalize(rawValue) === normalize(cond.equals);
+    } else if (Object.hasOwn(cond, "in")) {
+      const target = normalize(rawValue);
+      condition =
+        typeof target === "string" &&
+        cond.in.some((item) => normalize(item) === target);
+    } else if (Object.hasOwn(cond, "startsWith")) {
+      const target = normalize(rawValue);
+      condition =
+        typeof target === "string" &&
+        cond.startsWith.some((prefix) => target.startsWith(normalize(prefix)));
+    } else {
+      condition = rawValue;
+    }
     if (typeof condition !== "boolean")
       throw providerError("INVALID_INPUT", "Condition value must be boolean.");
     const branch = condition ? "then" : "else";
@@ -128,7 +156,8 @@ export async function runDeclarative(snapshot, handler, input, ctx) {
   if (rules.format === "protocol")
     return runProtocol(rule, input, ctx, {
       ...snapshot.capabilities?.[rule.task],
-      format: "markdown",
+      format: rule.options?.resultFormat || "markdown",
+      ...(rule.options?.imageOrder && { imageOrder: rule.options.imageOrder }),
     });
   if (ctx.options?.streaming)
     throw providerError(
@@ -169,6 +198,67 @@ async function runProtocol(rule, input, ctx, descriptor = {}) {
     { config: ctx.config, input, format: "protocol" },
     ctx
   );
+  if (rule.protocol === "dashscope-multimodal-asr")
+    return runDashscopeMultimodalAsr(resolved, input, ctx);
+  if (rule.protocol === "dashscope-omni-transcribe")
+    return runDashscopeOmniTranscribe(resolved, input, ctx);
+  if (rule.protocol === "dashscope-omni-vision")
+    return runDashscopeOmniVision(resolved, input, ctx, descriptor);
+  if (rule.protocol === "dashscope-mt-uni")
+    return runDashscopeMtUni(resolved, input, ctx);
+  if (rule.protocol === "paddleocr-async-v2")
+    return runPaddleOcrAsync(rule.task, resolved, input, ctx);
+  if (rule.protocol === "openai-audio-transcriptions-json") {
+    const format = resolveAudioFormat(input.audio?.mimeType);
+    if (!format)
+      throw providerError(
+        "INVALID_ASSET",
+        `Unsupported audio MIME type: ${input.audio?.mimeType || "unknown"}`
+      );
+    const blob = ctx.assets.get(input.audio);
+    if (blob.size > 8 * 1024 * 1024)
+      throw providerError("RESOURCE_BUDGET_EXCEEDED", "Asset exceeds 8 MiB.");
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const responseFormatOpt = rule.options?.responseFormat || "verbose_json";
+    const resolvedFormat =
+      responseFormatOpt === "omit"
+        ? undefined
+        : responseFormatOpt === "default"
+          ? "verbose_json"
+          : responseFormatOpt;
+    const includeLanguage = rule.options?.includeLanguage ?? true;
+    const includeTimestampGranularities =
+      rule.options?.includeTimestampGranularities ?? true;
+    const body = {
+      ...resolved.parameters,
+      model: resolved.model,
+      input_audio: {
+        data: encodeBytes(bytes, "base64"),
+        format,
+      },
+      ...(resolvedFormat && { response_format: resolvedFormat }),
+      ...(includeTimestampGranularities && {
+        timestamp_granularities: ["segment", "word"],
+      }),
+      ...(includeLanguage &&
+        input.language &&
+        input.language !== "auto" && { language: toIso6391(input.language) }),
+    };
+    const request = sdk.buildRequest({
+      baseUrl: resolved.baseUrl,
+      model: resolved.model,
+      messages: [],
+      auth: resolved.auth,
+    });
+    request.url = request.url.replace(
+      /chat\/completions$/,
+      "audio/transcriptions"
+    );
+    request.body = body;
+    return ctx.helpers.openai.audio.parseTranscription(
+      await ctx.http.request(request)
+    );
+  }
   if (rule.protocol !== "openai-chat-completions") {
     const audio = ctx.helpers.openai.audio;
     const request =
@@ -179,6 +269,10 @@ async function runProtocol(rule, input, ctx, descriptor = {}) {
             baseUrl: resolved.baseUrl,
             model: resolved.model,
             auth: resolved.auth,
+            responseFormat: rule.options?.responseFormat || "default",
+            includeLanguage: rule.options?.includeLanguage ?? true,
+            includeTimestampGranularities:
+              rule.options?.includeTimestampGranularities ?? true,
             requireTimestamps:
               input.requireTimestamps ?? descriptor.timestamps ?? false,
           })

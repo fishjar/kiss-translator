@@ -25,11 +25,15 @@ jest.mock("../../views/Selection/AiDictCont", () => {
   return (props) =>
     React.createElement("div", {
       "data-testid": "ai-dict",
+      "data-word": props.text,
       "data-speech-lang": props.speechLang,
       "data-to-lang": props.toLang,
       "data-tts-service": props.ttsApiSlug,
       "data-request-revision": props.requestRevision,
       "data-context": props.context,
+      "data-source-sentence": props.source?.sentence || "",
+      "data-source-url": props.source?.url || "",
+      "data-can-favorite": String(Boolean(props.canFavorite)),
     });
 });
 jest.mock("../../views/Selection/SugCont", () => {
@@ -292,6 +296,73 @@ describe("DictionaryPanels rendering", () => {
       container.querySelector('[data-testid="default-dict"]').dataset
         .sourceSentence
     ).toBe("An apple a day.");
+  });
+
+  test("enables favorite and forwards source when only the AI dictionary is available for a word", async () => {
+    const source = { sentence: "An apple a day.", url: "https://e.com" };
+    await render({
+      text: "apple",
+      enDict: "-",
+      enSug: "-",
+      transApis: openAiDict,
+      aiDictApiSlug: "openai",
+      source,
+    });
+    const ai = container.querySelector('[data-testid="ai-dict"]');
+    expect(ai.dataset.word).toBe("apple");
+    expect(ai.dataset.canFavorite).toBe("true");
+    expect(ai.dataset.sourceSentence).toBe(source.sentence);
+    expect(ai.dataset.sourceUrl).toBe(source.url);
+  });
+
+  test("does not enable favorite for non-word text in the AI dictionary", async () => {
+    await render({
+      text: "stage fright",
+      enDict: "-",
+      enSug: "-",
+      transApis: openAiDict,
+      aiDictApiSlug: "openai",
+      source: { sentence: "She has stage fright.", url: "https://e.com" },
+    });
+    expect(
+      container.querySelector('[data-testid="ai-dict"]').dataset.canFavorite
+    ).toBe("false");
+  });
+
+  test("keeps forwarding favorite props across consecutive words while staying on the AI tab", async () => {
+    const baseProps = {
+      enDict: "Bing",
+      enSug: "-",
+      transApis: openAiDict,
+      aiDictApiSlug: "openai",
+    };
+    await render({
+      ...baseProps,
+      text: "apple",
+      source: { sentence: "An apple.", url: "https://e.com/1" },
+    });
+    expect(container.querySelector('[data-testid="ai-dict"]')).toBeNull();
+
+    // 用户手动切换到 AI 词典页签
+    act(() => {
+      tabs()[1].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushEffects();
+    expect(
+      container.querySelector('[data-testid="ai-dict"]').dataset.canFavorite
+    ).toBe("true");
+
+    // 置顶弹窗停留在 AI 词典页签时连续划选新词，AI 词典持续接收新词与来源以触发自动收藏
+    await render({
+      ...baseProps,
+      text: "orange",
+      source: { sentence: "An orange.", url: "https://e.com/2" },
+    });
+    const ai = container.querySelector('[data-testid="ai-dict"]');
+    expect(ai).not.toBeNull();
+    expect(ai.dataset.word).toBe("orange");
+    expect(ai.dataset.canFavorite).toBe("true");
+    expect(ai.dataset.sourceSentence).toBe("An orange.");
   });
 
   test("wraps auxiliary blocks per host", async () => {

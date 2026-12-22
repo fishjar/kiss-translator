@@ -1,6 +1,7 @@
-# 自定义接口示例（本文档已过期，新版不再适用）
+# 自定义接口示例（本文档已过期，新版本已弃用）
 
-V2版的示例请查看这里：[custom-api_v2.md](https://github.com/fishjar/kiss-translator/blob/master/custom-api_v2.md)
+> [!WARNING]
+> **弃用提示**：KISS Translator **v2.2.9 及以上版本**已停用自定义接口中的 `Request Hook` / `Response Hook` 脚本执行。如需接入自定义第三方接口，请使用 **纯声明式单文件 JSON 接口插件（Plugin API 3）**，详见 [插件开发指南](https://github.com/fishjar/kiss-translator-plugins/blob/main/docs/plugin-development-guide.md)。历史默认接口规范参考：[custom-api_v2.md](https://github.com/fishjar/kiss-translator/blob/master/custom-api_v2.md)。
 
 以下示例为网友提供，仅供学习参考。
 

@@ -37,7 +37,7 @@
 
 ### 翻訳シーンと操作
 
-- **多様な利用シーンに対応**：ウェブページの対訳表示、入力欄の即時翻訳、選択語句の検索、マウスホバー翻訳に加え、ウェブ画像のホバー翻訳と範囲スクリーンショット翻訳に対応。リッチテキストのレイアウト保持、カスタム訳文スタイル、さらに「訳文のみ表示（原文を非表示）」に対応しています。
+- **多様な利用シーンに対応**：ウェブページの対訳表示、入力欄の即時翻訳、選択語句の検索、マウスホバー翻訳、ウェブ画像の翻訳、範囲スクリーンショット翻訳に対応。ウェブ画像はホバーボタンやブラウザー拡張機能の右クリックメニューから翻訳できます。リッチテキストのレイアウト保持、カスタム訳文スタイル、さらに「訳文のみ表示（原文を非表示）」に対応しています。
 - **検索と横断比較パネル**：翻訳ポップアップや独立した比較ウィンドウを提供。複数の翻訳サービスを横並びで比較したり、英英・英和辞書での単語検索、単語帳への登録、任意のクリップボード自動翻訳が利用可能です。
 - **YouTube 対訳字幕**：インテリジェントな字幕結合アルゴリズム、AI による文脈区切り、および ASR 音声文字起こしによる字幕生成に対応。カスタム字幕スタイル、全文スクリプト一覧、ホバー辞書検索、単語帳保存、字幕に基づく AI 動画要約を提供します。
 
@@ -65,7 +65,7 @@
 
 - **スマート検出とカスタムルール**：ウェブページ内容の自動検出スキャンに対応。視覚的な要素セレクター、下書き編集、元に戻す/やり直し、翻訳範囲のハイライトプレビュー、ルール購読、共有、用語集管理を搭載。
 - **設定管理とテストスイート**：設定のグローバル検索、システムプロンプトテンプレート管理、サービス接続テストツール、用語集および字幕区切りデバッグツールを提供。
-- **マルチデバイスデータ同期**：[KISS-Worker](https://github.com/fishjar/kiss-worker)（Cloudflare Workers または Docker でセルフホスト可能）、標準の WebDAV プロトコル、または GitHub Gist を介して全設定を端末間で同期可能（暗号化同期にも対応）。
+- **マルチデバイスデータ同期**：[KISS-Worker](https://github.com/fishjar/kiss-worker)（Cloudflare Workers または Docker でセルフホスト可能）、標準の WebDAV プロトコル、GitHub Gist、または S3 互換オブジェクトストレージ（AWS S3、Cloudflare R2、MinIO など）を介して全設定を端末間で同期可能（暗号化同期にも対応）。
 - **デフォルトショートカット**（スクリーンショット翻訳、訳文のみ表示、設定ページを開く等の追加コマンドはブラウザの拡張機能ショートカット設定から割り当て可能）：
   - `Alt+Q`：ウェブ翻訳の開始 / 切り替え（拡張機能グローバル既定）
   - `Alt+D`：独立した翻訳ウィンドウを開く（拡張機能グローバル既定）
@@ -102,6 +102,11 @@
 - **Firefox**：[Firefox Add-ons](https://addons.mozilla.org/ja/firefox/addon/kiss-translator/)
 - **Thunderbird**：[GitHub Releases (.xpi)](https://github.com/fishjar/kiss-translator/releases)
 - **Safari**：未対応（Mac / iOS 計画中）
+
+[GitHub Releases](https://github.com/fishjar/kiss-translator/releases) の **Assets** には、Chrome、Edge、Firefox 向けの完全版 ZIP と、ファイル名が `-lite.zip` で終わる **Lite** 版 ZIP があります。Lite 版では端末上のモデル実行環境を省き、オンライン翻訳・OCR・音声認識は引き続き利用できます。ローカルモデルを使うには完全版が必要です。
+
+- **Chrome / Edge**：Lite 版 ZIP を展開し、拡張機能の管理ページでデベロッパーモードを有効にします。「パッケージ化されていない拡張機能を読み込む」を選び、`manifest.json` のあるフォルダーを指定します。
+- **Firefox**：`about:debugging#/runtime/this-firefox` を開き、「一時的なアドオンを読み込む」で Lite 版 ZIP を選びます。Firefox を終了すると一時的に読み込んだアドオンは削除されます。
 
 ### ユーザースクリプト
 
@@ -194,6 +199,7 @@ pnpm install
 # 3. よく使う開発・ビルドコマンド
 pnpm build:chrome      # Chrome/Edge 向け拡張機能のビルド（build/chrome に出力）
 pnpm build:firefox     # Firefox 向け拡張機能のビルド（build/firefox に出力）
+pnpm build:lite        # Chrome、Edge、Firefox 向け Lite 版をビルドして ZIP にまとめる
 pnpm start             # Web 版ローカル開発サーバー起動（http://localhost:3000）
 pnpm check:pr          # PR 提出前のフォーマット＆ビルド検証
 pnpm build             # 全プラットフォーム向けの一括フルビルド

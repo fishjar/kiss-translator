@@ -1,44 +1,59 @@
 import { Blob as NodeBlob } from "buffer";
-import { zipSync, strToU8 } from "fflate";
-import { readProviderPackage } from "./package";
+import { parseProviderJson } from "./package";
 import { createServiceInstance } from "./instances";
 import { importExecutionResources } from "./resources";
 import { createAssetStore } from "./transport";
 import { availableServiceIds } from "./lifecycle";
 
-const manifest = {
-  apiVersion: 1,
-  id: "resources-test",
-  version: "1.0.0",
-  name: "Test",
-  icon: "icon.png",
-  resources: [
-    { id: "dictionary", path: "words.json", mimeType: "application/json" },
-  ],
-  services: [
-    {
-      id: "lookup",
-      name: "Lookup",
-      implementation: { kind: "script", entry: "main.js" },
-      capabilities: { dictionary: { handler: "lookup" } },
+const pngBase64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString(
+  "base64"
+);
+const dictBase64 = Buffer.from('{"hello":"你好"}').toString("base64");
+
+function doc(changes = {}) {
+  return {
+    apiVersion: 3,
+    id: "resources-test",
+    version: "1.0.0",
+    name: "Test",
+    icon: { data: pngBase64, mimeType: "image/png" },
+    resources: {
+      dictionary: { data: dictBase64, mimeType: "application/json" },
     },
-  ],
-};
-function bytes(changes = {}, files = {}) {
-  return zipSync({
-    "manifest.json": strToU8(JSON.stringify({ ...manifest, ...changes })),
-    "main.js": strToU8("exports.lookup = () => ({text:'ok',format:'text'})"),
-    "words.json": strToU8('{"hello":"你好"}'),
-    "icon.png": Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    ...files,
-  });
+    services: [
+      {
+        id: "lookup",
+        name: "Lookup",
+        implementation: {
+          kind: "declarative",
+          rules: {
+            format: "http",
+            handlers: {
+              lookup: {
+                request: {
+                  url: "https://example.invalid",
+                  body: { dict: { $ref: "resources.dictionary" } },
+                },
+                response: {
+                  kind: "json",
+                  map: { text: { $ref: "response.text" } },
+                },
+              },
+            },
+          },
+        },
+        capabilities: { dictionary: { handler: "lookup" } },
+      },
+    ],
+    ...changes,
+  };
 }
 
 test("execution resources are independent snapshots; optional icons stay local", async () => {
   const oldBlob = global.Blob;
   global.Blob = NodeBlob;
   try {
-    const pack = readProviderPackage(bytes());
+    const pack = parseProviderJson(doc());
     const instance = createServiceInstance(
       pack.manifest,
       "lookup",
@@ -63,16 +78,35 @@ test("execution resources are independent snapshots; optional icons stay local",
 
 test("package rejects active icons, wrong signatures and oversized execution resources", () => {
   expect(() =>
-    readProviderPackage(
-      bytes({ icon: "icon.svg" }, { "icon.svg": strToU8("<svg/>") })
+    parseProviderJson(
+      doc({
+        icon: {
+          data: Buffer.from("<svg/>").toString("base64"),
+          mimeType: "image/svg+xml",
+        },
+      })
     )
   ).toThrow("Icon");
   expect(() =>
-    readProviderPackage(bytes({}, { "icon.png": strToU8("not PNG") }))
+    parseProviderJson(
+      doc({
+        icon: {
+          data: Buffer.from("not PNG").toString("base64"),
+          mimeType: "image/png",
+        },
+      })
+    )
   ).toThrow("Icon");
   expect(() =>
-    readProviderPackage(
-      bytes({}, { "words.json": new Uint8Array(256 * 1024 + 1) })
+    parseProviderJson(
+      doc({
+        resources: {
+          dictionary: {
+            data: Buffer.alloc(256 * 1024 + 1).toString("base64"),
+            mimeType: "application/json",
+          },
+        },
+      })
     )
   ).toThrow("Execution resources");
   expect(() =>

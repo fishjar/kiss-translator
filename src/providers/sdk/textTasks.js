@@ -81,21 +81,23 @@ export function buildTextTaskMessages(task, input, descriptor = {}) {
     const details = contract
       ? `\nWire output contract (overrides other output formatting): ${contract}\nImage dimensions: ${JSON.stringify(input.imageSize || null)}.`
       : "";
+    const textPart = {
+      type: "text",
+      text:
+        render(input.prompt ?? prompt.userPrompt) +
+        (task === "parseImage" && input.protocol === "image-json"
+          ? `\nSource language: ${values.sourceLanguage}. Target language: ${values.targetLanguage}.\nGlossary:\n${values.glossary}`
+          : "") +
+        details,
+    };
+    const imagePart = { type: "image", asset: input.image };
     return [
       {
         role: "user",
-        content: [
-          {
-            type: "text",
-            text:
-              render(input.prompt ?? prompt.userPrompt) +
-              (task === "parseImage" && input.protocol === "image-json"
-                ? `\nSource language: ${values.sourceLanguage}. Target language: ${values.targetLanguage}.\nGlossary:\n${values.glossary}`
-                : "") +
-              details,
-          },
-          { type: "image", asset: input.image },
-        ],
+        content:
+          descriptor.imageOrder === "before-text"
+            ? [imagePart, textPart]
+            : [textPart, imagePart],
       },
     ];
   }

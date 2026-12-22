@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { parseSync } from "@babel/core";
 import { LOCAL_AI_I18N } from "./locales/localAi";
+import { LITE_I18N } from "./locales/lite";
 import { FILE_TRANSLATE_I18N } from "./locales/fileTranslate";
 import { RULE_EDITOR_I18N } from "./i18n.ruleEditor";
 import { SUBTITLE_PLAYGROUND_I18N } from "./locales/subtitlePlayground";
@@ -75,7 +76,7 @@ test("provides distinct popup loading and domain status labels", () => {
 });
 
 test("registers the stop_speaking label for TTS playing states", () => {
-  // i18n.js 合并段会把 RU_I18N[key] 回填为 I18N[key].ru，故期望对象含 ru。
+  // i18n.js 合并段会把 RU_I18N[key] 回填为 I18N[key].ru，AR_I18N 同理回填 ar，故期望对象含 ru 与 ar。
   expect(I18N.stop_speaking).toEqual({
     zh: "停止朗读",
     en: "Stop",
@@ -85,6 +86,7 @@ test("registers the stop_speaking label for TTS playing states", () => {
     tr: "Okumayı durdur",
     vi: "Dừng đọc",
     ru: "Остановить чтение",
+    ar: "إيقاف",
   });
   expect(RU_I18N.stop_speaking).toBe("Остановить чтение");
 });
@@ -127,6 +129,7 @@ test("registers image recognition labels without loading file translation locale
 test("all static UI translation keys are registered, including calls with a fallback", () => {
   const dictionary = {
     ...I18N,
+    ...LITE_I18N,
     ...LOCAL_AI_I18N,
     ...FILE_TRANSLATE_I18N,
     ...RULE_EDITOR_I18N,

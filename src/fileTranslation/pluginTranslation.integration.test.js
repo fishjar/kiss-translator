@@ -70,7 +70,7 @@ beforeEach(() => {
         version: "1.0.0",
         external: true,
       },
-      implementation: { kind: "script" },
+      implementation: { kind: "declarative" },
       capabilities: {
         translate: {
           outputModes: ["complete", "stream"],
@@ -111,27 +111,31 @@ const translate = (text, abortSignal = signal(), kind = "txt") =>
     abortSignal
   );
 
-test.each(["script", "declarative"])(
-  "file backend routes %s translation through the real API dispatch to the background host",
-  async (kind) => {
-    api.provider.implementation.kind = kind;
-    await expect(translate("hello")).resolves.toEqual({
-      text: "译:hello",
-      serviceId: "selected",
-    });
-    expect(invokeBackgroundPlugin).toHaveBeenCalledTimes(1);
-    expect(invokeBackgroundPlugin).toHaveBeenCalledWith(
-      expect.objectContaining({ apiSlug: "selected" }),
-      "translate",
-      expect.objectContaining({
-        items: [{ id: "0", text: "hello" }],
-        targetLanguage: "zh-CN",
-      }),
-      expect.objectContaining({ signal: expect.anything() })
-    );
-    expect(invokeBridgedService).not.toHaveBeenCalled();
-  }
-);
+test("file backend routes declarative translation through the real API dispatch to the background host", async () => {
+  api.provider.implementation.kind = "declarative";
+  await expect(translate("hello")).resolves.toEqual({
+    text: "译:hello",
+    serviceId: "selected",
+  });
+  expect(invokeBackgroundPlugin).toHaveBeenCalledTimes(1);
+  expect(invokeBackgroundPlugin).toHaveBeenCalledWith(
+    expect.objectContaining({ apiSlug: "selected" }),
+    "translate",
+    expect.objectContaining({
+      items: [{ id: "0", text: "hello" }],
+      targetLanguage: "zh-CN",
+    }),
+    expect.objectContaining({ signal: expect.anything() })
+  );
+  expect(invokeBridgedService).not.toHaveBeenCalled();
+});
+
+test("file backend rejects legacy script service without invoking background plugin", async () => {
+  api.provider.implementation.kind = "script";
+  await expect(translate("hello")).rejects.toThrow();
+  expect(invokeBackgroundPlugin).not.toHaveBeenCalled();
+  expect(invokeBridgedService).not.toHaveBeenCalled();
+});
 
 test.each(kinds)(
   "%s uses the shared background translation route",

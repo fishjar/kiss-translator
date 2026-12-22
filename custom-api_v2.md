@@ -1,4 +1,10 @@
-# 自定义接口说明及示例
+# 自定义接口说明及示例（新版本已弃用 Hook 脚本）
+
+> [!WARNING]
+> **弃用提示**：为满足 Chrome 应用商店 Manifest V3 合规要求，KISS Translator **v2.2.9 及以上版本**已停用自定义接口中的 `Request Hook` / `Response Hook` 脚本执行。
+>
+> - 符合下方「默认接口规范」（无需 Hook 脚本）的标准 HTTP 翻译接口仍可继续使用；
+> - 如需接入其他非标第三方或自建接口，请迁移至 **纯声明式单文件 JSON 接口插件（Plugin API 3）**，详见 [官方插件仓库与开发指南](https://github.com/fishjar/kiss-translator-plugins/blob/main/docs/plugin-development-guide.md)。
 
 ## 默认接口规范
 

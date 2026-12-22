@@ -7,6 +7,8 @@ import { APP_NAME, APP_VERSION } from "./app";
 
 // --- 云端同步时的 JSON 数据文件名 (包含主版本号做兼容性隔离) ---
 export const KV_RULES_KEY = `kiss-rules_v${APP_VERSION[0]}.json`; // 同步的自定义规则文件名
+export const TERMINOLOGY_SYNC_KEY = "kiss-terminology_v1.json";
+export const TERMINOLOGY_INDEX = "kiss_terminology_index_v1";
 export const KV_WORDS_KEY = "kiss-words.json"; // 同步的生词本文件名
 export const KV_RULES_SHARE_KEY = `kiss-rules-share_v${APP_VERSION[0]}.json`; // 共享/订阅规则文件名
 export const KV_SETTING_KEY = `kiss-setting_v${APP_VERSION[0]}.json`; // 同步的全局设置文件名
@@ -22,6 +24,8 @@ export const STOKEY_SETTING_BACKUP_V1_BEFORE_V2 = `${STOKEY_SETTING}_backup_v1_b
 export const STOKEY_SETTING_BACKUP_V3_BEFORE_V4 = `${STOKEY_SETTING}_backup_v3_before_v4`;
 export const STOKEY_RULES = `${APP_NAME}_rules_v${APP_VERSION[0]}`; // 当前大版本网页规则缓存键名
 export const STOKEY_RULES_IGNORE_MIGRATED = `${STOKEY_RULES}_ignore_migrated_v1`;
+export const STOKEY_RULES_KEEP_CODE_LINK_MIGRATED = `${STOKEY_RULES}_keep_code_link_migrated_v1`;
+export const STOKEY_RULES_MATH_SELECTORS_MIGRATED = `${STOKEY_RULES}_math_selectors_migrated_v1`;
 export const STOKEY_WORDS = `${APP_NAME}_words`; // 用户生词本 (高亮词汇) 缓存键名
 export const STOKEY_SYNC = `${APP_NAME}_sync`; // 同步接口及凭证配置缓存键名
 export const STOKEY_FAB = `${APP_NAME}_fab`; // 网页翻译悬浮球最近一次位置等配置缓存键名

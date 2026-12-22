@@ -276,6 +276,53 @@ test("advances the destination revision when editing an uninitialized configurat
   expect(result.value).toMatchObject({ destinationRevision: 1, syncMeta: {} });
 });
 
+test("treats missing legacy S3 defaults as unchanged while bumping revision on S3 destination edits", async () => {
+  const page = loadPage();
+  await page.storage.setObj(STOKEY_SYNC, {
+    syncType: "WebDAV",
+    syncUrl: "https://dav.example.invalid",
+    syncUser: "user",
+    syncKey: "key",
+    syncEncryptKey: "passphrase",
+    destinationRevision: 2,
+    syncMeta: { [KV_WORDS_KEY]: { updateAt: 100, syncAt: 100 } },
+  });
+
+  const legacyNormalized = await page.saveEdit(STOKEY_SYNC, (current) => ({
+    ...current,
+    s3Bucket: "",
+    s3Region: "",
+    s3Prefix: "",
+    s3ForcePathStyle: false,
+  }));
+  expect(legacyNormalized.value).toMatchObject({
+    destinationRevision: 2,
+    syncMeta: { [KV_WORDS_KEY]: { updateAt: 100, syncAt: 100 } },
+  });
+
+  let expectedRevision = 2;
+  for (const patch of [
+    { s3Bucket: "bucket-a" },
+    { s3Region: "auto" },
+    { s3Prefix: "kiss/sub" },
+    { s3ForcePathStyle: true },
+  ]) {
+    await page.putSync({
+      syncMeta: { [KV_WORDS_KEY]: { updateAt: 200, syncAt: 200 } },
+    });
+    const updated = await page.saveEdit(STOKEY_SYNC, (current) => ({
+      ...current,
+      ...patch,
+    }));
+    expectedRevision += 1;
+    expect(updated.value).toMatchObject({
+      ...patch,
+      destinationRevision: expectedRevision,
+      syncMeta: {},
+    });
+  }
+});
+
 test.each([false, true])(
   "compensates a failed metadata write without publishing a remote value (GM: %s)",
   async (isGm) => {

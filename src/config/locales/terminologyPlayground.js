@@ -198,13 +198,13 @@ export const TERMINOLOGY_PLAYGROUND_I18N = {
 
   // ── _channel_*：注入通道描述 ────────────────────────────────────────
   terminology_playground_channel_custom: terminologyPlaygroundText(
-    "自定义接口：不注入提示词与术语（需自行实现 reqHook）",
-    "Custom API: no prompt or terms injected (implement reqHook yourself)",
-    "自訂介面：不注入提示詞與術語（需自行實作 reqHook）",
-    "カスタムAPI：プロンプトや用語を注入しません（reqHook を自分で実装）",
-    "사용자 정의 API: 프롬프트와 용어를 주입하지 않음 (reqHook 직접 구현 필요)",
-    "Özel API: istem veya terim enjekte edilmez (reqHook'u kendiniz uygulayın)",
-    "API tùy chỉnh: không chèn lời nhắc và thuật ngữ (tự triển khai reqHook)"
+    "自定义接口：不注入提示词与术语",
+    "Custom API: no prompt or terms injected",
+    "自訂介面：不注入提示詞與術語",
+    "カスタムAPI：プロンプトや用語を注入しません",
+    "사용자 정의 API: 프롬프트와 용어를 주입하지 않음",
+    "Özel API: istem veya terim enjekte edilmez",
+    "API tùy chỉnh: không chèn lời nhắc và thuật ngữ"
   ),
   terminology_playground_channel_qwenmt: terminologyPlaygroundText(
     "服务端原生术语 translation_options.terms",

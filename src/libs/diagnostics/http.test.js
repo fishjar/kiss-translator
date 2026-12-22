@@ -202,3 +202,26 @@ test("binary response MIME types are case insensitive", async () => {
   expect(record().response.preview).toBeUndefined();
   expect(record().resultSummary.type).toBe("binary");
 });
+
+test("header secrets are still collected for relative URLs and extra Bearer whitespace", async () => {
+  diagnosticDetail.mockResolvedValue({ enabled: true });
+  const d = await startHttpDiagnostic("/api/translate", {
+    method: "post",
+    headers: {
+      Authorization: "Bearer   TOP_SECRET_TOKEN",
+      "X-Api-Key": "KEY_SECRET_42",
+    },
+    body: JSON.stringify({
+      echoToken: "TOP_SECRET_TOKEN",
+      echoKey: "KEY_SECRET_42",
+    }),
+  });
+  d.response(
+    new Response("{}", { headers: { "content-type": "application/json" } })
+  );
+  d.body({ echoed: "TOP_SECRET_TOKEN" });
+  await d.finish();
+  const r = record();
+  expect(r.request.method).toBe("POST");
+  expect(JSON.stringify(r)).not.toMatch(/TOP_SECRET_TOKEN|KEY_SECRET_42/);
+});

@@ -1,8 +1,11 @@
 import { panelCursor } from "../../styles/cursors";
+import { M3_COLORS } from "../../styles/m3";
 
+// Dark Reader 改写 Shadow DOM 中的背景变量名却可能缺少对应定义；
+// 以 M3 暗色 surface 作为标准 CSS 回退，变量正常时浅/深主题仍优先生效。
 export const TRANSLATION_PANEL_STYLES = String.raw`
-.kt-translation-panel { overflow: visible; border: 1px solid var(--kt-linev); border-radius: 16px !important; background: var(--kt-sf0) !important; color: var(--kt-on); box-shadow: var(--kt-shadow-2); }
-.kt-translation-panel__body { min-width: 0; border-radius: 0 0 16px 16px; background: var(--kt-sf0); overflow-x: hidden; word-break: break-word; scrollbar-width: thin; scrollbar-color: var(--kt-onv) var(--kt-sf0); }
+.kt-translation-panel { overflow: visible; border: 1px solid var(--kt-linev); border-radius: 16px !important; background: var(--kt-sf0, ${M3_COLORS.dark.surface}) !important; color: var(--kt-on); box-shadow: var(--kt-shadow-2); }
+.kt-translation-panel__body { min-width: 0; border-radius: 0 0 16px 16px; background: var(--kt-sf0, ${M3_COLORS.dark.surface}); overflow-x: hidden; word-break: break-word; scrollbar-width: thin; scrollbar-color: var(--kt-onv) var(--kt-sf0); }
 .kt-translation-panel__body::-webkit-scrollbar { width: 10px; height: 10px; }
 .kt-translation-panel__body::-webkit-scrollbar-track { background: var(--kt-sf0); }
 .kt-translation-panel__body::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--kt-on) 24%, transparent); border-radius: 999px; border: 2px solid var(--kt-sf0); }
@@ -11,7 +14,7 @@ export const TRANSLATION_PANEL_STYLES = String.raw`
 .kt-translation-panel--embedded .kt-translation-panel__body { border-radius: 0; }
 .KT-draggable-body { padding-bottom: 8px; }
 .KT-draggable-body > .kt-translation-panel__body { border-radius: 0 0 8px 8px; clip-path: inset(0 round 0 0 8px 8px); }
-.kt-tranbox-header { box-sizing: border-box; min-height: 42px; display: flex; align-items: center; gap: 6px; position: relative; padding: 3px 8px 4px 10px; border-bottom: 1px solid var(--kt-linev); border-radius: 16px 16px 0 0; background: var(--kt-sf0); color: var(--kt-on); }
+.kt-tranbox-header { box-sizing: border-box; min-height: 42px; display: flex; align-items: center; gap: 6px; position: relative; padding: 3px 8px 4px 10px; border-bottom: 1px solid var(--kt-linev); border-radius: 16px 16px 0 0; background: var(--kt-sf0, ${M3_COLORS.dark.surface}); color: var(--kt-on); }
 .kt-tranbox-header__drag { display: flex; color: var(--kt-onv); cursor: ${panelCursor("move")}; }
 .kt-tranbox-header__drag svg { width: 19px; height: 19px; }
 .kt-tranbox-header__brand { min-width: 0; flex: 1; display: flex; align-items: center; gap: 7px; overflow: hidden; }
@@ -28,7 +31,7 @@ export const TRANSLATION_PANEL_STYLES = String.raw`
 }
 .kt-tranbox-header .MuiIconButton-root[aria-pressed="true"]:focus-visible,
 .kt-tranbox-header .MuiIconButton-root[aria-pressed="true"]:active { background: color-mix(in srgb, var(--kt-onsecc) 10%, var(--kt-secc)); }
-.kt-tranbox-header__menu { box-sizing: border-box; min-width: min(206px, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); display: flex; flex-direction: column; position: absolute; top: 48px; right: 42px; z-index: 4; overflow-x: hidden; overflow-y: auto; padding: 8px 0; border: 1px solid var(--kt-linev); border-radius: 4px; background: var(--kt-sf0); box-shadow: var(--kt-shadow-2); }
+.kt-tranbox-header__menu { box-sizing: border-box; min-width: min(206px, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); display: flex; flex-direction: column; position: absolute; top: 48px; right: 42px; z-index: 4; overflow-x: hidden; overflow-y: auto; padding: 8px 0; border: 1px solid var(--kt-linev); border-radius: 4px; background: var(--kt-sf0, ${M3_COLORS.dark.surface}); box-shadow: var(--kt-shadow-2); }
 .kt-tranbox-header__menu button { min-height: 48px; flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 16px; border: 0; background: transparent; color: var(--kt-on); cursor: pointer; font: inherit; font-size: 11.5px; text-align: left; }
 /* 本菜单 overflow-x: hidden：外扩 outline（offset 2px）会被切掉左右只余上下，
    故手写项统一改内嵌环；forced-colors 域 box-shadow 被忽略，回落系统色内描边。 */
@@ -49,7 +52,7 @@ export const TRANSLATION_PANEL_STYLES = String.raw`
 .kt-tranbox-header__font-size > output { flex: none; min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
 .kt-tranbox-header__menu .kt-tranbox-header__font-size > button { justify-content: center; padding: 0; width: 30px; min-height: 32px; }
 
-.kt-tranbox-content { container-type: inline-size; container-name: kt-translation-content; padding: 10px !important; background: var(--kt-sf0) !important; color: var(--kt-on) !important; }
+.kt-tranbox-content { container-type: inline-size; container-name: kt-translation-content; padding: 10px !important; background: var(--kt-sf0, ${M3_COLORS.dark.surface}) !important; color: var(--kt-on) !important; }
 .KT-draggable-body .kt-tranbox-content { padding-bottom: 2px !important; }
 .kt-translation-config-row { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .kt-translation-config-row > .kt-translation-config { flex: 1; min-width: 0; }

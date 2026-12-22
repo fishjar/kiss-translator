@@ -18,6 +18,14 @@ export const CLIENT_EXTS = [
   CLIENT_THUNDERBIRD,
 ];
 
+// Lite keeps the settings entry for its availability dialog. Runtime imports
+// still need their own compile-time REACT_APP_LITE guards.
+export function isLocalAiClient() {
+  return [CLIENT_CHROME, CLIENT_EDGE, CLIENT_FIREFOX].includes(
+    process.env.REACT_APP_CLIENT
+  );
+}
+
 // 默认 User-Agent，在某些 API 请求（如 DeepLFree 或部分防爬虫的机器翻译 API）时作为 Headers 模拟浏览器发送
 export const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36";

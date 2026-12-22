@@ -5,6 +5,7 @@ import Apis from "./Apis";
 import { SettingsSearchContext } from "./SettingsSearchTarget";
 import {
   DEFAULT_API_LIST,
+  OPT_TRANS_APIMART,
   OPT_TRANS_BUILTINAI,
   GEMINI_INTERACTIONS_URL,
   OPT_TRANS_OPENAI,
@@ -108,7 +109,7 @@ jest.mock("../../libs/modelList", () => ({
 
 jest.mock("./LocalModelSelect", () => {
   const React = require("react");
-  return function LocalModelSelect({ value, onChange }) {
+  function LocalModelSelect({ value, onChange }) {
     return React.createElement(
       "div",
       null,
@@ -119,7 +120,8 @@ jest.mock("./LocalModelSelect", () => {
         onChange: (event) => onChange(event.target.value),
       })
     );
-  };
+  }
+  return { __esModule: true, default: LocalModelSelect };
 });
 
 jest.mock("./ReusableAutocomplete", () => {
@@ -1474,6 +1476,34 @@ describe("Apis model list", () => {
     view.unmount();
   });
 
+  test("drops remote options on key change without changing the model or presets", async () => {
+    fetchModelCatalog.mockResolvedValueOnce({
+      models: ["private-model"],
+      thinkingCapabilities: {},
+    });
+    const api = createApi({
+      apiType: OPT_TRANS_APIMART,
+      enabledCapabilities: ["translate"],
+      model: "manual-model",
+    });
+    const view = await renderApis(api);
+    try {
+      const modelInput = getInput(view.container, "model");
+      const presets = modelInput.dataset.options;
+      expect(presets).toBeTruthy();
+      await act(async () => Simulate.focus(modelInput));
+      expect(modelInput.dataset.options).toContain("private-model");
+
+      await view.rerender([{ ...api, key: "other-key" }]);
+      const current = getInput(view.container, "model");
+      expect(current.dataset.options).toBe(presets);
+      expect(current.value).toBe("manual-model");
+      expect(fetchModelCatalog).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+    }
+  });
+
   test("resets model list error when url or key changes", async () => {
     fetchModelCatalog.mockRejectedValue(new Error("network failed"));
     const view = await renderApis();
@@ -2574,11 +2604,9 @@ describe("Apis static thinking normalization", () => {
       expect(
         getInput(view.container, "thinkingMode").getAttribute("aria-invalid")
       ).not.toBe("true");
-      if (thinkingMode === "disabled") {
-        expect(view.container.textContent).toContain(
-          "gemini_thinking_minimum_helper"
-        );
-      }
+      expect(
+        view.container.textContent.includes("gemini_thinking_minimum_helper")
+      ).toBe(thinkingMode === "disabled");
       await act(async () => {
         Simulate.click(
           Array.from(view.container.querySelectorAll("button")).find(
@@ -2869,6 +2897,34 @@ describe("service capability field filtering", () => {
     jest.clearAllMocks();
     document.body.innerHTML = "";
   });
+  test("switching a WASM translation service to Hy-MT3 ONNX keeps translation enabled on WebGPU", async () => {
+    const view = await renderApis(
+      createApi({
+        apiType: "LocalAI",
+        sourceType: "local",
+        modelRef: "hy-mt3-1.8b",
+        device: "wasm",
+        enabledCapabilities: ["translate"],
+      })
+    );
+    try {
+      await act(async () =>
+        Simulate.change(getInput(view.container, "modelRef"), {
+          target: { value: "hy-mt3-1.8b-onnx" },
+        })
+      );
+      expect(getInput(view.container, "device").value).toBe("webgpu");
+      await act(async () => Simulate.click(getSaveButton(view.container)));
+      expect(view.update.mock.calls.at(-1)[0]).toMatchObject({
+        modelRef: "hy-mt3-1.8b-onnx",
+        device: "webgpu",
+        enabledCapabilities: ["translate"],
+      });
+    } finally {
+      view.unmount();
+    }
+  });
+
   test("local TTS saves its voice, restores it, and resets it when switching engines", async () => {
     const original = createApi({
       apiType: "LocalAI",
@@ -3169,6 +3225,104 @@ test("quick translation cancels its request when its service detail unmounts", a
     await act(async () => finish({ trText: "late translation" }));
   } finally {
     if (!unmounted) view.unmount();
+    jest.clearAllMocks();
+  }
+});
+
+test("clearing legacy API hooks guards in-flight saves, rolls back on failure with feedback, and preserves other drafts", async () => {
+  const initialApi = createApi({
+    apiName: "Original Name",
+    reqHook: "return args;",
+  });
+  let currentApi = initialApi;
+  let settleUpdate;
+  let shouldFail = true;
+  let view;
+  const update = jest.fn((patch) => {
+    const previous = currentApi;
+    // 模拟 useStorage 乐观写入：先发布清空后的值，失败时回滚发布旧值再 reject
+    currentApi = { ...previous, ...patch };
+    let resolvePromise;
+    let rejectPromise;
+    const pending = new Promise((resolve, reject) => {
+      resolvePromise = resolve;
+      rejectPromise = reject;
+    });
+    settleUpdate = async () => {
+      if (shouldFail) {
+        currentApi = previous;
+        await view.rerender([currentApi]);
+        rejectPromise(new Error("Storage write failed"));
+      } else {
+        resolvePromise();
+      }
+      await Promise.resolve();
+    };
+    void view.rerender([currentApi]);
+    return pending;
+  });
+
+  view = await renderApis(initialApi, update);
+  try {
+    // 保留其他未保存草稿
+    const apiNameInput = getInput(view.container, "apiName");
+    await act(async () =>
+      Simulate.change(apiNameInput, {
+        target: { name: "apiName", value: "Unsaved Draft" },
+      })
+    );
+
+    const findClearButton = () =>
+      Array.from(view.container.querySelectorAll("button")).find((btn) =>
+        btn.textContent.includes("清理旧 Hook 并保存")
+      );
+    expect(findClearButton()).toBeDefined();
+
+    // 首次点击触发持久化，在途时重复点击被保护
+    await act(async () => {
+      findClearButton().click();
+    });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({ reqHook: "", resHook: "" });
+    const inFlightButton = findClearButton();
+    expect(!inFlightButton || inFlightButton.disabled).toBe(true);
+    await act(async () => {
+      inFlightButton?.click();
+    });
+    expect(update).toHaveBeenCalledTimes(1);
+
+    // 持久化失败并回滚：显示错误反馈，保留重试入口及其他未保存草稿
+    await act(async () => {
+      await settleUpdate();
+    });
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain("Storage write failed");
+    await act(async () => {
+      Array.from(dialog.querySelectorAll("button"))
+        .find((button) => button.textContent === "知道了")
+        .click();
+    });
+
+    const retryButton = findClearButton();
+    expect(retryButton).toBeDefined();
+    expect(retryButton.disabled).toBe(false);
+    expect(getInput(view.container, "apiName").value).toBe("Unsaved Draft");
+
+    // 再次点击一键重试成功：仅清理 Hook，继续保留其他未保存草稿
+    shouldFail = false;
+    await act(async () => {
+      retryButton.click();
+    });
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenLastCalledWith({ reqHook: "", resHook: "" });
+    await act(async () => {
+      await settleUpdate();
+    });
+    expect(findClearButton()).toBeUndefined();
+    expect(getInput(view.container, "apiName").value).toBe("Unsaved Draft");
+  } finally {
+    view.unmount();
     jest.clearAllMocks();
   }
 });

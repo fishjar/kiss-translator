@@ -15,6 +15,15 @@ const NARROW_OPTIONS_MAIN_STYLES = String.raw`
   .kt-settings-segmented,
   .kt-settings-range { width: 100%; max-width: none; }
   .kt-settings-segmented > button { padding-inline: 8px; }
+  .kt-settings-color-header { flex-wrap: wrap; gap: 10px; }
+  .kt-settings-color-header .kt-settings-row__copy { flex-basis: 180px; }
+  .kt-settings-color-options { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .kt-settings-color-options .kt-settings-segmented { width: 100%; max-width: 340px; margin-bottom: 6px; }
+  .kt-settings-color-options .kt-settings-segmented > button { padding-inline: 4px; }
+  .kt-settings-color-options .kt-settings-segmented__label { gap: 4px; }
+  .kt-settings-icon-presets { gap: 6px; }
+  /* Fit three presets per row with room for gaps and wider translations. */
+  .kt-settings-preset-chip { flex: 1 0 25%; justify-content: center; padding-inline: 6px; }
   .kt-settings-row--inline .kt-settings-row__control { width: 100%; flex-wrap: wrap; row-gap: 10px; }
   .kt-settings-row--inline .icon-style-control { flex-wrap: wrap; row-gap: 10px; width: 100%; }
   .kt-settings-segmented--trigger { grid-template-columns: repeat(2, minmax(0, 1fr)); display: grid; border-radius: 12px; }
@@ -225,6 +234,8 @@ button.kt-options-nav__link { width: 100%; border: none; background: transparent
 .kt-settings-select:not(.kt-settings-select--with-label) .MuiSelect-select { padding: 11px 34px 11px 14px; }
 .kt-settings-segmented { width: 100%; min-width: 0; max-width: 100%; min-height: 44px; gap: 2px; overflow: hidden; padding: 3px; border: 1px solid color-mix(in srgb, var(--kt-linev) 72%, transparent); border-radius: 999px; background: var(--kt-sf0); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .04); }
 .kt-settings-segmented > button { min-width: 0; min-height: 36px; flex: 1 1 auto; overflow: hidden; padding: 6px 10px; border: 0 !important; border-radius: 999px !important; color: var(--kt-onv); font-size: var(--kt-settings-font-size); line-height: 20px; text-transform: none; transition: background-color .2s ease, color .2s ease, box-shadow .2s ease; white-space: normal; }
+/* 4.5em 给勾选图标和短标签留出空间。窄屏上限为 30%，让三个按钮及其间距都能放下。 */
+.kt-settings-segmented.kt-settings-segmented--touch-mode > button { min-width: min(4.5em, 30%); padding-inline: 6px; }
 .kt-settings-segmented > button.Mui-selected { background: var(--kt-secc); color: var(--kt-onsecc); font-weight: 650; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kt-onsecc) 24%, transparent); }
 @media (hover: hover) {
   .kt-settings-segmented > button.Mui-selected:hover { background: color-mix(in srgb, var(--kt-onsecc) 8%, var(--kt-secc)); }
@@ -260,9 +271,12 @@ button.kt-options-nav__link { width: 100%; border: none; background: transparent
 .kt-settings-color-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; }
 .kt-settings-color-badge { display: inline-flex; flex: none; align-items: center; gap: 8px; padding: 5px 12px 5px 8px; border-radius: 999px; background: var(--kt-sf2); color: var(--kt-on); font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 600; }
 .kt-settings-color-badge__swatch { width: 16px; height: 16px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .15); }
-.kt-settings-presets-title { margin-bottom: 14px; color: var(--kt-onv); font-size: 12.5px; font-weight: 500; }
-.kt-settings-icon-presets { display: flex; flex-wrap: wrap; gap: 10px; }
-.kt-settings-preset-chip { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border: 1px solid color-mix(in srgb, var(--kt-linev) 72%, transparent); border-radius: 10px; background: var(--kt-sf2); color: var(--kt-on); font: inherit; white-space: nowrap; cursor: pointer; transition: background-color .15s ease, border-color .15s ease, transform .15s ease; }
+.kt-settings-color-options { display: grid; grid-template-columns: fit-content(25%) minmax(0, 1fr); align-items: center; gap: 14px 18px; }
+.kt-settings-color-label { color: var(--kt-onv); font-size: 12.5px; font-weight: 500; }
+.kt-settings-color-options .kt-settings-segmented { width: fit-content; max-width: 100%; }
+.kt-settings-color-options .kt-settings-segmented__label { display: inline-flex; align-items: center; gap: 6px; white-space: normal; }
+.kt-settings-icon-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.kt-settings-preset-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 8px; border: 1px solid color-mix(in srgb, var(--kt-linev) 72%, transparent); border-radius: 10px; background: var(--kt-sf2); color: var(--kt-on); font: inherit; white-space: nowrap; cursor: pointer; transition: background-color .15s ease, border-color .15s ease, transform .15s ease; }
 .kt-settings-preset-chip:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--kt-pri); }
 .kt-settings-preset-chip[aria-pressed="true"] { border-color: var(--kt-onsecc); background: var(--kt-secc); color: var(--kt-onsecc); }
 /* forced-colors 域 UA 丢弃上方 box-shadow 环并接管自定义底色/描边：焦点与选中
@@ -355,7 +369,7 @@ button.kt-options-nav__link { width: 100%; border: none; background: transparent
 .kt-api-detail__primary-actions,
 .kt-api-detail__secondary-actions,
 .kt-api-detail__status-actions { flex-wrap: wrap; }
-.kt-sync-methods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.kt-sync-methods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .kt-sync-method { min-height: 116px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; border: 1px solid var(--kt-linev); border-radius: 12px; background: var(--kt-sf0); box-shadow: inset 0 0 0 0 transparent; color: var(--kt-on); cursor: pointer; text-align: left; transition: border-color .3s, background-color .3s, box-shadow .3s, color .3s, transform .15s; }
 .kt-sync-method:active { transform: scale(.98); }
 .kt-sync-method[aria-checked="true"] { border-color: var(--kt-secc); background: var(--kt-secc); box-shadow: inset 0 0 0 1px var(--kt-secc); color: var(--kt-onsecc); }

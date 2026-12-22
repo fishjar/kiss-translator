@@ -591,10 +591,8 @@ export function FileTranslationProvider({ children }) {
                 padding: 0,
                 transform: "none",
                 "&:focus-visible": {
-                  // 浅档走主题主色（iconColor 桥接后随 accent 联动）；暗档保留
-                  // m3.js 暗色档 primary 定型字面量回退——未桥接时 accentColors
-                  // 默认档是 DEFAULT_ICON_COLOR 色相（teal 系），不等于暗色焦点环
-                  // 定型色 #A8C7FA，且对比度闸按 #A8C7FA 钉死。
+                  // Without a bridged color, keep the contrast-tested M3 dark
+                  // focus ring independent of the default accent palette.
                   outline:
                     theme.palette.mode === "dark"
                       ? `3px solid ${

@@ -1,9 +1,8 @@
 import { serviceInvocationOptions } from "./timeout";
 import browser from "webextension-polyfill";
 import { getSettingWithDefault } from "../libs/storage";
-import { localAiHost } from "../libs/localAiBackground";
 import { PROVIDER_PORT, PROVIDER_HOST_PORT } from "./bridge";
-import { acquireProviderHost } from "./hostLease";
+import { acquireExternalProviderHost } from "./hostLease";
 import { STOKEY_SETTING } from "../config/storage";
 import { availableServiceIds } from "./lifecycle";
 import { OPT_TRANS_SYSTEM_TTS } from "../config/apiConstants";
@@ -125,7 +124,8 @@ export function installProviderRelay() {
             );
           return;
         }
-        if (!globalThis.chrome?.offscreen?.createDocument) {
+        const lease = acquireExternalProviderHost();
+        if (!lease) {
           if (localAsr)
             throw Object.assign(
               new Error("Local ASR requires an Offscreen runtime host."),
@@ -136,9 +136,9 @@ export function installProviderRelay() {
             cancelLocal = serveProviderPort(client, start, invokeInstance);
           return;
         }
-        release = acquireProviderHost();
+        release = lease.release;
         try {
-          await localAiHost({ action: "ensure" });
+          await lease.ready;
         } catch (error) {
           if (localAsr) error.code = "HOST_STARTUP_FAILED";
           throw error;
@@ -148,7 +148,7 @@ export function installProviderRelay() {
           return;
         }
         host = browser.runtime.connect({ name: PROVIDER_HOST_PORT });
-        if (localAsr)
+        if (localAsr || process.env.REACT_APP_LITE === "true")
           hostReadyTimer = setTimeout(() => {
             if (disconnected) return;
             client.postMessage({
@@ -156,7 +156,7 @@ export function installProviderRelay() {
               error: {
                 code: "HOST_STARTUP_FAILED",
                 message:
-                  "Local ASR Offscreen host did not become ready within 10 seconds.",
+                  "Provider host did not become ready within 10 seconds.",
               },
             });
             cleanup();

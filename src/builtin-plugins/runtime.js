@@ -16,7 +16,6 @@ import {
   OPT_LANGS_TO_CODE,
 } from "./languageMappings";
 import { OPT_LANGS_SPEC_DEFAULT } from "../providers/sdk/languageDictionary";
-import { localHandlers } from "./local";
 import { speakNative } from "./system-speech";
 import { chatNative } from "./chat";
 import { recognizeNativeNetworkImage } from "../apis/vision";
@@ -53,7 +52,9 @@ function languageOptions(input, api, nativeOptions = {}) {
 }
 
 const handlers = {
-  ...localHandlers,
+  ...(process.env.REACT_APP_LITE !== "true"
+    ? require("./local").localHandlers
+    : {}),
   speak: speakNative,
   async detectLanguage(input, api, ctx) {
     const detector =
@@ -115,11 +116,19 @@ const handlers = {
       },
       ...languageOptions(input, api, ctx.nativeOptions),
       glossary: input.glossary,
-      docInfo: ctx.nativeOptions?.docInfo || {
-        ...input.document,
-        context: input.context || "",
-        summary: input.document?.summary || input.context || "",
-      },
+      docInfo:
+        ctx.nativeOptions?.docInfo ||
+        (input.context ||
+        input.document?.title ||
+        input.document?.description ||
+        input.document?.summary ||
+        input.document?.url
+          ? {
+              ...input.document,
+              context: input.context || "",
+              summary: input.document?.summary || input.context || "",
+            }
+          : undefined),
       textFormat: input.textFormat || "text",
       signal: ctx.signal,
     })) {
@@ -292,7 +301,7 @@ export function createNativeRegistry(
       id,
       Object.fromEntries(
         Object.entries(
-          id === OPT_TRANS_LOCALAI
+          process.env.REACT_APP_LITE !== "true" && id === OPT_TRANS_LOCALAI
             ? handlers
             : {
                 ...handlers,

@@ -46,7 +46,7 @@ function setup() {
     transApis: ["one", "two"].map((apiSlug) => ({
       apiSlug,
       apiType: "Plugin",
-      provider: { implementation: { kind: "script" } },
+      provider: { implementation: { kind: "declarative" } },
     })),
   });
   installProviderRelay();

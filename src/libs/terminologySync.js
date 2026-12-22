@@ -1,48 +1,50 @@
-import { STOKEY_SYNC } from "../config/storage";
-import { syncData } from "./sync";
-import { storage, getSyncWithDefault } from "./storage";
 import {
+  STOKEY_SYNC,
+  TERMINOLOGY_INDEX,
   TERMINOLOGY_SYNC_KEY,
+} from "../config/storage";
+import { storage } from "./storage";
+import { enqueueStorageSync } from "./storageState";
+import { canSyncDataset } from "./syncScope";
+import {
   exportTerminologyDataset,
   validateTerminologyDataset,
   applyTerminologyDataset,
 } from "./terminologyStorage";
 
-let pending;
-export function syncTerminology(options = {}) {
-  if (pending) return pending;
-  pending = performSync(options).finally(() => {
-    pending = null;
+// Take a fresh snapshot for each queued request, including edits that arrived
+// during an upload. A manual request must never share an automatic cancellation.
+export function syncTerminology(syncData, options = {}) {
+  return enqueueStorageSync(TERMINOLOGY_INDEX, async () => {
+    const snapshot = await storage.withTransaction(async (transaction) => {
+      const syncConfig = await transaction.getObj(STOKEY_SYNC);
+      // Check the local preference before reading any potentially large bodies.
+      if (
+        !canSyncDataset(syncConfig, TERMINOLOGY_SYNC_KEY, options.automatic) ||
+        !syncConfig?.syncKey ||
+        !syncConfig.syncEncryptKey
+      )
+        return;
+      return { value: await exportTerminologyDataset(transaction), syncConfig };
+    });
+    if (!snapshot) return;
+    const response = await syncData(TERMINOLOGY_SYNC_KEY, snapshot.value, {
+      ...options,
+      syncConfig: snapshot.syncConfig,
+      deferCommit: true,
+    });
+    if (!response) return;
+    const dataset = validateTerminologyDataset(response.value);
+    const accepted = await response.commit({
+      applyValue: async (transaction) => {
+        if (response.isNew) await applyTerminologyDataset(dataset, transaction);
+      },
+    });
+    if (!accepted)
+      throw new Error("Terminology changed during synchronization; sync again");
+    await response.migrateLegacy();
+    if (response.isNew)
+      globalThis.window?.dispatchEvent(new Event("kiss-terminology-changed"));
+    return { value: dataset, isNew: response.isNew };
   });
-  return pending;
-}
-
-async function performSync(options) {
-  const snapshot = await storage.withTransaction(async (transaction) => ({
-    value: await exportTerminologyDataset(transaction),
-    syncConfig: await transaction.getObj(STOKEY_SYNC),
-  }));
-  const syncConfig = snapshot.syncConfig || (await getSyncWithDefault());
-  const response = await syncData(TERMINOLOGY_SYNC_KEY, snapshot.value, {
-    ...options,
-    syncConfig,
-    deferCommit: true,
-  });
-  if (!response)
-    throw new Error(
-      "Configure cloud sync and encryption before syncing terminology"
-    );
-  const dataset = validateTerminologyDataset(response.value);
-  if (options.applyRemote === false && options.persistMeta === false)
-    return { ...response, value: dataset };
-  const accepted = await response.commit({
-    applyValue: async (transaction) => {
-      if (response.isNew) await applyTerminologyDataset(dataset, transaction);
-    },
-  });
-  if (!accepted)
-    throw new Error("Terminology changed during synchronization; sync again");
-  await response.migrateLegacy();
-  globalThis.window?.dispatchEvent(new Event("kiss-terminology-changed"));
-  return { value: dataset, isNew: response.isNew };
 }

@@ -197,7 +197,7 @@ describe("YouTube ASR settings", () => {
               enabledCapabilities: ["transcribe"],
               provider: {
                 apiVersion: 1,
-                implementation: { kind: "script" },
+                implementation: { kind: "declarative" },
                 capabilities: {
                   transcribe: {
                     handler: "transcribe",
@@ -249,7 +249,7 @@ describe("YouTube ASR settings", () => {
             reason === "capability-off" ? [] : ["transcribe"],
           provider: {
             apiVersion: 1,
-            implementation: { kind: "script" },
+            implementation: { kind: "declarative" },
             capabilities: {
               transcribe: { handler: "transcribe", outputModes: ["complete"] },
             },
@@ -968,6 +968,18 @@ describe("hover lookup dismissal settings", () => {
 
     const termSection = sections[terminologyIndex];
     expect(termSection.querySelector(".kt-settings-card")).not.toBeNull();
+    view.unmount();
+  });
+
+  test("renders toLang2 selector with subtitle-specific helper text and disabled default", () => {
+    const view = renderSubtitle({ toLang: "en", toLang2: "" });
+    act(() =>
+      view.container.querySelector(".MuiAccordionSummary-root").click()
+    );
+    const input = view.container.querySelector('input[name="toLang2"]');
+    expect(input).not.toBeNull();
+    expect(input.value).toBe("");
+    expect(view.container.textContent).toContain("subtitle_to_lang2_helper");
     view.unmount();
   });
 });

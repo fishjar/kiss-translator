@@ -34,6 +34,7 @@ import TranslationPanelHeader from "../../components/TranslationPanel/Header";
 import TranslationPanelContent from "../../components/TranslationPanel/Content";
 import { useSetting } from "../../hooks/Setting";
 import { useSeparateWindowBounds } from "../../hooks/SeparateWindowBounds";
+import { fitSeparateWindowWidth } from "../../libs/separateWindowBounds";
 import { browser } from "../../libs/browser";
 import {
   client,
@@ -103,18 +104,9 @@ function useFitSeparateWindow(enabled, panelRef) {
             currentWindow.width - window.innerWidth * layoutZoom
           );
           const availWidth = window.screen?.availWidth * screenScale;
-          const maxWidth = Number.isFinite(availWidth)
-            ? availWidth - 40
-            : Infinity;
-          // Match the background's width limits before measuring wrapped text.
-          const width = Math.round(
-            Math.max(
-              360,
-              Math.min(
-                SEPARATE_WINDOW_CONTENT_WIDTH * layoutZoom + chromeWidth,
-                maxWidth
-              )
-            )
+          const width = fitSeparateWindowWidth(
+            SEPARATE_WINDOW_CONTENT_WIDTH * layoutZoom + chromeWidth,
+            availWidth
           );
           const contentWidth = Math.min(
             SEPARATE_WINDOW_CONTENT_WIDTH,
@@ -193,7 +185,7 @@ export function Trantab({ isSeparate = false, isVisible = true }) {
   const lastClipboardTextRef = useRef("");
   const textRef = useRef(text);
 
-  const separateWindowTitle = `${i18n("popup_text_translation")} · ${process.env.REACT_APP_NAME}`;
+  const separateWindowTitle = `${i18n("popup_text_translation")} · ${process.env.REACT_APP_NAME}${process.env.REACT_APP_LITE === "true" ? " Lite" : ""}`;
   useEffect(() => {
     if (!isSeparate) return undefined;
     const previousTitle = document.title;

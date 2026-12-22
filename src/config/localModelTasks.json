@@ -32,6 +32,8 @@
     "unlimited-ocr-iq2m": ["webgpu", "wasm"],
     "hy-mt2-1.8b": ["webgpu", "wasm"],
     "hy-mt2-1.8b-onnx": ["webgpu", "wasm"],
+    "hy-mt3-1.8b": ["webgpu", "wasm"],
+    "hy-mt3-1.8b-onnx": ["webgpu"],
     "index-translate-2b": ["webgpu", "wasm"],
     "laya-multilingual-fp16": ["webgpu", "wasm"],
     "laya-multilingual-int8": ["webgpu", "wasm"]
@@ -62,6 +64,8 @@
     "unlimited-ocr-iq2m": "ocr-vlm",
     "hy-mt2-1.8b": "llm",
     "hy-mt2-1.8b-onnx": "llm",
+    "hy-mt3-1.8b": "llm",
+    "hy-mt3-1.8b-onnx": "llm",
     "index-translate-2b": "llm",
     "laya-multilingual-fp16": "decision",
     "laya-multilingual-int8": "decision"

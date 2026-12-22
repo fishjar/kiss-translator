@@ -1,5 +1,5 @@
 import { syncTerminology } from "./terminologySync";
-import { syncData } from "./sync";
+import { STOKEY_SYNC } from "../config/storage";
 import { storage } from "./storage";
 import {
   TERMINOLOGY_SYNC_KEY,
@@ -9,7 +9,7 @@ import {
 
 jest.mock("./client", () => ({ isExt: false, isGm: false }));
 jest.mock("webextension-polyfill", () => ({}));
-jest.mock("./sync", () => ({ syncData: jest.fn() }));
+const syncData = jest.fn();
 const table = (id) => ({
   id,
   name: id,
@@ -18,12 +18,17 @@ const table = (id) => ({
   aiTerms: "",
   normalMatchMode: "auto",
 });
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear();
+  await storage.setObj(STOKEY_SYNC, {
+    syncDataTypes: ["terminology"],
+    syncKey: "fixture",
+    syncEncryptKey: "fixture",
+  });
   jest.clearAllMocks();
 });
 
-test("only explicit synchronization exports and adopts the full validated dataset", async () => {
+test("an opted-in synchronization exports and adopts the full validated dataset", async () => {
   await saveTerminologyTable(table("local"));
   expect(syncData).not.toHaveBeenCalled();
   const remote = { formatVersion: 1, tables: [table("remote")] };
@@ -36,7 +41,7 @@ test("only explicit synchronization exports and adopts the full validated datase
     },
     migrateLegacy: jest.fn(),
   });
-  await syncTerminology();
+  await syncTerminology(syncData);
   expect(syncData).toHaveBeenCalledWith(
     TERMINOLOGY_SYNC_KEY,
     { formatVersion: 1, tables: [table("local")] },
@@ -49,14 +54,14 @@ test("network errors and invalid remote versions leave local tables intact", asy
   await saveTerminologyTable(table("local"));
   const before = await exportTerminologyDataset();
   syncData.mockRejectedValueOnce(new Error("offline"));
-  await expect(syncTerminology()).rejects.toThrow("offline");
+  await expect(syncTerminology(syncData)).rejects.toThrow("offline");
   const commit = jest.fn();
   syncData.mockResolvedValueOnce({
     value: { formatVersion: 9, tables: [] },
     isNew: true,
     commit,
   });
-  await expect(syncTerminology()).rejects.toThrow("dataset");
+  await expect(syncTerminology(syncData)).rejects.toThrow("dataset");
   expect(commit).not.toHaveBeenCalled();
   expect(await exportTerminologyDataset()).toEqual(before);
 });
@@ -68,6 +73,6 @@ test("a rejected concurrent commit reports failure instead of reporting success"
     isNew: true,
     commit: async () => false,
   });
-  await expect(syncTerminology()).rejects.toThrow("changed");
+  await expect(syncTerminology(syncData)).rejects.toThrow("changed");
   expect((await exportTerminologyDataset()).tables).toEqual([table("local")]);
 });

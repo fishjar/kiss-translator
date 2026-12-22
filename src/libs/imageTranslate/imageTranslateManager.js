@@ -116,15 +116,22 @@ export class ImageTranslateManager {
         isCurrent,
       }) => {
         if (!isCurrent()) return;
-        this.openBox({
-          imageElement,
+        return this.openImage(imageElement, action, {
           selectedRegions,
           showLayoutOverlay,
-          sourceBusy: true,
         });
-        return this.#prepareImage(imageElement, action);
       },
     });
+  }
+
+  openImage(imageElement, action, { selectedRegions, showLayoutOverlay } = {}) {
+    this.openBox({
+      imageElement,
+      selectedRegions,
+      showLayoutOverlay,
+      sourceBusy: true,
+    });
+    return this.#prepareImage(imageElement, action);
   }
 
   #toggleBox() {

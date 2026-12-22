@@ -23,7 +23,7 @@ test("a non-extension context cannot enter the background plugin route", () => {
   isBg.mockReturnValue(true);
   const api = {
     apiSlug: "external",
-    provider: { implementation: { kind: "script" } },
+    provider: { implementation: { kind: "declarative" } },
   };
   invokeScene(api, "translate", {});
   expect(invokeBackgroundPlugin).not.toHaveBeenCalled();
@@ -98,7 +98,7 @@ test.each([undefined, { implementation: { kind: "native" } }])(
 test("an external snapshot routes by existing instance ID through the privileged bridge", () => {
   const external = {
     apiSlug: "external",
-    provider: { implementation: { kind: "script" } },
+    provider: { implementation: { kind: "declarative" } },
   };
   const input = { text: "hello" };
   invokeScene(external, "dictionary", input, { timeoutMs: 100 });

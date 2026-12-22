@@ -62,6 +62,34 @@ jest.mock("./CopyBtn", () => {
     );
 });
 
+jest.mock("./FavBtn", () => {
+  const React = require("react");
+
+  return {
+    __esModule: true,
+    default: ({ word, source, autoCollect }) =>
+      React.createElement(
+        "button",
+        {
+          type: "button",
+          "data-testid": "ai-dict-fav",
+          "data-word": word,
+          "data-source-sentence": source?.sentence || "",
+          "data-source-url": source?.url || "",
+          "data-auto-collect": String(autoCollect),
+        },
+        "favorite"
+      ),
+    AutoFavWord: ({ word, source }) =>
+      React.createElement("span", {
+        "data-testid": "auto-fav-word",
+        "data-word": word,
+        "data-source-sentence": source?.sentence || "",
+        "data-source-url": source?.url || "",
+      }),
+  };
+});
+
 async function flushEffects() {
   await act(async () => {
     await Promise.resolve();
@@ -154,6 +182,38 @@ describe("AiDictCont", () => {
       copyButton.compareDocumentPosition(speechButton) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+    expect(container.querySelector("[data-testid='ai-dict-fav']")).toBeNull();
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
+  test("renders favorite button next to copy and speech when canFavorite is enabled", async () => {
+    apiDict.mockResolvedValueOnce("## library\n\n- book room");
+    const source = {
+      sentence: "The library is open.",
+      url: "https://example.com/article",
+    };
+
+    const { container, root } = renderAiDictCont({
+      canFavorite: true,
+      source,
+    });
+    await flushEffects();
+
+    const speechButton = container.querySelector("[data-testid='browser-tts']");
+    const favButton = container.querySelector("[data-testid='ai-dict-fav']");
+
+    expect(favButton).not.toBeNull();
+    expect(favButton.dataset.word).toBe("library");
+    expect(favButton.dataset.sourceSentence).toBe(source.sentence);
+    expect(favButton.dataset.sourceUrl).toBe(source.url);
+    expect(favButton.dataset.autoCollect).toBe("false");
+    expect(
+      speechButton.compareDocumentPosition(favButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
 
     act(() => {
       root.unmount();
@@ -165,6 +225,30 @@ describe("AiDictCont", () => {
     await flushEffects();
 
     expect(container.querySelector("[data-testid='browser-tts']")).toBeNull();
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
+  test("mounts AutoFavWord immediately while loading when canFavorite is enabled", () => {
+    apiDict.mockReturnValueOnce(new Promise(() => {}));
+    const source = {
+      sentence: "The library is open.",
+      url: "https://example.com/article",
+    };
+
+    const { container, root } = renderAiDictCont({
+      text: "loading-word",
+      canFavorite: true,
+      source,
+    });
+
+    const autoFav = container.querySelector("[data-testid='auto-fav-word']");
+    expect(autoFav).not.toBeNull();
+    expect(autoFav.dataset.word).toBe("loading-word");
+    expect(autoFav.dataset.sourceSentence).toBe(source.sentence);
+    expect(container.querySelector("[data-testid='ai-dict-fav']")).toBeNull();
 
     act(() => {
       root.unmount();

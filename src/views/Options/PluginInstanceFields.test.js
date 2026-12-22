@@ -53,7 +53,7 @@ const api = {
   provider: {
     apiVersion: 1,
     name: "Chat",
-    implementation: { kind: "script" },
+    implementation: { kind: "declarative" },
     code: "exports.chat = () => ({text:'ok'})",
     capabilities: { chat: { handler: "chat" } },
     settings: [{ key: "baseUrl", type: "text", label: "API 地址" }],

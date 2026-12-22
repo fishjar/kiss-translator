@@ -45,7 +45,7 @@ test.each(
         {
           id: "text",
           name: "Text",
-          implementation: { kind: "script", entry: "text.js" },
+          implementation: { kind: "declarative", entry: "text.js" },
           capabilities: {
             translate: { handler: "translate", batch: { supported: true } },
             dictionary: { handler: "dictionary" },
@@ -193,7 +193,7 @@ test.each([
     const api = {
       apiType: "Plugin",
       provider: {
-        implementation: { kind: "script" },
+        implementation: { kind: "declarative" },
         capabilities: { [capability]: { handler: capability } },
         defaultPrompts: {
           [slot]: [{ id: "default", name: "Preset", systemPrompt: "Rules" }],
