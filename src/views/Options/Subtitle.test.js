@@ -970,6 +970,18 @@ describe("hover lookup dismissal settings", () => {
     expect(termSection.querySelector(".kt-settings-card")).not.toBeNull();
     view.unmount();
   });
+
+  test("renders toLang2 selector with subtitle-specific helper text and disabled default", () => {
+    const view = renderSubtitle({ toLang: "en", toLang2: "" });
+    act(() =>
+      view.container.querySelector(".MuiAccordionSummary-root").click()
+    );
+    const input = view.container.querySelector('input[name="toLang2"]');
+    expect(input).not.toBeNull();
+    expect(input.value).toBe("");
+    expect(view.container.textContent).toContain("subtitle_to_lang2_helper");
+    view.unmount();
+  });
 });
 
 describe("combine context and video summary setting", () => {

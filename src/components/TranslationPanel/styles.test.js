@@ -1,4 +1,30 @@
+import { M3_COLORS } from "../../styles/m3";
 import { TRANSLATION_PANEL_STYLES } from "./styles";
+
+// 面板五层可见表面共用暗色 surface 回退，避免 Dark Reader 改写变量名却
+// 未定义对应变量时背景透明；变量可用时仍优先使用正常浅/深主题令牌。
+describe("TranslationPanel surfaces keep an opaque Dark Reader fallback", () => {
+  test.each([
+    ".kt-translation-panel",
+    ".kt-translation-panel__body",
+    ".kt-tranbox-header",
+    ".kt-tranbox-header__menu",
+    ".kt-tranbox-content",
+  ])("%s background uses the dark surface fallback", (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const rule = TRANSLATION_PANEL_STYLES.match(
+      new RegExp(`${escaped}\\s*\\{([^}]*)\\}`)
+    )?.[1];
+    expect(rule).toBeDefined();
+    expect(rule).toContain(
+      `background: var(--kt-sf0, ${M3_COLORS.dark.surface})`
+    );
+  });
+
+  test("panel styles do not depend on Dark Reader private variables", () => {
+    expect(TRANSLATION_PANEL_STYLES).not.toContain("--darkreader-");
+  });
+});
 
 // 选中/按下/hover 态统一走 secondary-container 族令牌。
 describe("TranslationPanel pressed/checked states use the secondary-container tokens", () => {

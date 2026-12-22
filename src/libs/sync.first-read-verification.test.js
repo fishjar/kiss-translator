@@ -9,17 +9,21 @@ import {
   apiUpdateGistFile,
 } from "../apis";
 import {
+  CURRENT_SETTINGS_VERSION,
+  KV_SETTING_KEY,
   KV_WORDS_KEY,
   OPT_SYNCTYPE_GIST,
   OPT_SYNCTYPE_S3,
   OPT_SYNCTYPE_WEBDAV,
   OPT_SYNCTYPE_WORKER,
+  STOKEY_SETTING,
   STOKEY_SYNC,
   STOKEY_WORDS,
 } from "../config";
 import { fetchData } from "./fetch";
 import { getSyncWithDefault, putSync, storage } from "./storage";
 import { syncSelectedData, trySyncWords } from "./sync";
+import { resetOverviewSettings } from "./overviewBackup";
 import { changeSyncEncryptKey } from "./syncKeyRotation";
 import { decryptSyncValue, encryptSyncValue } from "./syncCrypto";
 import { useFavWords } from "../hooks/FavWords";
@@ -213,6 +217,38 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
 });
+
+test.each([{}, { firstAttemptAt: 100 }])(
+  "a reset outside the sync selection preserves the first cloud download with metadata %j",
+  async (meta) => {
+    await seedConfiguration(OPT_SYNCTYPE_WORKER);
+    await putSync({
+      syncDataTypes: ["words"],
+      syncMeta: { [KV_SETTING_KEY]: meta },
+    });
+    await storage.setObj(STOKEY_SETTING, {
+      version: CURRENT_SETTINGS_VERSION,
+      darkMode: "light",
+    });
+    const cloud = { version: CURRENT_SETTINGS_VERSION, darkMode: "dark" };
+    apiSyncData.mockResolvedValue({
+      key: KV_SETTING_KEY,
+      value: await encryptSyncValue(JSON.stringify(cloud), CORRECT_KEY),
+      updateAt: 50000,
+    });
+
+    await resetOverviewSettings();
+    expect(apiSyncData).not.toHaveBeenCalled();
+    await putSync({ syncDataTypes: ["setting"] });
+    await syncSelectedData();
+    expect(apiSyncData).toHaveBeenCalledTimes(1);
+    expect(apiSyncData.mock.calls[0][2]).toMatchObject({
+      key: KV_SETTING_KEY,
+      updateAt: 0,
+    });
+    expect(await storage.getObj(STOKEY_SETTING)).toEqual(cloud);
+  }
+);
 
 test.each([50001, 75000])(
   "Worker rotation preserves a concurrent edit at %i and can retry",

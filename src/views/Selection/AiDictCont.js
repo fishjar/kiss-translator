@@ -10,6 +10,7 @@ import { RefreshRoundedIcon } from "../../components/icons";
 import { useI18n } from "../../hooks/I18n";
 import { BrowserTtsBtn } from "./AudioBtn";
 import CopyBtn from "./CopyBtn";
+import FavBtn, { AutoFavWord } from "./FavBtn";
 
 const pendingRequests = new Map();
 
@@ -45,6 +46,8 @@ export default function AiDictCont({
   context = "",
   ttsApiSlug = "",
   requestRevision = 0,
+  source = null,
+  canFavorite = false,
 }) {
   const i18n = useI18n();
   const [markdown, setMarkdown] = useState("");
@@ -161,8 +164,10 @@ export default function AiDictCont({
     }
   }, [requestRevision]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  let content = null;
+
   if (error) {
-    return (
+    content = (
       <Alert
         severity="error"
         // 失败重试入口独立于宿主的提交链：AI 词典请求失败时即使普通翻译
@@ -181,79 +186,90 @@ export default function AiDictCont({
         {error.message}
       </Alert>
     );
-  }
-
-  if (loading && !markdown) {
-    return <CircularProgress size={16} />;
-  }
-
-  if (!markdown) {
-    return null;
+  } else if (loading && !markdown) {
+    content = <CircularProgress size={16} />;
+  } else if (markdown) {
+    content = (
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr) auto",
+          columnGap: 1,
+          alignItems: "start",
+          "& > :first-of-type": { mt: 0 },
+          "& > :last-child": { mb: 0 },
+          "& h1, & h2, & h3, & h4, & h5, & h6": {
+            fontSize: "1em",
+            fontWeight: 700,
+            lineHeight: 1.55,
+            mt: 1.25,
+            mb: 0.75,
+          },
+          "& p": { my: 1 },
+          "& ul, & ol": { pl: 3, my: 1 },
+          "& blockquote": {
+            m: 0,
+            pl: 1.5,
+            borderLeft: "3px solid",
+            borderColor: "divider",
+            color: "text.secondary",
+          },
+          "& code": {
+            px: 0.5,
+            py: 0.1,
+            borderRadius: "4px",
+            bgcolor: "action.hover",
+          },
+        }}
+      >
+        <Box
+          sx={{
+            gridColumn: 2,
+            gridRow: 1,
+            display: "flex",
+            alignItems: "center",
+          }}
+        >
+          {loading && (
+            <CircularProgress size={12} sx={{ mr: 0.5, flexShrink: 0 }} />
+          )}
+          <CopyBtn
+            text={markdown}
+            title={i18n("copy")}
+            copiedLabel={i18n("copy_success", "Copied")}
+          />
+          <BrowserTtsBtn
+            serviceId={ttsApiSlug}
+            text={text}
+            lang={speechLang || fromLang || "en-US"}
+            title={i18n("read_aloud")}
+            stopTitle={i18n("stop_speaking")}
+          />
+          {canFavorite && (
+            <FavBtn
+              word={text}
+              title={i18n("collect")}
+              source={source}
+              // 自动收藏已由上方 AutoFavWord 在面板挂载时触发，此处关闭避免重复尝试。
+              autoCollect={false}
+            />
+          )}
+        </Box>
+        <Typography
+          component="div"
+          sx={{ gridColumn: 1, gridRow: 1, minWidth: 0 }}
+        >
+          <ReactMarkdown>{markdown}</ReactMarkdown>
+        </Typography>
+      </Box>
+    );
   }
 
   return (
-    <Box
-      sx={{
-        display: "grid",
-        gridTemplateColumns: "minmax(0, 1fr) auto",
-        columnGap: 1,
-        alignItems: "start",
-        "& > :first-of-type": { mt: 0 },
-        "& > :last-child": { mb: 0 },
-        "& h1, & h2, & h3, & h4, & h5, & h6": {
-          fontSize: "1em",
-          fontWeight: 700,
-          lineHeight: 1.55,
-          mt: 1.25,
-          mb: 0.75,
-        },
-        "& p": { my: 1 },
-        "& ul, & ol": { pl: 3, my: 1 },
-        "& blockquote": {
-          m: 0,
-          pl: 1.5,
-          borderLeft: "3px solid",
-          borderColor: "divider",
-          color: "text.secondary",
-        },
-        "& code": {
-          px: 0.5,
-          py: 0.1,
-          borderRadius: "4px",
-          bgcolor: "action.hover",
-        },
-      }}
-    >
-      <Box
-        sx={{
-          gridColumn: 2,
-          gridRow: 1,
-          display: "flex",
-          alignItems: "center",
-        }}
-      >
-        {loading && (
-          <CircularProgress size={12} sx={{ mr: 0.5, flexShrink: 0 }} />
-        )}
-        <CopyBtn
-          text={markdown}
-          title={i18n("copy")}
-          copiedLabel={i18n("copy_success", "Copied")}
-        />
-        <BrowserTtsBtn
-          serviceId={ttsApiSlug}
-          text={text}
-          lang={speechLang || fromLang || "en-US"}
-          title={i18n("read_aloud")}
-          stopTitle={i18n("stop_speaking")}
-        />
-      </Box>
-      <Typography
-        component="div"
-        sx={{ gridColumn: 1, gridRow: 1, minWidth: 0 }}
-      >
-        <ReactMarkdown>{markdown}</ReactMarkdown>
-      </Typography>
-    </Box>
+    <>
+      {/* 置于 loading/error 分支之外，确保 AI 词典查词时立即触发自动收藏，不依赖首字返回 */}
+      {canFavorite && <AutoFavWord word={text} source={source} />}
+      {content}
+    </>
   );
 }

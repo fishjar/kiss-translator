@@ -1,9 +1,12 @@
-import { apiMicrosoftDict } from "../apis/index.js";
-import { WordTooltipController } from "./wordHover";
+import { apiMicrosoftDict, apiTranslate } from "../apis/index.js";
+import { WordTooltipController, wrapWordsWithSpans } from "./wordHover";
 import { normalizeHoverLookupCloseDelay } from "./modes";
 import { KISS_UI_SELECTOR } from "../libs/kissUi";
 
-jest.mock("../apis/index.js", () => ({ apiMicrosoftDict: jest.fn() }));
+jest.mock("../apis/index.js", () => ({
+  apiMicrosoftDict: jest.fn(),
+  apiTranslate: jest.fn(),
+}));
 jest.mock("./favoriteWords.js", () => ({
   saveFavoriteWordIfMissing: jest.fn(async () => {}),
   createFavoriteButton: () => {
@@ -46,6 +49,7 @@ const open = async (word) => {
 beforeEach(() => {
   jest.useFakeTimers();
   apiMicrosoftDict.mockReset().mockResolvedValue(result);
+  apiTranslate.mockReset().mockResolvedValue({ trText: "hola" });
 });
 afterEach(() => {
   controllers.splice(0).forEach((c) => c.destroy());
@@ -185,3 +189,167 @@ test.each([null, new Error("offline"), result])(
     expect(onClose).toHaveBeenCalledTimes(1);
   }
 );
+
+test("wrapWordsWithSpans keeps combining marks and accents intact while skipping CJK", () => {
+  expect(wrapWordsWithSpans("مَرْحَبًا")).toBe(
+    '<span class="kiss-subtitle-word" data-word="مَرْحَبًا">مَرْحَبًا</span>'
+  );
+  const nfdSpanish = "canción".normalize("NFD");
+  expect(wrapWordsWithSpans(nfdSpanish)).toBe(
+    `<span class="kiss-subtitle-word" data-word="${nfdSpanish}">${nfdSpanish}</span>`
+  );
+  expect(wrapWordsWithSpans("你好世界")).toBe("你好世界");
+  expect(wrapWordsWithSpans("hello 你好 español")).toBe(
+    '<span class="kiss-subtitle-word" data-word="hello">hello</span> 你好 <span class="kiss-subtitle-word" data-word="español">español</span>'
+  );
+});
+
+test("routes non-Chinese hover lookups through apiTranslate with AbortSignal and RTL output", async () => {
+  const apiSetting = { apiSlug: "google", apiType: "Google" };
+  const { controller, words } = setup({
+    getTranslationConfig: () => ({
+      apiSetting,
+      fromLang: "en",
+      toLang: "ar",
+      translateVariants: true,
+    }),
+  });
+  apiTranslate.mockResolvedValueOnce({ trText: "مرحبا" });
+  await open(words[0]);
+
+  expect(apiMicrosoftDict).not.toHaveBeenCalled();
+  expect(apiTranslate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: "hello",
+      fromLang: "en",
+      toLang: "ar",
+      apiSetting,
+      signal: expect.any(AbortSignal),
+    })
+  );
+  const body = controller.tooltipEl.querySelector(".kiss-word-translation");
+  expect(body.dir).toBe("auto");
+  expect(body.textContent).toBe("مرحبا");
+});
+
+test("flips direction when hovering the translated line with known fromLang", async () => {
+  document.body.innerHTML =
+    '<div id="words" data-kiss-line="translation"><span class="kiss-subtitle-word" data-word="hola">hola</span></div>';
+  const controller = new WordTooltipController({
+    getTranslationConfig: () => ({
+      apiSetting: { apiSlug: "google", apiType: "Google" },
+      fromLang: "en",
+      toLang: "es",
+      translateVariants: true,
+    }),
+  });
+  controllers.push(controller);
+  controller.attachSpanListeners(document.querySelector("#words"));
+  apiTranslate.mockResolvedValueOnce({ trText: "hello" });
+
+  await open(document.querySelector("span"));
+  expect(apiTranslate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: "hola",
+      fromLang: "es",
+      toLang: "en",
+    })
+  );
+  expect(controller.tooltipEl.textContent).toContain("es → en");
+});
+
+test("does not issue same-language lookup on translated line when fromLang is auto", async () => {
+  document.body.innerHTML =
+    '<div id="words" data-kiss-line="translation"><span class="kiss-subtitle-word" data-word="hola">hola</span></div>';
+  const controller = new WordTooltipController({
+    getTranslationConfig: () => ({
+      apiSetting: { apiSlug: "google", apiType: "Google" },
+      fromLang: "auto",
+      toLang: "es",
+    }),
+  });
+  controllers.push(controller);
+  controller.attachSpanListeners(document.querySelector("#words"));
+
+  await open(document.querySelector("span"));
+  expect(apiTranslate).not.toHaveBeenCalled();
+  expect(apiMicrosoftDict).not.toHaveBeenCalled();
+  expect(controller.tooltipEl.textContent).toContain(
+    "Source language unavailable"
+  );
+});
+
+test("guards missing apiSetting for non-Chinese target languages", async () => {
+  const { controller, words } = setup({
+    getTranslationConfig: () => ({
+      apiSetting: null,
+      fromLang: "en",
+      toLang: "es",
+    }),
+  });
+
+  await open(words[0]);
+  expect(apiTranslate).not.toHaveBeenCalled();
+  expect(apiMicrosoftDict).not.toHaveBeenCalled();
+  expect(controller.tooltipEl.textContent).toContain(
+    "Translation service unavailable"
+  );
+});
+
+test("aborts in-flight apiTranslate request when hiding or starting a new hover", async () => {
+  let capturedSignal;
+  apiTranslate.mockImplementationOnce(({ signal }) => {
+    capturedSignal = signal;
+    return new Promise(() => {});
+  });
+  const { controller, words } = setup({
+    getTranslationConfig: () => ({
+      apiSetting: { apiSlug: "google", apiType: "Google" },
+      fromLang: "en",
+      toLang: "es",
+    }),
+  });
+
+  await open(words[0]);
+  expect(capturedSignal.aborted).toBe(false);
+  controller.hideWordTooltip();
+  expect(capturedSignal.aborted).toBe(true);
+});
+
+test("repositions tooltip after dictionary lookup expands height", async () => {
+  const { controller, words } = setup();
+  words[0].getBoundingClientRect = () => ({
+    left: 200,
+    top: 300,
+    bottom: 320,
+    width: 60,
+    height: 20,
+  });
+  let height = 40;
+  const origAppend = document.body.appendChild.bind(document.body);
+  const appendSpy = jest
+    .spyOn(document.body, "appendChild")
+    .mockImplementation((node) => {
+      const res = origAppend(node);
+      if (node.classList?.contains("kiss-word-tooltip")) {
+        node.getBoundingClientRect = () => ({
+          left: 0,
+          top: 0,
+          width: 240,
+          height,
+        });
+      }
+      return res;
+    });
+  apiMicrosoftDict.mockImplementationOnce(async () => {
+    height = 180;
+    return result;
+  });
+
+  try {
+    await open(words[0]);
+    expect(controller.tooltipEl.style.top).toBe("110px");
+  } finally {
+    appendSpy.mockRestore();
+  }
+});

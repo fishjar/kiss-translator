@@ -10,7 +10,10 @@ import {
   apiSummarizeContext,
   apiSummarizeContextAndVideo,
 } from "../apis/index.js";
-import { BilingualSubtitleManager } from "./BilingualSubtitleManager.js";
+import {
+  BilingualSubtitleManager,
+  buildHoverTranslationConfig,
+} from "./BilingualSubtitleManager.js";
 import { YouTubeSubtitleList } from "./YouTubeSubtitleList.js";
 import { API_SPE_TYPES } from "../config";
 import { DEFAULT_SUMMARY_PROMPT } from "../config/prompt.js";
@@ -1188,6 +1191,7 @@ export class YouTubeCaptionProvider {
       [
         "apiSlug",
         "toLang",
+        "toLang2",
         "segSlug",
         "forceSubtitleRetranslate",
         "aiContextSlug",
@@ -1522,7 +1526,8 @@ export class YouTubeCaptionProvider {
     }
 
     try {
-      const { toLang } = this.#setting;
+      const effectiveSetting = this.#effectiveSetting(fromLang);
+      const { toLang } = effectiveSetting;
       this.#fullDescription = fullDescription || "";
       this.#rawSubtitleEvents = events;
       this.#subtitleListManager?.updateRawSubtitleEvents?.(events);
@@ -1575,8 +1580,8 @@ export class YouTubeCaptionProvider {
       )
         return;
       const [segmentationSignature, translationSignature] = await Promise.all([
-        captionSegmentationSignature(this.#setting),
-        captionTranslationSignature(this.#setting),
+        captionSegmentationSignature(effectiveSetting),
+        captionTranslationSignature(effectiveSetting),
       ]).catch(() => [null, null]);
       if (this.#isStaleProcessing(processingVersion)) return;
       this.#captionFinalCues.clear();
@@ -1590,6 +1595,7 @@ export class YouTubeCaptionProvider {
         segmentationSignature,
         translationSignature,
         complete: false,
+        hasFallback: false,
         generation: this.#captionCacheGeneration,
       };
       if (
@@ -1648,6 +1654,39 @@ export class YouTubeCaptionProvider {
   }
 
   /**
+   * Resolve the effective target language for a subtitle source language,
+   * falling back to `toLang2` when the caption language matches `toLang`.
+   *
+   * @private
+   * @param {string} [fromLang=this.#fromLang] Subtitle source language code.
+   * @returns {string} Effective target language code.
+   */
+  #resolveTargetLang(fromLang = this.#fromLang) {
+    const { toLang, toLang2, translateVariants = true } = this.#setting;
+    if (
+      fromLang &&
+      fromLang !== "auto" &&
+      toLang2 &&
+      isSameLang(fromLang, toLang, translateVariants) &&
+      !isSameLang(fromLang, toLang2, translateVariants)
+    ) {
+      return toLang2;
+    }
+    return toLang;
+  }
+
+  /**
+   * Build a shallow setting copy with the resolved target language for a source track.
+   *
+   * @private
+   * @param {string} [fromLang=this.#fromLang] Subtitle source language code.
+   * @returns {object} Setting snapshot with effective `toLang`.
+   */
+  #effectiveSetting(fromLang = this.#fromLang) {
+    return { ...this.#setting, toLang: this.#resolveTargetLang(fromLang) };
+  }
+
+  /**
    * 核心断句分句渲染调度器。
    * 负责将展平后的 flatEvents 传递给断句流程，并启动 BilingualSubtitleManager 实例。
    *
@@ -1668,6 +1707,7 @@ export class YouTubeCaptionProvider {
     signal,
   }) {
     try {
+      const effectiveSetting = this.#effectiveSetting(fromLang);
       if (
         !(await this.#prepareTerminology()) ||
         this.#isStaleProcessing(processingVersion)
@@ -1676,8 +1716,8 @@ export class YouTubeCaptionProvider {
       if (this.#captionCacheContext) {
         const [segmentationSignature, translationSignature] = await Promise.all(
           [
-            captionSegmentationSignature(this.#setting),
-            captionTranslationSignature(this.#setting),
+            captionSegmentationSignature(effectiveSetting),
+            captionTranslationSignature(effectiveSetting),
           ]
         ).catch(() => [null, null]);
         if (this.#isStaleProcessing(processingVersion)) return;
@@ -1685,6 +1725,7 @@ export class YouTubeCaptionProvider {
         if (context.segmentationSignature !== segmentationSignature) {
           this.#captionFinalCues.clear();
           context.complete = false;
+          context.hasFallback = false;
         } else if (context.translationSignature !== translationSignature) {
           for (const cue of this.#captionFinalCues.values())
             cue.translation = "";
@@ -1706,11 +1747,11 @@ export class YouTubeCaptionProvider {
       }
       const processingSetting = this.#hasRuntimeApiOverride
         ? {
-            ...this.#setting,
+            ...effectiveSetting,
             forceSubtitleRetranslate: true,
             isAsrTrack: this.#isAsrTrack,
           }
-        : { ...this.#setting, isAsrTrack: this.#isAsrTrack };
+        : { ...effectiveSetting, isAsrTrack: this.#isAsrTrack };
       const [subtitles, progressed, aiChunkScheduler] = await eventsToSubtitles(
         {
           videoId,
@@ -1803,8 +1844,20 @@ export class YouTubeCaptionProvider {
   }
 
   // Only finalized source chunks and successful translations enter this map.
-  #recordCaptionChunk({ subtitles, progressed, start, end }) {
+  #recordCaptionChunk({
+    subtitles,
+    progressed,
+    start,
+    end,
+    isFallback = false,
+    fallback = false,
+  }) {
     if (!this.#captionCacheContext) return;
+    if (isFallback || fallback) {
+      // 任意分块降级为规则断句时，禁止在 AI segmentationSignature 下把缓存标记为完整，
+      // 以便短暂故障恢复后重新打开视频仍可重新触发 AI 断句。
+      this.#captionCacheContext.hasFallback = true;
+    }
     const previous = new Map(this.#captionFinalCues);
     const rendered = new Map(
       this.#subtitles.map((cue) => [captionCueKey(cue), cue])
@@ -1838,7 +1891,8 @@ export class YouTubeCaptionProvider {
       )
         this.#subtitles.splice(i, 1);
     }
-    this.#captionCacheContext.complete = progressed === 100;
+    this.#captionCacheContext.complete =
+      progressed === 100 && !this.#captionCacheContext.hasFallback;
     this.#appendProcessedSubtitles(
       (subtitles || []).map((cue) => ({
         ...cue,
@@ -1881,14 +1935,16 @@ export class YouTubeCaptionProvider {
         segmentationSignature,
         translationSignature,
         complete,
-        ...entry
+        ...rest
       } = latest;
+      const entry = { ...rest };
+      delete entry.hasFallback;
       if (this.#captionFinalCues.size)
         entry.bilingual = {
           segmentationSignature,
           translationSignature,
           complete,
-          toLang: this.#setting.toLang,
+          toLang: this.#resolveTargetLang(),
           cues: [...this.#captionFinalCues.values()].sort(
             (a, b) => a.start - b.start
           ),
@@ -2084,7 +2140,6 @@ export class YouTubeCaptionProvider {
       summaryPromptSlug = "default_video_summary",
       transApis = [],
       prompts = [],
-      toLang,
       to,
     } = this.#setting;
 
@@ -2158,7 +2213,8 @@ export class YouTubeCaptionProvider {
           apiSetting: contextApiSetting,
           videoSummaryApiSetting,
           summaryPrompt,
-          to: toLang || to || "zh-CN",
+          // 复用解析后的有效目标语言，确保 toLang2 自动互译时合并总结与侧栏缓存键一致。
+          to: this.#resolveTargetLang() || to || "zh-CN",
           signal: contextAbortController.signal,
           onContextReady: (ctx) => {
             // 流式收到完整 </context> 后立即放行翻译，不再等待后面的 <summary> 生成完毕。
@@ -2288,16 +2344,19 @@ export class YouTubeCaptionProvider {
     logger.child("subtitle").debug("Youtube Provider: Starting manager...");
 
     const processingVersion = this.#processingVersion;
+    const toLang = this.#resolveTargetLang();
     this.#managerInstance = new BilingualSubtitleManager({
       videoEl,
       formattedSubtitles: this.#subtitles,
       setting: {
         ...this.#setting,
+        toLang,
         managedTranslations: !!this.#asr?.active,
         ...(this.#asr?.active && {
-          toLang: this.#asrState.translationLanguage || this.#setting.toLang,
+          toLang: this.#asrState.translationLanguage || toLang,
         }),
         fromLang: this.#fromLang,
+        getTranslationConfig: () => this.#getHoverTranslationConfig(),
         docInfo: this.#docInfo,
         beforeTranslate: () => this.#ensureCaptionContext(processingVersion),
         onTranslationComplete: (cue) => {
@@ -2325,6 +2384,19 @@ export class YouTubeCaptionProvider {
     this.#managerInstance.start();
 
     this.#playerUi.hideYtCaption();
+  }
+
+  #getHoverTranslationConfig() {
+    // 复用解析后的有效目标语言（包含 toLang2 自动互译结果），避免悬停查词回退到未切换的 toLang。
+    const resolvedToLang = this.#resolveTargetLang();
+    const toLang = this.#asr?.active
+      ? this.#asrState.translationLanguage || resolvedToLang
+      : resolvedToLang;
+    return buildHoverTranslationConfig({
+      ...this.#setting,
+      fromLang: this.#fromLang,
+      toLang,
+    });
   }
 
   #ensureSubtitleList() {
@@ -2365,10 +2437,11 @@ export class YouTubeCaptionProvider {
       ),
       autoFavWord: this.#setting.autoFavWord === true,
       hoverLookupCloseDelay: this.#setting.hoverLookupCloseDelay,
+      getTranslationConfig: () => this.#getHoverTranslationConfig(),
       getSummaryConfig: () => ({
         summaryApiSlug: this.#setting.summaryApiSlug,
         summaryPromptSlug: this.#setting.summaryPromptSlug,
-        to: this.#setting.toLang || this.#setting.to || "zh-CN",
+        to: this.#resolveTargetLang() || this.#setting.to || "zh-CN",
         transApis: this.#setting.transApis || [],
         prompts: this.#setting.prompts || [],
       }),
