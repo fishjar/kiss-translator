@@ -174,6 +174,13 @@ describe("BilingualSubtitleManager", () => {
         (node) => node.textContent
       )
     ).toEqual(["hello", "world"]);
+    const lines = Array.from(document.querySelectorAll(".kiss-caption-window p"));
+    expect(lines[0].dataset.kissLine).toBe("origin");
+    expect(lines[0].dir).toBe("auto");
+    expect(lines[0].style.unicodeBidi).toBe("plaintext");
+    expect(lines[1].dataset.kissLine).toBe("translation");
+    expect(lines[1].dir).toBe("auto");
+    expect(lines[1].style.unicodeBidi).toBe("plaintext");
     manager.destroy();
   });
 

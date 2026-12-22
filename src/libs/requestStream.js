@@ -318,7 +318,11 @@ async function* fetchStreamViaPort(input, init, opts) {
         asyncQueue.finish();
         break;
       case "error":
-        asyncQueue.error(new Error(message.error));
+        asyncQueue.error(
+          Object.assign(new Error(message.error), {
+            name: message.name || "Error",
+          })
+        );
         break;
       default:
         break;

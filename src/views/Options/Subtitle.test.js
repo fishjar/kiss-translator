@@ -970,4 +970,90 @@ describe("hover lookup dismissal settings", () => {
     expect(termSection.querySelector(".kt-settings-card")).not.toBeNull();
     view.unmount();
   });
+
+  test("renders toLang2 selector with subtitle-specific helper text and disabled default", () => {
+    const view = renderSubtitle({ toLang: "en", toLang2: "" });
+    act(() =>
+      view.container.querySelector(".MuiAccordionSummary-root").click()
+    );
+    const input = view.container.querySelector('input[name="toLang2"]');
+    expect(input).not.toBeNull();
+    expect(input.value).toBe("");
+    expect(view.container.textContent).toContain("subtitle_to_lang2_helper");
+    view.unmount();
+  });
+});
+
+describe("combine context and video summary setting", () => {
+  afterEach(() => {
+    mockServiceApis = [];
+  });
+
+  test.each([
+    {
+      label: "LocalAI",
+      api: { apiSlug: "shared", apiType: "LocalAI", apiName: "LocalAI" },
+    },
+    {
+      label: "Custom",
+      api: { apiSlug: "shared", apiType: "Custom", apiName: "Custom" },
+    },
+    {
+      label: "useStream=false",
+      api: {
+        apiSlug: "shared",
+        apiType: "OpenAI",
+        apiName: "OpenAI",
+        useStream: false,
+      },
+    },
+  ])(
+    "disables combine switch with stream requirement hint for non-streaming service ($label)",
+    ({ api }) => {
+      mockServiceApis = [api];
+      const view = renderSubtitle({
+        aiContextSlug: "shared",
+        summaryApiSlug: "shared",
+        combineContextAndVideoSummary: true,
+      });
+
+      const toggle = view.container.querySelector(
+        'input[type="checkbox"][aria-label="combine_context_and_video_summary"]'
+      );
+      expect(toggle).not.toBeNull();
+      expect(toggle.disabled).toBe(true);
+      expect(toggle.checked).toBe(false);
+      expect(view.container.textContent).toContain(
+        "combine_context_and_video_summary_requires_stream"
+      );
+      view.unmount();
+    }
+  );
+
+  test("enables combine switch when shared service supports streaming", () => {
+    mockServiceApis = [
+      {
+        apiSlug: "shared",
+        apiType: "OpenAI",
+        apiName: "OpenAI",
+        useStream: true,
+      },
+    ];
+    const view = renderSubtitle({
+      aiContextSlug: "shared",
+      summaryApiSlug: "shared",
+      combineContextAndVideoSummary: true,
+    });
+
+    const toggle = view.container.querySelector(
+      'input[type="checkbox"][aria-label="combine_context_and_video_summary"]'
+    );
+    expect(toggle).not.toBeNull();
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(true);
+    expect(view.container.textContent).toContain(
+      "combine_context_and_video_summary_hint"
+    );
+    view.unmount();
+  });
 });

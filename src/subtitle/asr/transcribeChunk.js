@@ -25,19 +25,29 @@ const NON_PROMPT_ERROR_CODES = new Set([
   "TIMEOUT",
 ]);
 
-const PROMPT_UNSUPPORTED_HTTP_RE = /\b(400|422)\b/;
+const PROMPT_UNSUPPORTED_HTTP_RE =
+  /(?:^|[\s(])(?:http(?:\/\d(?:\.\d)?)?|status(?:\s*code)?|err(?:or)?)[\s:=]*(400|422)\b/i;
 const PROMPT_UNSUPPORTED_HINT_RE =
   /\b(prompt|context|unknown[\s_-]*(parameter|field|argument)|unsupported[\s_-]*(parameter|field|argument)|unrecognized[\s_-]*(parameter|field|argument)|extra[\s_-]*inputs?[\s_-]*not[\s_-]*permitted|invalid[\s_-]*(parameter|field|argument))\b/i;
 
 function shouldRetryWithoutPrompt(error, signal) {
   if (signal?.aborted || error?.name === "AbortError") return false;
   if (NON_PROMPT_ERROR_CODES.has(error?.code)) return false;
-  const status = Number(error?.status || error?.statusCode);
+  const rawStatus = error?.status ?? error?.statusCode;
+  const status = Number(rawStatus);
+  const hasStructuredStatus =
+    rawStatus !== undefined &&
+    rawStatus !== null &&
+    rawStatus !== "" &&
+    Number.isInteger(status) &&
+    status >= 100 &&
+    status <= 599;
   const msg = [error?.message, error?.details].filter(Boolean).join(" ");
   // 仅在 400/422 且错误信息明确指向 prompt/context/参数不支持时才剥离重试，
-  // 避免 HTTP 500 或网络瞬断触发整段音频重传并永久关闭后续上下文注入。
-  const isClientParamStatus =
-    status === 400 || status === 422 || PROMPT_UNSUPPORTED_HTTP_RE.test(msg);
+  // 避免 HTTP 500/413 正文里夹带裸数字 400/422 误触发整段音频重传并永久关闭后续上下文注入。
+  const isClientParamStatus = hasStructuredStatus
+    ? status === 400 || status === 422
+    : PROMPT_UNSUPPORTED_HTTP_RE.test(msg);
   if (!isClientParamStatus) return false;
   return PROMPT_UNSUPPORTED_HINT_RE.test(msg);
 }

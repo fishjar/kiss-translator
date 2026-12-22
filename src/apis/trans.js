@@ -1509,6 +1509,89 @@ export const handleSubtitle = async (options) => {
   }
 };
 
+const NON_FALLBACK_SUBTITLE_HTTP_STATUSES = new Set([
+  400, 401, 402, 403, 404, 422,
+]);
+const NON_FALLBACK_SUBTITLE_ERROR_CODES = new Set([
+  "CAPABILITY_DISABLED",
+  "SECRET_UNAVAILABLE",
+  "NETWORK_DENIED",
+  "INVALID_CONFIG",
+  "INVALID_REQUEST",
+  "INVALID_INPUT",
+  "TASK_UNSUPPORTED",
+  "RESOURCE_BUDGET_EXCEEDED",
+  "REQUEST_CANCELLED",
+  "BAD_REQUEST",
+  "UNAUTHORIZED",
+  "PAYMENT_REQUIRED",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "INVALID_API_KEY",
+  "INSUFFICIENT_QUOTA",
+]);
+
+function extractSubtitleHttpStatus(err) {
+  const candidates = [
+    err?.status,
+    err?.statusCode,
+    err?.response?.status,
+    err?.cause?.status,
+  ];
+  for (const value of candidates) {
+    const code = Number(value);
+    if (Number.isInteger(code) && code >= 100 && code < 600) {
+      return code;
+    }
+  }
+  const message = String(err?.message || "").trim();
+  if (message.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(message);
+      const code = Number(parsed?.status ?? parsed?.statusCode);
+      if (Number.isInteger(code) && code >= 100 && code < 600) {
+        return code;
+      }
+    } catch {
+      // ignore non-JSON messages
+    }
+  }
+  const match = message.match(
+    /\b(?:http|status(?:\s+code)?)["']?\s*[:\s]+(400|401|402|403|404|422)\b/i
+  );
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * 判断字幕流式请求失败后是否应回退到非流式请求。
+ * 取消、超时、确定性客户端/鉴权错误不应在同一次调用内隐式回退非流式，
+ * 应直接上抛给 aiSegment 统一决策重试或规则降级，避免超时等待翻倍或重复请求 401/403。
+ */
+function shouldFallbackSubtitleStreamToNonStream(err, signal) {
+  if (signal?.aborted) return false;
+  if (!err) return true;
+  if (err.name === "AbortError" || err.name === "TimeoutError") {
+    return false;
+  }
+  const code = String(err.code || "").toUpperCase();
+  if (code.includes("TIMEOUT") || NON_FALLBACK_SUBTITLE_ERROR_CODES.has(code)) {
+    return false;
+  }
+  const status = extractSubtitleHttpStatus(err);
+  if (status !== null && NON_FALLBACK_SUBTITLE_HTTP_STATUSES.has(status)) {
+    return false;
+  }
+  const message = String(err.message || "");
+  if (
+    /timeout|timed out|超时|task pool was cleared|invalid\s+api\s*key|unauthorized|insufficient[_\s]+(quota|balance|credit)/i.test(
+      message
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export const handleNativeSubtitle = async ({
   events,
   from,
@@ -1555,6 +1638,7 @@ export const handleNativeSubtitle = async ({
   });
 
   if (enableStream) {
+    let emittedChunkCount = 0;
     try {
       const subtitles = await handleSubtitleStreamInternal(input, init, {
         events,
@@ -1563,14 +1647,23 @@ export const handleNativeSubtitle = async ({
         fetchLimit,
         httpTimeout,
         fromLang: from,
-        onSubtitleChunk,
+        onSubtitleChunk: (payload) => {
+          if (payload?.subtitles?.length) {
+            emittedChunkCount += 1;
+          }
+          onSubtitleChunk(payload);
+        },
         signal,
       });
       if (subtitles?.length) {
         return subtitles;
       }
     } catch (err) {
-      if (err?.name === "AbortError") {
+      // 已吐出有效分片或命中取消/超时/确定性客户端错误时直接上抛，交给上层 aiSegment 处理。
+      if (
+        emittedChunkCount > 0 ||
+        !shouldFallbackSubtitleStreamToNonStream(err, signal)
+      ) {
         throw err;
       }
       logger
@@ -1591,6 +1684,7 @@ export const handleNativeSubtitle = async ({
   const res = await fetchData(input, init, {
     useCache: false,
     usePool: true,
+    maxRetries: 0,
     fetchInterval,
     fetchLimit,
     httpTimeout,
@@ -1662,6 +1756,7 @@ async function handleSubtitleStreamInternal(
   for await (const rawData of fetchStream(input, init, {
     useCache: false,
     usePool: true,
+    maxRetries: 0,
     fetchInterval,
     fetchLimit,
     httpTimeout,
@@ -1717,7 +1812,11 @@ export const handleSummarize = async (options) => {
         description: options.description || "",
       },
     },
-    { signal: options.signal, nativeOptions: options }
+    {
+      signal: options.signal,
+      onText: options.onStreamChunk,
+      nativeOptions: options,
+    }
   );
 };
 
@@ -1730,6 +1829,8 @@ export const handleNativeSummarize = async ({
   to = "zh-CN",
   signal,
   cacheMode,
+  onStreamChunk,
+  shouldFallbackOnStreamError,
 }) => {
   if (
     apiSetting.provider &&
@@ -1747,10 +1848,11 @@ export const handleNativeSummarize = async ({
         context: [title, description].filter(Boolean).join("\n"),
         document: { title: title || "", description: description || "" },
       },
-      { signal }
+      { signal, onText: onStreamChunk }
     );
   }
-  const { apiType, fetchInterval, fetchLimit, httpTimeout } = apiSetting;
+  const { apiType, fetchInterval, fetchLimit, httpTimeout, useStream } =
+    apiSetting;
 
   // 1. Chrome 内置 AI (Summarizer API)
   if (apiType === OPT_TRANS_BUILTINAI) {
@@ -1826,9 +1928,74 @@ export const handleNativeSummarize = async ({
   }
 
   // 3. 网络大模型与自定义接口
+  const def = getBuiltinServiceDefinition(apiType);
+  const enableStream = Boolean(
+    onStreamChunk &&
+      useStream !== false &&
+      (def?.capabilities?.summarize?.outputModes?.includes("stream") ||
+        def?.supportsSubtitleCallbackStream)
+  );
+
+  if (enableStream) {
+    const [streamInput, streamInit] = await genTransReq({
+      ...apiSetting,
+      useStream: true,
+      texts: [""],
+      from: "auto",
+      to: to || "en",
+      fromLang: "auto",
+      toLang: to || "en",
+      useBatchFetch: false,
+      renderedPrompts: { systemPrompt, userPrompt },
+    });
+
+    let fullContent = "";
+    try {
+      for await (const rawData of fetchStream(streamInput, streamInit, {
+        useCache: false,
+        usePool: true,
+        fetchInterval,
+        fetchLimit,
+        httpTimeout,
+        signal,
+      })) {
+        if (signal?.aborted) {
+          throw new DOMException("The operation was aborted.", "AbortError");
+        }
+        try {
+          const json = JSON.parse(rawData);
+          const delta = getStreamDelta(json, apiType);
+          if (!delta) continue;
+          fullContent += delta;
+          await onStreamChunk(fullContent);
+        } catch (error) {
+          if (error?.isAIStreamTerminal || error?.isProviderStreamError) {
+            throw error;
+          }
+          // 忽略单个 SSE 数据帧解析异常，继续读取后续分片。
+        }
+      }
+      if (fullContent.trim()) {
+        return fullContent.trim();
+      }
+    } catch (err) {
+      if (signal?.aborted || err?.name === "AbortError") {
+        throw err;
+      }
+      if (
+        typeof shouldFallbackOnStreamError === "function" &&
+        !shouldFallbackOnStreamError(fullContent, err)
+      ) {
+        throw err;
+      }
+      logger
+        .child("translation")
+        .warn("summary stream failed, fallback to non-stream", err);
+    }
+  }
+
   const [input, init] = await genTransReq({
     ...apiSetting,
-    // 字幕上下文总结需要一次性文本结果，不能继承段落翻译的流式输出设置。
     useStream: false,
     texts: [""],
     from: "auto",

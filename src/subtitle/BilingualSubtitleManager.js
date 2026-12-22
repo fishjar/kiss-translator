@@ -16,6 +16,25 @@ import {
   wrapWordsWithSpans,
 } from "./wordHover.js";
 
+export const resolveSubtitleTranslateApi = (setting = {}) => {
+  const selectedApi =
+    availableApiForScene(setting, setting.transApis || [], "translate") ||
+    (!setting.transApis && setting.apiSetting);
+  if (!selectedApi) return null;
+  return resolveApiPromptSettings(
+    withScenePrompt(selectedApi, setting),
+    setting.prompts,
+    setting
+  );
+};
+
+export const buildHoverTranslationConfig = (setting = {}) => ({
+  apiSetting: resolveSubtitleTranslateApi(setting),
+  fromLang: setting.fromLang || "auto",
+  toLang: setting.toLang,
+  translateVariants: setting.translateVariants ?? true,
+});
+
 /**
  * @class BilingualSubtitleManager
  * @description 负责控制在 YouTube 原生视频播放器上悬浮渲染双语字幕，以及对字幕进行预翻译缓存管理的核心逻辑类
@@ -76,6 +95,9 @@ export class BilingualSubtitleManager {
       this.#wordTooltipController = new WordTooltipController({
         getVideoContainer: () => this.#videoEl.parentElement?.parentElement,
         getTimestamp: () => this.#getCurrentSubtitleStartTime(),
+        getTranslationConfig:
+          this.#setting.getTranslationConfig ||
+          (() => buildHoverTranslationConfig(this.#setting)),
         closeDelay: this.#setting.hoverLookupCloseDelay,
         onClose: ({ relatedTarget }) =>
           this.#restoreHoverPlayback(relatedTarget),
@@ -619,8 +641,11 @@ export class BilingualSubtitleManager {
     if (subtitle) {
       // 1. 创建字幕原文 (text) 显示节点
       const p1 = document.createElement("p");
+      p1.dataset.kissLine = "origin";
+      p1.dir = "auto";
       p1.style.cssText = this.#setting.originStyle;
       p1.style.margin = "0";
+      p1.style.unicodeBidi = "plaintext";
 
       const isHoverLookupEnabled = this.#isHoverLookupEnabled();
 
@@ -636,8 +661,11 @@ export class BilingualSubtitleManager {
 
       // 2. 创建字幕译文 (translation) 显示节点
       const p2 = document.createElement("p");
+      p2.dataset.kissLine = "translation";
+      p2.dir = "auto";
       p2.style.cssText = this.#setting.translationStyle;
       p2.style.margin = "0";
+      p2.style.unicodeBidi = "plaintext";
       if (isHoverLookupEnabled) {
         p2.innerHTML = trustedTypesHelper.createHTML(
           wrapWordsWithSpans(subtitle.translation || "...")
@@ -779,25 +807,12 @@ export class BilingualSubtitleManager {
       const {
         fromLang,
         toLang,
-        apiSetting: rawApiSetting,
         docInfo,
         translateVariants = true,
-        prompts,
       } = this.#setting;
 
-      const selectedApi =
-        availableApiForScene(
-          this.#setting,
-          this.#setting.transApis || [],
-          "translate"
-        ) ||
-        (!this.#setting.transApis && rawApiSetting);
-      if (!selectedApi) throw new Error("没有可用的字幕翻译接口");
-      const apiSetting = resolveApiPromptSettings(
-        withScenePrompt(selectedApi, this.#setting),
-        prompts,
-        this.#setting
-      );
+      const apiSetting = resolveSubtitleTranslateApi(this.#setting);
+      if (!apiSetting) throw new Error("没有可用的字幕翻译接口");
       const response = await apiTranslate({
         text: subtitle.text,
         scene: this.#setting,

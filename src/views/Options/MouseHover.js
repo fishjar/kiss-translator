@@ -188,6 +188,7 @@ export default function MouseHoverSetting() {
             description={i18n("touch_help")}
           >
             <SettingsSegmented
+              className="kt-settings-segmented--touch-mode"
               value={mouseHoverSetting.touchMode || "off"}
               label={i18n("touch_mode")}
               onChange={(touchMode) => updateMouseHoverSetting({ touchMode })}

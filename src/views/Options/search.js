@@ -7,6 +7,7 @@ export const SETTINGS_SEARCH_KEYS = {
   overview: [
     "backup_import",
     "backup_export",
+    "settings_reset",
     "ui_lang",
     "popup_default_view",
     "if_pre_init",

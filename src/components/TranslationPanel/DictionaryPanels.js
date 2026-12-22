@@ -228,6 +228,8 @@ export default function DictionaryPanels({
                     toLang={toLang}
                     apiSetting={aiDictApiSetting}
                     requestRevision={requestRevision}
+                    source={source}
+                    canFavorite={isWord}
                     context={
                       // Pass context only when it contains the current text, so manual input cannot reuse stale selection context.
                       context && context.includes(text) ? context : ""
