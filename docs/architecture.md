@@ -168,6 +168,7 @@ flowchart LR
 YouTube 字幕模块横跨页面上下文与扩展隔离环境，支持原生字幕抓取、AI 语义断句以及可选的端侧/云端 ASR 语音转写：
 
 - **字幕获取**：`src/injector-subtitle.js`（Firefox 辅以 `src/subtitleBootstrap.js`）在页面上下文拦截字幕轨道数据，交由 `src/subtitle/YouTubeCaptionProvider.js` 与 `src/subtitle/youtubeAcquisition.js` 解析（含 VTT 与 SABR 协议处理）。
+- **原生字幕开关**：没有可用的 ASR 服务时，初始关闭的 CC 会阻止自动翻译，用户手动关闭 CC 会立即停止翻译。若未检测到用户操作，只有同一视频的同一按钮持续关闭一秒才停止翻译，避免字幕轨初始化时短暂关闭 CC 造成误停。
 - **合并与断句**：`src/subtitle/sentenceBreaker.js` 执行基础启发式合并，`src/subtitle/youtubeAiSegmentation.js` 与 `subtitleBoundaryProtocol.js` 负责 AI 语义断句与上下文衔接。
 - **可选 ASR 管线**：`src/subtitle/asr/` 负责音频分片拉取（`sabrProtocol.js`、`aacDecoder.js`、`pcmPipeline.js`）、重采样（`resample.js`）、分片转写（`transcribeChunk.js`）与缓存恢复。
 - **渲染与交互**：`src/subtitle/BilingualSubtitleManager.js`、`youtubePlayerUi.js`、`YouTubeSubtitleList.js` 与 `wordHover.js` 负责双语字幕叠加、字幕列表、悬停查词与生词收藏。

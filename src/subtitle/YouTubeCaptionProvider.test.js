@@ -1629,6 +1629,200 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     expect(mockAcquire).toHaveBeenCalledTimes(2);
   });
 
+  describe("programmatic CC off", () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    const start = async (setting, phase = "ready") => {
+      await act(async () => {
+        create(setting);
+      });
+      expect(props().acquisition.phase).toBe(phase);
+      return document.querySelector(".ytp-subtitles-button");
+    };
+    const setCc = async (cc, pressed) => {
+      await act(async () => {
+        cc.setAttribute("aria-pressed", pressed);
+      });
+    };
+
+    test("stops once after sustained off and resumes when CC returns", async () => {
+      const cc = await start();
+      await setCc(cc, "false");
+      jest.advanceTimersByTime(800);
+      expect(mockManagers[0].destroy).not.toHaveBeenCalled();
+      await setCc(cc, "false");
+      jest.advanceTimersByTime(200);
+      expect(props().acquisition.phase).toBe("cc_off");
+      expect(mockManagers[0].destroy).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(2000);
+      expect(mockAcquire).toHaveBeenCalledTimes(1);
+
+      await setCc(cc, "true");
+      expect(mockAcquire).toHaveBeenCalledTimes(2);
+      expect(props().acquisition.phase).toBe("ready");
+    });
+
+    test("ignores a brief off during track initialization", async () => {
+      const cc = await start();
+      await setCc(cc, "false");
+      jest.advanceTimersByTime(500);
+      await setCc(cc, "true");
+      jest.advanceTimersByTime(1000);
+      expect(props().acquisition.phase).toBe("ready");
+      expect(mockManagers[0].destroy).not.toHaveBeenCalled();
+      expect(mockAcquire).toHaveBeenCalledTimes(1);
+    });
+
+    test("keeps an in-flight acquisition when CC quickly returns", async () => {
+      let finish;
+      mockAcquire.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const cc = await start({}, "loading");
+      await setCc(cc, "false");
+      await setCc(cc, "true");
+      expect(props().acquisition.phase).toBe("loading");
+      await act(async () => {
+        finish(mockResult("video-1"));
+      });
+      expect(props().acquisition.phase).toBe("ready");
+      expect(mockAcquire).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      ["NO_SUBTITLES", "empty"],
+      ["TRACK_UNAVAILABLE", "error"],
+    ])(
+      "retries %s when CC returns before confirmation",
+      async (code, phase) => {
+        mockAcquire.mockRejectedValueOnce(Object.assign(new Error(), { code }));
+        const cc = await start({}, phase);
+        await setCc(cc, "false");
+        jest.advanceTimersByTime(500);
+        cc.dispatchEvent(new Event("pointerdown"));
+        await setCc(cc, "true");
+        jest.advanceTimersByTime(1000);
+        expect(props().acquisition.phase).toBe("ready");
+        expect(mockAcquire).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    test("preserves cooldown when CC returns through an unknown state", async () => {
+      mockAcquire.mockRejectedValueOnce(
+        Object.assign(new Error(), {
+          code: "RATE_LIMITED",
+          cooldownUntil: Date.now() + 60000,
+        })
+      );
+      const cc = await start({}, "error");
+      await setCc(cc, "false");
+      await act(async () => {
+        cc.removeAttribute("aria-pressed");
+      });
+      await setCc(cc, "true");
+      expect(props().acquisition.phase).toBe("cooldown");
+      expect(mockAcquire).toHaveBeenCalledTimes(1);
+    });
+
+    test("repeated off does not undo an explicit translation restart", async () => {
+      const cc = await start();
+      await setCc(cc, "false");
+      jest.advanceTimersByTime(500);
+      await act(async () => {
+        provider.updateSetting({ name: "autoTranslate", value: false });
+        provider.updateSetting({ name: "autoTranslate", value: true });
+      });
+      await setCc(cc, "false");
+      jest.advanceTimersByTime(2000);
+      expect(props().acquisition.phase).toBe("ready");
+      expect(mockAcquire).toHaveBeenCalledTimes(2);
+    });
+
+    test("requires a fresh confirmation after a missing aria-pressed", async () => {
+      const cc = await start();
+      await setCc(cc, "false");
+      jest.advanceTimersByTime(500);
+      await act(async () => {
+        cc.removeAttribute("aria-pressed");
+      });
+      await setCc(cc, "false");
+      jest.advanceTimersByTime(500);
+      expect(props().acquisition.phase).toBe("ready");
+      jest.advanceTimersByTime(500);
+      expect(props().acquisition.phase).toBe("cc_off");
+    });
+
+    test("discards pending stops on button replacement and teardown", async () => {
+      const cc = await start();
+      const replacement = cc.cloneNode();
+      await setCc(cc, "false");
+      cc.replaceWith(replacement);
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(props().acquisition.phase).toBe("ready");
+      await setCc(replacement, "false");
+      provider.destroy();
+      mockCancel.mockClear();
+      jest.advanceTimersByTime(1000);
+      expect(mockCancel).not.toHaveBeenCalled();
+    });
+
+    test("rechecks a player reattached after confirmation expired", async () => {
+      const cc = await start();
+      const player = document.getElementById("movie_player");
+      await setCc(cc, "false");
+      player.remove();
+      jest.advanceTimersByTime(1000);
+      expect(props().acquisition.phase).toBe("ready");
+      document.body.appendChild(player);
+      jest.advanceTimersByTime(1000);
+      expect(props().acquisition.phase).toBe("cc_off");
+    });
+
+    test("does not carry a pending stop to a new video using the same button", async () => {
+      const cc = await start();
+      await setCc(cc, "false");
+      jest.advanceTimersByTime(500);
+      window.dispatchEvent(new Event("yt-navigate-start"));
+      window.history.replaceState({}, "", "/watch?v=video-2");
+      cc.setAttribute("aria-pressed", "true");
+      await act(async () => {
+        window.dispatchEvent(new Event("yt-navigate-finish"));
+      });
+      await setCc(cc, "false");
+      jest.advanceTimersByTime(500);
+      expect(props().acquisition.phase).toBe("ready");
+      jest.advanceTimersByTime(500);
+      expect(props().acquisition.phase).toBe("cc_off");
+    });
+
+    test("keeps translating while a usable ASR service awaits manual start", async () => {
+      const cc = await start({ asrApiSlug: "asr" });
+      await setCc(cc, "false");
+      jest.advanceTimersByTime(2000);
+      expect(props().acquisition.phase).toBe("ready");
+      expect(mockManagers[0].destroy).not.toHaveBeenCalled();
+    });
+
+    test("rechecks ASR availability before stopping", async () => {
+      mockAsrService = null;
+      const cc = await start({ asrApiSlug: "asr" });
+      await setCc(cc, "false");
+      mockAsrService = { apiSlug: "asr" };
+      jest.advanceTimersByTime(1000);
+      expect(props().acquisition.phase).toBe("ready");
+    });
+  });
+
   test("does not translate while YouTube CC is off at startup and starts once CC is turned on", async () => {
     document.body.innerHTML =
       '<div id="movie_player"><video></video><div class="ytp-right-controls"><button class="ytp-subtitles-button" aria-pressed="false"></button></div></div>';
