@@ -6,6 +6,7 @@ import {
   packBinaryValue,
   unpackBinaryValue,
   type AiRpcProgress,
+  type LocalAiMessageResponse,
   type AiRpcRequest,
   type AiRpcResponse,
   type AiRpcService,
@@ -949,12 +950,25 @@ async function closeBackgroundHost(): Promise<void> {
   });
 }
 
+function isLocalAiMessageResponse(
+  value: unknown
+): value is LocalAiMessageResponse {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "ok" in value &&
+    (value.ok === true || value.ok === false)
+  );
+}
+
 /**
  * 普通网页 content script 无法创建 offscreen 文档，且 BroadcastChannel 按网页源分区，
  * 与扩展源 offscreen.html 无法互通。这里把 RPC 信封经后台 Service Worker 中继，
  * 由后台直接与 offscreen 文档通过扩展源 BroadcastChannel 通信。
  */
 function createBackgroundRelayChannel(): RpcChannel {
+  // 异步二进制打包期间可能先收到 cancel，记录标记避免打包完成后仍发送 local_ai_rpc。
+  const packingRequests = new Map<string, boolean>();
   const channel: RpcChannel = {
     onmessage: null,
     close() {},
@@ -978,6 +992,9 @@ function createBackgroundRelayChannel(): RpcChannel {
           break;
         }
         case "cancel": {
+          if (packingRequests.has(envelope.id)) {
+            packingRequests.set(envelope.id, true);
+          }
           void sendBackgroundMessage({
             action: "local_ai_cancel",
             args: { id: envelope.id, reason: envelope.reason },
@@ -988,40 +1005,62 @@ function createBackgroundRelayChannel(): RpcChannel {
         }
         case "request": {
           const request = envelope.request;
+          const requestId = request.id;
+          packingRequests.set(requestId, false);
           void (async () => {
             try {
               const args = await packBinaryValue(request);
-              const result = await sendBackgroundMessage({
+              if (packingRequests.get(requestId)) return;
+              packingRequests.delete(requestId);
+              const reply = await sendBackgroundMessage({
                 action: "local_ai_rpc",
                 args,
               });
+              if (!isLocalAiMessageResponse(reply)) {
+                throw new Error("Invalid local AI response envelope");
+              }
+              if (!reply.ok) {
+                channel.onmessage?.({
+                  data: {
+                    kind: "response",
+                    response: {
+                      id: requestId,
+                      ok: false,
+                      error: {
+                        code: reply.code || "INFERENCE_FAILED",
+                        message: reply.message || "Local AI inference failed",
+                      },
+                    },
+                  },
+                });
+                return;
+              }
               channel.onmessage?.({
                 data: {
                   kind: "response",
                   response: {
-                    id: request.id,
+                    id: requestId,
                     ok: true,
-                    result: await unpackBinaryValue(result),
+                    result: await unpackBinaryValue(reply.result),
                   },
                 },
               });
             } catch (err) {
-              const raw = err instanceof Error ? err.message : String(err);
-              // 后台 localAiRequest 只回传 message 字符串，尝试还原其中的错误码前缀。
-              const matched = /^([A-Z_]+):\s*(.*)$/.exec(raw);
               channel.onmessage?.({
                 data: {
                   kind: "response",
                   response: {
-                    id: request.id,
+                    id: requestId,
                     ok: false,
                     error: {
-                      code: matched?.[1] || "INFERENCE_FAILED",
-                      message: matched?.[2] || raw,
+                      code: "INFERENCE_FAILED",
+                      message: err instanceof Error ? err.message : String(err),
                     },
                   },
                 },
               });
+            } finally {
+              packingRequests.delete(requestId);
             }
           })();
           break;

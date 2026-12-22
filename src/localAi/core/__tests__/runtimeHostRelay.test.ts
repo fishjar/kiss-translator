@@ -41,13 +41,24 @@ describe("binary RPC message codec", () => {
     expect(restored.payload.nested).toEqual([{ label: "plain" }]);
   });
 
-  it("ignores constructors outside the typed-array whitelist", async () => {
-    const restored = await unpackBinaryValue({
+  it("ignores prototype keys and misaligned typed-array payloads", async () => {
+    for (const ctor of ["constructor", "toString", "__proto__"]) {
+      const restored = await unpackBinaryValue({
+        __kissBin: "view",
+        ctor,
+        data: btoa("ab"),
+      });
+      expect(restored).toBeInstanceOf(Uint8Array);
+      expect(Array.from(restored as Uint8Array)).toEqual([97, 98]);
+    }
+
+    const misaligned = await unpackBinaryValue({
       __kissBin: "view",
-      ctor: "Function",
-      data: btoa("ab"),
+      ctor: "Float32Array",
+      data: btoa("abc"),
     });
-    expect(restored).toBeInstanceOf(Uint8Array);
+    expect(misaligned).toBeInstanceOf(Uint8Array);
+    expect(Array.from(misaligned as Uint8Array)).toEqual([97, 98, 99]);
   });
 });
 
@@ -72,7 +83,7 @@ describe("content script background relay", () => {
               audio: new Float32Array([0.75, -0.25]),
               sampleRate: 24000,
             });
-            return JSON.parse(JSON.stringify(packed));
+            return JSON.parse(JSON.stringify({ ok: true, result: packed }));
           }
           throw new Error(`unexpected action: ${message.action}`);
         }
@@ -80,7 +91,7 @@ describe("content script background relay", () => {
     };
     vi.stubGlobal("chrome", { runtime });
 
-    // 需要先注入 chrome 环境再触发模块加载时的 runtimeHost 选择，静态导入无法覆盖该分支。
+    // 需要先注入 chrome 环境再触发模块加载时的 runtimeHost 选择,静态导入无法覆盖该分支。
     const { runtimeHost } = await import("../../runtime/runtimeHostAdapter");
     const payload = { audio: new Float32Array([0.25, -0.5]) };
     const result = await runtimeHost.request<
@@ -106,5 +117,91 @@ describe("content script background relay", () => {
       action: "local_ai_cancel",
       args: { id: "tts-relay", reason: "用户取消" },
     });
+  });
+
+  it("preserves structured error codes from the background envelope", async () => {
+    const runtime = {
+      id: "test-extension",
+      getURL: (path: string) => `chrome-extension://test/${path}`,
+      sendMessage: vi.fn(async (message: { action: string }) => {
+        if (message.action === "local_ai_host") return {};
+        if (message.action === "local_ai_cancel") return {};
+        if (message.action === "local_ai_rpc") {
+          return {
+            ok: false,
+            code: "MODEL_UNLOADED",
+            message: "模型尚未加载",
+          };
+        }
+        throw new Error(`unexpected action: ${message.action}`);
+      }),
+    };
+    vi.stubGlobal("chrome", { runtime });
+
+    const { runtimeHost } = await import("../../runtime/runtimeHostAdapter");
+    await expect(
+      runtimeHost.request({
+        id: "tts-error",
+        service: "tts",
+        method: "synthesize",
+        payload: {},
+      })
+    ).rejects.toThrow("MODEL_UNLOADED: 模型尚未加载");
+  });
+
+  it("skips sending local_ai_rpc when canceled during binary packing", async () => {
+    let markStarted!: () => void;
+    let releasePack!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releasePack = resolve;
+    });
+    class SlowBlob extends Blob {
+      async arrayBuffer() {
+        markStarted();
+        await gate;
+        return super.arrayBuffer();
+      }
+    }
+
+    const sent: { action: string; args?: unknown }[] = [];
+    const runtime = {
+      id: "test-extension",
+      getURL: (path: string) => `chrome-extension://test/${path}`,
+      sendMessage: vi.fn(async (message: { action: string; args?: unknown }) => {
+        sent.push(message);
+        if (message.action === "local_ai_host") return {};
+        if (message.action === "local_ai_cancel") return {};
+        throw new Error("local_ai_rpc should not be sent");
+      }),
+    };
+    vi.stubGlobal("chrome", { runtime });
+
+    const { runtimeHost } = await import("../../runtime/runtimeHostAdapter");
+    const pending = runtimeHost
+      .request({
+        id: "tts-cancel-race",
+        service: "tts",
+        method: "synthesize",
+        payload: { blob: new SlowBlob(["data"]) },
+      })
+      .catch((error) => error);
+
+    await started;
+    runtimeHost.cancel("tts-cancel-race", "REQUEST_CANCELLED: 测试取消");
+    releasePack();
+    const rejected = await pending;
+    expect(rejected).toBeInstanceOf(Error);
+    expect((rejected as Error).message).toContain("REQUEST_CANCELLED");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sent.some((message) => message.action === "local_ai_rpc")).toBe(
+      false
+    );
+    expect(sent.some((message) => message.action === "local_ai_cancel")).toBe(
+      true
+    );
   });
 });

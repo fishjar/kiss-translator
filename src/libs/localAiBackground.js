@@ -31,20 +31,24 @@ export async function localAiHost({ action }) {
             new Error("Provider tasks are using the shared host."),
             { code: "HOST_BUSY" }
           );
-        const exists = chrome.runtime.getContexts
-          ? (
-              await chrome.runtime.getContexts({
-                contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
-                documentUrls: [chrome.runtime.getURL("offscreen.html")],
-              })
-            ).length > 0
-          : await chrome.offscreen.hasDocument();
+        const offscreen =
+          typeof chrome !== "undefined" ? chrome.offscreen : undefined;
+        const exists = offscreen
+          ? chrome.runtime.getContexts
+            ? (
+                await chrome.runtime.getContexts({
+                  contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+                  documentUrls: [chrome.runtime.getURL("offscreen.html")],
+                })
+              ).length > 0
+            : Boolean(await offscreen.hasDocument?.())
+          : false;
         if (providerHostBusy())
           throw Object.assign(
             new Error("Provider tasks are using the shared host."),
             { code: "HOST_BUSY" }
           );
-        if (exists) await chrome.offscreen.closeDocument();
+        if (exists && offscreen) await offscreen.closeDocument();
         return {};
       })
       .finally(() => {
@@ -74,6 +78,16 @@ async function ensureHost() {
   return creating;
 }
 
+function localAiRuntimeError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+function getLocalAiErrorCode(error) {
+  if (typeof error?.code === "string" && error.code) return error.code;
+  if (error?.name === "AbortError") return "REQUEST_CANCELLED";
+  return "INFERENCE_FAILED";
+}
+
 function exchange(envelope, accept, timeout = 300000, onTimeout, hooks = {}) {
   return new Promise((resolve, reject) => {
     const channel = new BroadcastChannel(CHANNEL);
@@ -92,7 +106,9 @@ function exchange(envelope, accept, timeout = 300000, onTimeout, hooks = {}) {
         onTimeout?.();
       } finally {
         cleanup();
-        reject(new Error("Local AI runtime timed out"));
+        reject(
+          localAiRuntimeError("REQUEST_TIMEOUT", "Local AI runtime timed out")
+        );
       }
     }, timeout);
     channel.onmessage = ({ data }) => {
@@ -126,7 +142,11 @@ export async function localAiRequest(request, hooks = {}) {
       // The Firefox background module and Chrome Offscreen document may still be loading.
     }
   }
-  if (!ready) throw new Error("Local AI runtime is unavailable");
+  if (!ready)
+    throw localAiRuntimeError(
+      "INFERENCE_FAILED",
+      "Local AI runtime is unavailable"
+    );
   const envelope = await exchange(
     { kind: "request", request },
     (data) => data?.kind === "response" && data.response?.id === request.id,
@@ -146,21 +166,39 @@ export async function localAiRequest(request, hooks = {}) {
       },
     }
   );
-  if (!envelope.response.ok)
-    throw new Error(
-      envelope.response.error?.message || "Local AI inference failed"
+  if (!envelope.response.ok) {
+    const errorInfo = envelope.response.error;
+    throw localAiRuntimeError(
+      getLocalAiErrorCode(errorInfo),
+      errorInfo?.message || "Local AI inference failed"
     );
+  }
   return envelope.response.result;
 }
 
 /**
  * content script → background 的消息边界入口。
- * 扩展消息通道使用 JSON 序列化，会破坏二进制载荷，因此在此编解码后再交给本地运行时。
+ * 扩展消息通道使用 JSON 序列化，会破坏二进制载荷，因此在此编解码并返回结构化响应信封。
  */
 export async function localAiRequestFromMessage(request) {
-  const decoded = await unpackBinaryValue(request);
-  const result = await localAiRequest(decoded);
-  return packBinaryValue(result);
+  try {
+    const decoded = await unpackBinaryValue(request);
+    const timeoutMs =
+      typeof decoded?.deadlineMs === "number" && decoded.deadlineMs > 0
+        ? decoded.deadlineMs
+        : undefined;
+    const result = await localAiRequest(
+      decoded,
+      timeoutMs ? { timeoutMs } : undefined
+    );
+    return { ok: true, result: await packBinaryValue(result) };
+  } catch (error) {
+    return {
+      ok: false,
+      code: getLocalAiErrorCode(error),
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 export function cancelLocalAiRequest(

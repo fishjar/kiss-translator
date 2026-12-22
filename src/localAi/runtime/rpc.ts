@@ -122,6 +122,11 @@ export type RpcChannelEnvelope =
   | { kind: "model-broadcast"; id: string; record: ModelRecord }
   | { kind: "model-import-result"; result: ModelImportTaskResult };
 
+/** 后台 RPC 中继返回的结构化响应信封。 */
+export type LocalAiMessageResponse =
+  | { ok: true; result: unknown }
+  | { ok: false; code: string; message: string };
+
 let seq = 0;
 export function nextRpcId(prefix = "rpc"): string {
   seq = (seq + 1) % 1_000_000_000;
@@ -190,8 +195,13 @@ function decodePackedBinary(record: Record<string, unknown>): unknown {
     case "view": {
       const ctorName = typeof record.ctor === "string" ? record.ctor : "";
       if (ctorName === "DataView") return new DataView(bytes.buffer);
-      const Ctor = TYPED_ARRAY_CTORS[ctorName];
-      return Ctor ? new Ctor(bytes.buffer) : bytes;
+      const Ctor = Object.hasOwn(TYPED_ARRAY_CTORS, ctorName)
+        ? TYPED_ARRAY_CTORS[ctorName]
+        : undefined;
+      if (!Ctor || bytes.byteLength % Ctor.BYTES_PER_ELEMENT !== 0) {
+        return bytes;
+      }
+      return new Ctor(bytes.buffer);
     }
     default:
       return record;

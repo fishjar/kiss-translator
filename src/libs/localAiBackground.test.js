@@ -65,6 +65,16 @@ describe("local AI settings bridge", () => {
       "Unsupported"
     );
   });
+  test("closes cleanly when offscreen API is unavailable (Firefox MV2)", async () => {
+    global.chrome = { runtime: {} };
+    await expect(localAiHost({ action: "ensure" })).resolves.toEqual({});
+    await expect(localAiHost({ action: "close" })).resolves.toEqual({});
+    global.chrome = {
+      runtime: { getContexts: jest.fn().mockResolvedValue([{}]) },
+    };
+    await expect(localAiHost({ action: "close" })).resolves.toEqual({});
+    expect(global.chrome.runtime.getContexts).not.toHaveBeenCalled();
+  });
   test("a Provider arriving during a close vetoes teardown and still obtains the existing host", async () => {
     let answer;
     const contexts = new Promise((resolve) => {
@@ -188,19 +198,93 @@ describe("localAiBackground", () => {
         payload: { audio: new Float32Array([0.1, 0.2]) },
       });
       const wireRequest = JSON.parse(JSON.stringify(packedRequest));
-      const packedResult = await localAiRequestFromMessage(wireRequest);
-      const wireResult = JSON.parse(JSON.stringify(packedResult));
-      expect(wireResult.audio).toMatchObject({
+      const response = await localAiRequestFromMessage(wireRequest);
+      const wireResponse = JSON.parse(JSON.stringify(response));
+      expect(wireResponse).toMatchObject({ ok: true });
+      expect(wireResponse.result.audio).toMatchObject({
         __kissBin: "view",
         ctor: "Float32Array",
       });
-      const result = await unpackBinaryValue(wireResult);
+      const result = await unpackBinaryValue(wireResponse.result);
       expect(result.audio).toBeInstanceOf(Float32Array);
       expect(Array.from(result.audio)).toEqual([0.5, -0.25]);
       expect(result.sampleRate).toBe(24000);
     } finally {
       global.BroadcastChannel = original;
     }
+  });
+
+  test("localAiRequestFromMessage 保留底层结构化错误码", async () => {
+    const original = global.BroadcastChannel;
+    global.BroadcastChannel = class ErrorMockChannel {
+      constructor(name) {
+        this.name = name;
+        this.onmessage = null;
+      }
+      postMessage(data) {
+        if (data?.kind === "ping") {
+          queueMicrotask(() =>
+            this.onmessage?.({ data: { kind: "pong", id: data.id } })
+          );
+        } else if (data?.kind === "request") {
+          queueMicrotask(() =>
+            this.onmessage?.({
+              data: {
+                kind: "response",
+                response: {
+                  id: data.request.id,
+                  ok: false,
+                  error: { code: "MODEL_UNLOADED", message: "模型尚未加载" },
+                },
+              },
+            })
+          );
+        }
+      }
+      close() {}
+    };
+    try {
+      const response = await localAiRequestFromMessage({
+        id: "boundary-error",
+        service: "tts",
+        method: "synthesize",
+        payload: {},
+      });
+      expect(response).toEqual({
+        ok: false,
+        code: "MODEL_UNLOADED",
+        message: "模型尚未加载",
+      });
+    } finally {
+      global.BroadcastChannel = original;
+    }
+  });
+
+  test("localAiRequestFromMessage 将 deadlineMs 透传为后台超时", async () => {
+    jest.useFakeTimers();
+    const requestPromise = localAiRequestFromMessage({
+      id: "req-deadline-test",
+      deadlineMs: 5000,
+    });
+
+    for (let i = 0; i < 5; i++) {
+      jest.advanceTimersByTime(10);
+      await Promise.resolve();
+    }
+    jest.advanceTimersByTime(5000);
+    await Promise.resolve();
+
+    await expect(requestPromise).resolves.toEqual({
+      ok: false,
+      code: "REQUEST_TIMEOUT",
+      message: "Local AI runtime timed out",
+    });
+    const cancelMsg = mockChannels.find(
+      (channel) =>
+        channel.lastMessage?.kind === "cancel" &&
+        channel.lastMessage?.id === "req-deadline-test"
+    );
+    expect(cancelMsg).toBeDefined();
   });
 
   test("localAiRequest 超时后向运行时发送 cancel 消息", async () => {

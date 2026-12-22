@@ -86,7 +86,7 @@ describe("handleSummarize LocalAI", () => {
     sendBgMsg.mockReset();
   });
   test("default context summary sends title, description and transcript", async () => {
-    sendBgMsg.mockResolvedValueOnce({ text: "Summary" });
+    sendBgMsg.mockResolvedValueOnce({ ok: true, result: { text: "Summary" } });
     await handleSummarize({
       title: "Video title",
       description: "Video description",
@@ -101,7 +101,10 @@ describe("handleSummarize LocalAI", () => {
   });
 
   test("展开自定义 userPrompt 和 systemPrompt 占位符并以规范角色消息发送给本地模型", async () => {
-    sendBgMsg.mockResolvedValueOnce({ text: "本地模型总结结果" });
+    sendBgMsg.mockResolvedValueOnce({
+      ok: true,
+      result: { text: "本地模型总结结果" },
+    });
 
     const apiSetting = {
       apiType: OPT_TRANS_LOCALAI,
@@ -153,7 +156,10 @@ describe("handleSummarize LocalAI", () => {
   test.each([undefined, "", "Summarize this."])(
     "摘要模板 %s 不隐式加入标题和简介，并保留显式空模板",
     async (userPrompt) => {
-      sendBgMsg.mockResolvedValueOnce("纯文本总结");
+      sendBgMsg.mockResolvedValueOnce({
+        ok: true,
+        result: "纯文本总结",
+      });
 
       const apiSetting = {
         apiType: OPT_TRANS_LOCALAI,
@@ -190,7 +196,7 @@ describe("handleSummarize LocalAI", () => {
       if (type === MSG_LOCAL_AI_RPC) {
         // 模拟等待期间用户触发取消
         controller.abort();
-        return { text: "aborted text" };
+        return { ok: true, result: { text: "aborted text" } };
       }
       return undefined;
     });
@@ -215,6 +221,26 @@ describe("handleSummarize LocalAI", () => {
     expect(cancelCall).toBeDefined();
     expect(cancelCall[1]).toMatchObject({
       id: expect.stringMatching(/^local-summary-/),
+    });
+  });
+
+  test("本地总结失败时保留后台返回的结构化错误码", async () => {
+    sendBgMsg.mockResolvedValueOnce({
+      ok: false,
+      code: "MODEL_UNLOADED",
+      message: "模型尚未加载",
+    });
+
+    await expect(
+      handleSummarize({
+        title: "Title",
+        transcript: "Transcript",
+        apiSetting: { apiType: OPT_TRANS_LOCALAI },
+        prompt: { userPrompt: "{{transcript}}" },
+      })
+    ).rejects.toMatchObject({
+      message: "模型尚未加载",
+      code: "MODEL_UNLOADED",
     });
   });
 });
