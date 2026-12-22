@@ -139,6 +139,9 @@ export function invokeProviderPort(
           reject(
             Object.assign(new Error(message.error.message), {
               code: message.error.code,
+              ...(Number.isInteger(message.error.status) && {
+                status: message.error.status,
+              }),
             })
           );
         }

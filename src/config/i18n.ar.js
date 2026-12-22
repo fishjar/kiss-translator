@@ -117,7 +117,7 @@ export const AR_I18N = {
   settings_icon_preset_rose_dark: `وردي باهت`,
   settings_icon_preset_rose_light: `أحمر توتي`,
   service_asr_max_duration: `أقصى مدة لمقطع التعرّف على الكلام (بالثواني)`,
-  service_asr_max_duration_hint: `أدخل عددًا صحيحًا من 1 إلى 300، والافتراضي 20 ثانية. يُقسَّم الصوت ولا يُقتطع أبدًا.`,
+  service_asr_max_duration_hint: `أدخل عددًا صحيحًا من 1 إلى 600، والافتراضي 20 ثانية. يُقسَّم الصوت ولا يُقتطع أبدًا.`,
   global_pattern_fixed_helper: `تطبّق القاعدة العامة النمط الثابت * على كل المواقع.`,
   selector_auto_scan_helper: `المسح التلقائي للصفحة مفعّل. انقر على هذا الحقل للوصول إلى إعداده، وأوقفه قبل التعديل.`,
   go_to_auto_scan_page: `الانتقال إلى المسح التلقائي للصفحة`,

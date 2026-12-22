@@ -724,6 +724,7 @@ test("same-language cached results do not hide a stopped audio download", async 
     setting: { toLang: "en" },
   });
   await test.session.start();
+  await test.session.postWork;
   expect(test.session.cacheHit).toBe(true);
   test.session.ensureDownload();
   test.download.error = Object.assign(new Error("network"), {
@@ -1727,7 +1728,782 @@ test("remote recognition prepares M4A from original cached segments with the sam
   expect(cropAacSentence).toHaveBeenCalled();
   expect(cropAacSentence.mock.calls.at(-1)[3]).toMatchObject({
     signal: expect.anything(),
-    maxBytes: 8 * 1024 * 1024,
+    maxBytes: 16 * 1024 * 1024,
   });
   expect(test.download.acquire).toHaveBeenCalledTimes(1);
+});
+
+test("remote ASR splits oversized failing chunks in half and retries automatically", async () => {
+  const test = setup({
+    durationMs: 24000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 60,
+    },
+  });
+  const seenSpans = [];
+  test.recognize.mockImplementation(async (_service, chunk) => {
+    const durationSec = (chunk.endSample - chunk.startSample) / 16000;
+    seenSpans.push(durationSec);
+    if (durationSec > 15) {
+      throw Object.assign(new Error("HTTP 413 Payload Too Large"), {
+        code: "HTTP_ERROR",
+      });
+    }
+    return {
+      startSample: chunk.startSample,
+      endSample: chunk.endSample,
+      silent: false,
+      timingSource: "asr",
+      segments: [
+        {
+          start: chunk.startSample / 16000,
+          end: chunk.endSample / 16000,
+          text: `seg-${chunk.startSample}`,
+        },
+      ],
+    };
+  });
+  await test.session.start();
+  await until(() => test.session.state.phase === "complete");
+  expect(seenSpans[0]).toBeGreaterThan(15);
+  expect(seenSpans.slice(1)).toEqual([12, 12]);
+  expect(test.session.chunkDurationSeconds).toBeLessThanOrEqual(12);
+});
+
+test("passes base context and rolling previous transcript to ASR, and disables prompt after promptUnsupported", async () => {
+  const getAsrContext = jest.fn(async () => ({
+    basePrompt: "Title: Space Demo\nTerms: NebulaCore",
+    summary: "Smart summary for Space Demo",
+  }));
+  const test = setup({
+    durationMs: 18000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 6,
+    },
+    getAsrContext,
+  });
+  const seenContexts = [];
+  let callIndex = 0;
+  test.recognize.mockImplementation(async (_service, chunk, options) => {
+    seenContexts.push(options.context);
+    callIndex++;
+    return {
+      startSample: chunk.startSample,
+      endSample: chunk.endSample,
+      silent: false,
+      timingSource: "asr",
+      ...(callIndex === 2 && { promptUnsupported: true }),
+      segments: [
+        {
+          start: chunk.startSample / 16000,
+          end: chunk.endSample / 16000,
+          text: `Line ${callIndex} about NebulaCore.`,
+        },
+      ],
+    };
+  });
+  await test.session.start();
+  await until(() => test.session.state.phase === "complete");
+  expect(getAsrContext).toHaveBeenCalledTimes(1);
+  expect(seenContexts[0]).toBe("Title: Space Demo\nTerms: NebulaCore");
+  expect(seenContexts[1]).toContain("Title: Space Demo\nTerms: NebulaCore");
+  expect(seenContexts[1]).toContain(
+    "Previous transcript: Line 1 about NebulaCore."
+  );
+  expect(seenContexts[2]).toBeUndefined();
+});
+
+test("recognized ASR blocks stay hidden until streamed or translated cues arrive", async () => {
+  let finishSegment;
+  let emitStreamUpdate;
+  const test = setup({
+    durationMs: 4000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 10,
+    },
+  });
+  test.textProcessor.segment.mockImplementationOnce(
+    (_segments, _signal, _wait, onUpdate) =>
+      new Promise((resolve) => {
+        emitStreamUpdate = onUpdate;
+        finishSegment = resolve;
+      })
+  );
+  await test.session.start();
+  await until(() => typeof finishSegment === "function");
+  expect(test.session.subtitles()).toEqual([]);
+  emitStreamUpdate([
+    { start: 0, end: 2000, text: "First sentence.", translation: "第一句。" },
+  ]);
+  expect(test.session.subtitles()).toEqual([
+    expect.objectContaining({
+      start: 0,
+      end: 2000,
+      text: "First sentence.",
+      translation: "第一句。",
+    }),
+  ]);
+  finishSegment([
+    { start: 0, end: 2000, text: "First sentence.", translation: "第一句。" },
+    {
+      start: 2000,
+      end: 4000,
+      text: "Second sentence.",
+      translation: "第二句。",
+    },
+  ]);
+  await until(() => test.session.state.phase === "complete");
+  expect(test.session.subtitles()).toHaveLength(2);
+  expect(test.session.streamingSubtitles.size).toBe(0);
+});
+
+test("remote ASR does not split on generic server 500 or invalid response errors", async () => {
+  const test = setup({
+    durationMs: 24000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 60,
+    },
+  });
+  const seenSpans = [];
+  test.recognize.mockImplementation(async (_service, chunk) => {
+    seenSpans.push((chunk.endSample - chunk.startSample) / 16000);
+    throw Object.assign(new Error("HTTP 500 Internal Server Error"), {
+      code: "HTTP_ERROR",
+    });
+  });
+  await test.session.start();
+  await until(() => test.session.state.stoppedByError);
+  expect(seenSpans).toHaveLength(1);
+  expect(seenSpans[0]).toBe(24);
+});
+
+test("remote ASR caps recursive chunk splitting at max split depth", async () => {
+  const test = setup({
+    durationMs: 200000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 200,
+    },
+  });
+  const session = test.session;
+  const baseChunk = { startSample: 0, endSample: 200 * 16000, silent: false };
+  session.chunkIndex.set(0, baseChunk);
+  const timeoutErr = Object.assign(new Error("Request timed out"), {
+    code: "TIMEOUT",
+  });
+
+  // 3 splits: 200s -> 100s -> 50s -> 25s (still > 10s, must stop at depth 3)
+  let current = baseChunk;
+  for (let depth = 0; depth < 3; depth++) {
+    expect(session.shouldSplitRemoteChunkOnError(timeoutErr, current)).toBe(
+      true
+    );
+    expect(session.splitChunkInIndex(current)).toBe(true);
+    current = session.chunkIndex.get(0);
+  }
+  expect(current.splitDepth).toBe(3);
+  expect((current.endSample - current.startSample) / 16000).toBeGreaterThan(10);
+  expect(session.shouldSplitRemoteChunkOnError(timeoutErr, current)).toBe(
+    false
+  );
+});
+
+test("remote ASR schedules split sub-chunks in startSample order and pre-splits oversized indexed chunks", async () => {
+  const test = setup({
+    durationMs: 48000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 24,
+    },
+  });
+  const seenRanges = [];
+  test.recognize.mockImplementation(async (_service, chunk) => {
+    const startSec = chunk.startSample / 16000;
+    const endSec = chunk.endSample / 16000;
+    seenRanges.push([startSec, endSec]);
+    if (endSec - startSec > 15) {
+      throw Object.assign(new Error("HTTP 413 Payload Too Large"), {
+        code: "HTTP_ERROR",
+      });
+    }
+    return {
+      startSample: chunk.startSample,
+      endSample: chunk.endSample,
+      silent: false,
+      timingSource: "asr",
+      segments: [{ start: startSec, end: endSec, text: `seg-${startSec}` }],
+    };
+  });
+  await test.session.start();
+  await until(() => test.session.state.phase === "complete");
+  expect(seenRanges).toEqual([
+    [0, 19],
+    [0, 9.5],
+    [9.5, 19],
+    [19, 28.5],
+    [28.5, 38],
+    [38, 48],
+  ]);
+});
+
+test("remote ASR pre-splitting oversized 600s chunks does not cascade chunkDurationSeconds or consume splitDepth", async () => {
+  const test = setup({
+    durationMs: 1800000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 600,
+    },
+  });
+  const session = test.session;
+  const s0 = 0;
+  const s1 = Math.round(599.2 * 16000);
+  const s2 = s1 + Math.round(599.8 * 16000);
+  const s3 = s2 + Math.round(599.6 * 16000);
+  session.chunkIndex.set(s0, { startSample: s0, endSample: s1, silent: false });
+  session.chunkIndex.set(s1, { startSample: s1, endSample: s2, silent: false });
+  session.chunkIndex.set(s2, {
+    startSample: s2,
+    endSample: s3,
+    silent: false,
+    endOfMedia: true,
+  });
+  session.indexComplete = true;
+  session.chunkDurationSeconds = 600;
+  session.ensureIndex = jest.fn();
+  session.waitUntilRunning = jest.fn(async () => {});
+  session.check = jest.fn();
+
+  const dispatched = [];
+  let failedOnce = false;
+  session.decodeRange = jest.fn(async (range) => {
+    dispatched.push({
+      startSec: range.startSample / 16000,
+      durationSec: (range.endSample - range.startSample) / 16000,
+      splitDepth: range.splitDepth ?? 0,
+    });
+    if (!failedOnce && range.startSample === s0) {
+      failedOnce = true;
+      session.splitChunkInIndex(range);
+      return;
+    }
+    session.blocks.set(range.startSample, {
+      startSample: range.startSample,
+      endSample: range.endSample,
+      stage: "recognized",
+    });
+  });
+
+  await session.runRecognition();
+
+  // 错误切分一次将 599.2s 降为 299s 后，后续预切分不应继续压低 chunkDurationSeconds
+  expect(session.chunkDurationSeconds).toBe(299);
+  const chunk1SubChunks = dispatched.filter(
+    (item) => item.startSec >= 599.2 && item.startSec < 599.2 + 599.8
+  );
+  const chunk2SubChunks = dispatched.filter(
+    (item) => item.startSec >= 599.2 + 599.8
+  );
+  expect(chunk1SubChunks).toHaveLength(4);
+  expect(chunk2SubChunks).toHaveLength(4);
+  for (const sub of [...chunk1SubChunks, ...chunk2SubChunks]) {
+    expect(sub.durationSec).toBeGreaterThan(140);
+    expect(sub.durationSec).toBeLessThanOrEqual(299);
+    // 预切分不消耗错误切分深度，子块仍保留完整错误拆块配额
+    expect(sub.splitDepth).toBe(0);
+  }
+  const timeoutErr = Object.assign(new Error("Request timed out"), {
+    code: "TIMEOUT",
+  });
+  const firstChunk1Sub = session.chunkIndex.get(s1);
+  expect(firstChunk1Sub.splitDepth).toBe(0);
+  expect(
+    session.shouldSplitRemoteChunkOnError(timeoutErr, firstChunk1Sub)
+  ).toBe(true);
+});
+
+test("reopening after partial split-chunk persistence carves out and recognizes the remaining half", async () => {
+  const halfSamples = 9 * 16000;
+  const test = setup({
+    durationMs: 18000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 24,
+    },
+    cached: {
+      chunks: [
+        {
+          startSample: 0,
+          endSample: halfSamples,
+          silent: false,
+          endOfMedia: false,
+          stage: "translated",
+          segments: [{ start: 0, end: 9, text: "first half" }],
+          subtitles: [
+            { start: 0, end: 9000, text: "first half", translation: "前半段" },
+          ],
+        },
+      ],
+      recognition: { complete: false },
+      translation: { complete: false },
+    },
+  });
+  await test.session.start();
+  await until(() => test.session.state.phase === "complete");
+  expect(
+    test.recognize.mock.calls.map(([, chunk]) => [
+      chunk.startSample,
+      chunk.endSample,
+    ])
+  ).toEqual([[halfSamples, 18 * 16000]]);
+});
+
+test("aborting audio signal during resolveAsrPrompt exits immediately without caching empty context", async () => {
+  let resolveFirst;
+  const getAsrContext = jest
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        })
+    )
+    .mockResolvedValueOnce({
+      basePrompt: "Title: Recovered",
+      summary: "Recovered summary",
+    });
+  const test = setup({ getAsrContext });
+  const controller = new AbortController();
+  const pending = test.session.resolveAsrPrompt(
+    { startSample: 0, endSample: 16000 },
+    controller.signal
+  );
+  controller.abort();
+  await expect(pending).rejects.toHaveProperty("name", "AbortError");
+  expect(test.session.asrContextData).toBeNull();
+  expect(test.session.asrContextPromise).toBeNull();
+  resolveFirst?.({ basePrompt: "Stale", summary: "Stale" });
+
+  const nextController = new AbortController();
+  const prompt = await test.session.resolveAsrPrompt(
+    { startSample: 0, endSample: 16000 },
+    nextController.signal
+  );
+  expect(prompt).toBe("Title: Recovered");
+  expect(test.session.asrContextData).toEqual({
+    basePrompt: "Title: Recovered",
+    summary: "Recovered summary",
+  });
+  expect(getAsrContext).toHaveBeenCalledTimes(2);
+});
+
+test("same-language recognition-complete cache hit runs local segmentation and exposes subtitles without downloading audio", async () => {
+  const test = setup({
+    cached: {
+      chunks: [cachedBlock("recognized")],
+      recognition: { complete: true },
+      translation: { complete: false },
+    },
+    setting: { toLang: "en" },
+  });
+  await test.session.start();
+  await test.session.postWork;
+  expect(test.session.cacheHit).toBe(true);
+  expect(test.createDownload).not.toHaveBeenCalled();
+  expect(test.recognize).not.toHaveBeenCalled();
+  expect(test.textProcessor.segment).toHaveBeenCalledTimes(1);
+  expect(test.textProcessor.translate).not.toHaveBeenCalled();
+  expect(test.session.subtitles()).toEqual([
+    expect.objectContaining({
+      text: "hello",
+      translation: "hello",
+    }),
+  ]);
+});
+
+test("translation failure falls back to segmented original text with draft translations cleared", async () => {
+  const test = setup();
+  test.textProcessor.translate.mockImplementationOnce(
+    async (cues, _signal, onUpdate) => {
+      onUpdate?.(
+        cues.map((cue) => ({
+          ...cue,
+          translation: "半句草稿",
+          _isDraftTranslation: true,
+        }))
+      );
+      throw Object.assign(new Error("failed"), { code: "TRANSLATION_FAILED" });
+    }
+  );
+  await test.session.start();
+  await until(
+    () =>
+      test.session.blocks.size === 4 &&
+      !test.session.work &&
+      !test.session.postWork
+  );
+  const failedBlockCues = test.session
+    .subtitles()
+    .filter((cue) => cue.start < 1000);
+  expect(failedBlockCues).toHaveLength(1);
+  expect(failedBlockCues[0]).toMatchObject({
+    text: "speech 0",
+    translation: "",
+  });
+});
+
+test("setTranslationTarget forwards cached ASR context summary to replacement textProcessor", async () => {
+  const replacementProcessor = {
+    segment: jest.fn(async () => []),
+    translate: jest.fn(async (cues) => cues),
+    setLanguage: jest.fn(),
+    setContextSummary: jest.fn(),
+  };
+  const test = setup({
+    cached: { chunks: [cachedBlock()], translation: { complete: true } },
+  });
+  await test.session.start();
+  test.session.asrContextData = {
+    basePrompt: "Title: Demo",
+    summary: "Reused smart summary",
+  };
+  await test.session.setTranslationTarget(
+    {
+      ...test.session.setting,
+      toLang: "ja",
+    },
+    replacementProcessor
+  );
+  expect(replacementProcessor.setContextSummary).toHaveBeenCalledWith(
+    "Reused smart summary"
+  );
+});
+
+test("fully covered misaligned intervals are skipped in runRecognition and purged during reconciliation without duplicate subtitles", async () => {
+  const onTask = jest.fn();
+  const sampleRate = 16000;
+  const cachedFullBlock = {
+    startSample: 0,
+    endSample: 60 * sampleRate,
+    silent: false,
+    endOfMedia: false,
+    stage: "translated",
+    segments: [{ start: 0, end: 60, text: "cached speech" }],
+    subtitles: [
+      {
+        start: 0,
+        end: 60000,
+        text: "cached speech",
+        translation: "已缓存字幕",
+      },
+    ],
+  };
+  const test = setup({
+    durationMs: 80000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 20,
+    },
+    cached: {
+      chunks: [cachedFullBlock],
+      recognition: { complete: false },
+      translation: { complete: false },
+    },
+    onTask,
+  });
+
+  // 构造 0..80s 帧输出（每 2s 一帧），使真实 start() -> ensureIndex() + runRecognition() 完整执行。
+  test.createDecoder.mockImplementation((onAudio) => ({
+    async append(bytes) {
+      const index = bytes[0];
+      if (!index) return;
+      await onAudio({
+        channels: [new Float32Array(2 * sampleRate).fill(0.1)],
+        sampleRate,
+        timestamp: (index - 1) * 2,
+      });
+    },
+    finish: jest.fn(async () => {}),
+    close: jest.fn(),
+  }));
+
+  await test.session.start();
+  await until(() => test.session.state.phase === "complete");
+
+  // 只有未覆盖的 [60s, 80s) 进入识别（受 AAC 边界留白切分为 [60, 75] 与 [75, 80]），已覆盖的 [0, 60s) 不会重复识别或产生重叠字幕。
+  expect(
+    test.recognize.mock.calls.map(([, chunk]) => [
+      chunk.startSample / sampleRate,
+      chunk.endSample / sampleRate,
+    ])
+  ).toEqual([
+    [60, 75],
+    [75, 80],
+  ]);
+  expect(test.session.blocks.get(0).subtitles).toEqual(
+    cachedFullBlock.subtitles
+  );
+
+  // 若 chunkIndex 混入落在 [0, 60s) 内部的不对齐区间 [30s, 50s)，reconcileChunkIndexWithBlocks 应将其移除且不再调度。
+  test.session.chunkIndex.set(30 * sampleRate, {
+    startSample: 30 * sampleRate,
+    endSample: 50 * sampleRate,
+    silent: false,
+  });
+  test.session.reconcileChunkIndexWithBlocks();
+  expect(test.session.chunkIndex.has(30 * sampleRate)).toBe(false);
+  expect(
+    onTask.mock.calls.filter(
+      ([task]) =>
+        task.recognition === "waiting" &&
+        task.startMs < 60000 &&
+        task.endMs <= 60000 &&
+        task.startMs > 0
+    )
+  ).toHaveLength(0);
+});
+
+test("partial tail overlap keeps the uncovered prefix endOfMedia false and marks the covering tail block", async () => {
+  const sampleRate = 16000;
+  const cachedTail = {
+    startSample: 40 * sampleRate,
+    endSample: 60 * sampleRate,
+    silent: false,
+    endOfMedia: false,
+    stage: "recognized",
+    segments: [{ start: 40, end: 60, text: "tail speech" }],
+    subtitles: [],
+  };
+  const test = setup({
+    durationMs: 60000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 25,
+    },
+    cached: {
+      chunks: [cachedTail],
+      recognition: { complete: false },
+      translation: { complete: false },
+    },
+  });
+  await test.session.start();
+  await until(() => test.session.restored);
+
+  const segmentParts = [
+    { index: 0, startMs: 0, endMs: 0, data: new Uint8Array([0]).buffer },
+    {
+      index: 18,
+      startMs: 35000,
+      endMs: 60000,
+      data: new Uint8Array([18]).buffer,
+    },
+  ];
+  const partMap = new Map(segmentParts.map((part) => [part.index, part]));
+  test.download.index.clear();
+  for (const part of segmentParts) {
+    test.download.index.set(part.index, part);
+  }
+  test.cache.getAudio.mockImplementation(async (_sessionId, index) =>
+    partMap.get(index)
+  );
+  test.download.expectedSegments = 18;
+  test.download.complete = () => true;
+  test.createDecoder.mockImplementation((onAudio) => ({
+    async append(bytes) {
+      if (bytes[0] !== 18) return;
+      for (let offset = 0; offset < 25; offset += 5) {
+        await onAudio({
+          channels: [new Float32Array(5 * sampleRate).fill(0.1)],
+          sampleRate,
+          timestamp: 35 + offset,
+        });
+      }
+    },
+    finish: jest.fn(async () => {}),
+    close: jest.fn(),
+  }));
+  test.session.download = test.download;
+  await test.session.decodeRange(
+    { start: 35 * sampleRate, end: 60 * sampleRate },
+    true
+  );
+
+  // [35s, 40s) 只是尾块前缀缺口，不得误标为 endOfMedia；真正覆盖 60s 末尾的 [40s, 60s) 应补标 endOfMedia。
+  expect(test.session.chunkIndex.get(35 * sampleRate)).toMatchObject({
+    startSample: 35 * sampleRate,
+    endSample: 40 * sampleRate,
+  });
+  expect(test.session.chunkIndex.get(35 * sampleRate).endOfMedia).toBeFalsy();
+  expect(test.session.blocks.get(40 * sampleRate).endOfMedia).toBe(true);
+});
+
+test("failed blocks are not treated as covered during misaligned rescan so manual retry still finds an index entry", async () => {
+  const sampleRate = 16000;
+  const test = setup({
+    durationMs: 60000,
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrTimestampSupport: "supported",
+      asrMaxDurationSeconds: 30,
+    },
+  });
+  await test.session.start();
+  await until(() => test.session.restored);
+  test.session.blocks.set(30 * sampleRate, {
+    startSample: 30 * sampleRate,
+    endSample: 60 * sampleRate,
+    silent: false,
+    endOfMedia: true,
+    stage: "failed",
+    errorCode: "ASR_FAILED",
+    segments: [],
+    subtitles: [],
+  });
+  expect(
+    test.session.subtractCoveredIntervals(28 * sampleRate, 58 * sampleRate)
+  ).toEqual([{ startSample: 28 * sampleRate, endSample: 58 * sampleRate }]);
+});
+
+test("shouldSplitRemoteChunkOnError prefers structured HTTP status over numbers in error body", () => {
+  const test = setup({
+    asrService: {
+      apiSlug: "remote",
+      apiType: "Plugin",
+      asrMaxDurationSeconds: 60,
+    },
+  });
+  const chunk = { startSample: 0, endSample: 30 * 16000, splitDepth: 0 };
+
+  // HTTP 413 响应正文含有 "401 seconds" 或 "upstream status: 429" 时仍应允许拆块。
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("audio 401 seconds exceeds duration limit"), {
+        code: "HTTP_ERROR",
+        status: 413,
+      }),
+      chunk
+    )
+  ).toBe(true);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("upstream status: 429"), {
+        code: "HTTP_ERROR",
+        status: 413,
+      }),
+      chunk
+    )
+  ).toBe(true);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("audio 401 seconds exceeds duration limit"), {
+        code: "HTTP_ERROR",
+      }),
+      chunk
+    )
+  ).toBe(true);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error(""), {
+        code: "PROVIDER_ERROR",
+        httpStatus: 413,
+      }),
+      chunk
+    )
+  ).toBe(true);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("HTTP 413 Payload Too Large"), {
+        code: "HTTP_ERROR",
+      }),
+      chunk
+    )
+  ).toBe(true);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("HTTP 408 Request Timeout"), {
+        code: "HTTP_ERROR",
+      }),
+      chunk
+    )
+  ).toBe(true);
+
+  // HTTP 400/500 正文中的普通数字（如 "model-408"、"error id 504"）不得误触发拆块。
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("Invalid parameter for model-408"), {
+        code: "HTTP_ERROR",
+        status: 400,
+      }),
+      chunk
+    )
+  ).toBe(false);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("error id 504"), {
+        code: "HTTP_ERROR",
+        status: 500,
+      }),
+      chunk
+    )
+  ).toBe(false);
+
+  // 真实 HTTP 401/429（结构化状态码或旧式 HTTP 状态前缀）不得拆块重试。
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("payload too large"), {
+        code: "HTTP_ERROR",
+        status: 401,
+      }),
+      chunk
+    )
+  ).toBe(false);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("timeout"), {
+        code: "PROVIDER_ERROR",
+        httpStatus: 429,
+      }),
+      chunk
+    )
+  ).toBe(false);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("HTTP error! status: 401"), {
+        code: "HTTP_ERROR",
+      }),
+      chunk
+    )
+  ).toBe(false);
+  expect(
+    test.session.shouldSplitRemoteChunkOnError(
+      Object.assign(new Error("HTTP 429 Too Many Requests"), {
+        code: "PROVIDER_ERROR",
+      }),
+      chunk
+    )
+  ).toBe(false);
 });
