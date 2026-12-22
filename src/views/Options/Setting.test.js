@@ -2,21 +2,30 @@
 // Direct React DOM fixtures require act and explicit DOM queries.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import Settings, {
+import SettingsPage, {
   AutoTranslateClipboardSetting,
   ExtCommands,
 } from "./Setting";
 import UploadButton from "./UploadButton";
 import {
+  DEFAULT_SETTING,
+  MSG_CONTEXT_MENUS,
+  MSG_UPDATE_CSP,
   OPT_TRANS_GEMINI,
   STOKEY_FAB,
+  STOKEY_RULES,
   STOKEY_SETTING,
   STOKEY_WORDS,
 } from "../../config";
+import { sendBgMsg } from "../../libs/msg";
+import * as overviewBackup from "../../libs/overviewBackup";
 import { storage } from "../../libs/storage";
 import { downloadBlobFile } from "../../libs/utils";
 import { browser } from "../../libs/browser";
+import { I18N } from "../../config/i18n";
+import { logger } from "../../libs/log";
 import { useAlert } from "../../hooks/Alert";
+import { ConfirmProvider } from "../../hooks/Confirm";
 import { useSetting } from "../../hooks/Setting";
 import { useFab } from "../../hooks/Fab";
 import { useShortcut } from "../../hooks/Shortcut";
@@ -113,6 +122,14 @@ async function renderCommands() {
   });
 
   return { container, root };
+}
+
+function Settings() {
+  return (
+    <ConfirmProvider>
+      <SettingsPage />
+    </ConfirmProvider>
+  );
 }
 
 async function renderSettings() {
@@ -241,6 +258,7 @@ describe("Settings cache feedback", () => {
 
 describe("Settings backup dialogs", () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     mockIsExt = false;
     useShortcut.mockReturnValue({ shortcut: [], setShortcut: jest.fn() });
     localStorage.clear();
@@ -251,10 +269,9 @@ describe("Settings backup dialogs", () => {
       updateSetting: jest.fn(),
     });
     useFab.mockReturnValue({ fab: {}, updateFab: jest.fn() });
-    UploadButton.mockClear();
-    downloadBlobFile.mockClear();
   });
   afterEach(() => {
+    jest.restoreAllMocks();
     mockIsExt = true;
     localStorage.clear();
   });
@@ -268,6 +285,102 @@ describe("Settings backup dialogs", () => {
     act(async () =>
       UploadButton.mock.calls.at(-1)[0].handleImport(text, "backup.json")
     );
+
+  test("focuses cancel and writes only after confirming a reset", async () => {
+    const saved = {
+      ...DEFAULT_SETTING,
+      uiLang: "zh",
+      darkMode: "dark",
+      transApis: [{ apiSlug: "my-service", apiType: OPT_TRANS_GEMINI }],
+    };
+    const rules = [{ pattern: "*", apiSlug: "my-service" }];
+    await storage.setObj(STOKEY_RULES, rules);
+    await storage.setObj(STOKEY_SETTING, saved);
+    const { root, container } = await renderSettings();
+    try {
+      const reset = action("settings_reset", container);
+      await act(async () => reset.click());
+      expect(modal().textContent).toContain("settings_reset_message");
+      expect(document.activeElement).toBe(action("cancel_action"));
+      await act(async () => action("cancel_action").click());
+      expect(await storage.getObj(STOKEY_SETTING)).toEqual(saved);
+      expect(alert.success).not.toHaveBeenCalled();
+
+      await act(async () => reset.click());
+      await act(async () => action("settings_reset").click());
+      expect(await storage.getObj(STOKEY_SETTING)).toMatchObject({
+        uiLang: "zh",
+        darkMode: DEFAULT_SETTING.darkMode,
+        transApis: DEFAULT_SETTING.transApis,
+      });
+      expect(await storage.getObj(STOKEY_RULES)).toEqual(rules);
+      expect(alert.success).toHaveBeenCalledWith("settings_reset_success");
+      expect(sendBgMsg).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("locks backup actions until reset commits and refreshes browser registrations", async () => {
+    mockIsExt = true;
+    let finish;
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    jest
+      .spyOn(overviewBackup, "resetOverviewSettings")
+      .mockReturnValue(pending);
+    const { root, container } = await renderSettings();
+    try {
+      const reset = action("settings_reset", container);
+      await act(async () => reset.click());
+      await act(async () => action("settings_reset").click());
+      expect(reset.disabled).toBe(true);
+      expect(action("backup_export", container).disabled).toBe(true);
+      expect(UploadButton.mock.calls.at(-1)[0].disabled).toBe(true);
+      expect(sendBgMsg).not.toHaveBeenCalled();
+      await act(async () => finish(["setting"]));
+      expect(sendBgMsg).toHaveBeenCalledWith(
+        MSG_CONTEXT_MENUS,
+        DEFAULT_SETTING.contextMenuType
+      );
+      expect(sendBgMsg).toHaveBeenCalledWith(MSG_UPDATE_CSP, {
+        csplist: DEFAULT_SETTING.csplist,
+      });
+      expect(reset.disabled).toBe(false);
+      expect(alert.success).toHaveBeenCalledWith("settings_reset_success");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("distinguishes a failed reset from a failed background refresh", async () => {
+    mockIsExt = true;
+    jest
+      .spyOn(overviewBackup, "resetOverviewSettings")
+      .mockRejectedValueOnce(new Error("quota"))
+      .mockResolvedValueOnce(["setting"]);
+    const { root, container } = await renderSettings();
+    try {
+      const reset = action("settings_reset", container);
+      await act(async () => reset.click());
+      await act(async () => action("settings_reset").click());
+      expect(alert.error).toHaveBeenCalledWith("settings_reset_failed");
+      expect(sendBgMsg).not.toHaveBeenCalled();
+      expect(reset.disabled).toBe(false);
+
+      sendBgMsg.mockRejectedValueOnce(new Error("disconnected"));
+      await act(async () => reset.click());
+      await act(async () => action("settings_reset").click());
+      expect(alert.warning).toHaveBeenCalledWith(
+        "settings_reset_refresh_failed"
+      );
+      expect(alert.error).toHaveBeenCalledTimes(1);
+      expect(alert.success).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
 
   test("previews a versionless file and migrates the legacy API only after confirmation", async () => {
     const imported = {
@@ -407,6 +520,128 @@ describe("ExtCommands", () => {
     expect(commandGridItem.classList.contains("MuiGrid-grid-lg-6")).toBe(true);
     expect(commandGridItem.classList.contains("MuiGrid-grid-lg-3")).toBe(false);
     act(() => root.unmount());
+  });
+
+  test("opens shortcut settings when Chromium returns no commands", async () => {
+    setUserAgent("Mozilla/5.0 Chrome/139.0.0.0 Safari/537.36");
+    browser.commands.getAll.mockResolvedValueOnce([]);
+    const { container, root } = await renderCommands();
+    try {
+      const buttons = container.querySelectorAll("button");
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0].textContent).toContain("shortcuts_setting");
+      expect(buttons[0].textContent).toContain("edit");
+      act(() => buttons[0].click());
+      expect(browser.tabs.create).toHaveBeenCalledTimes(1);
+      expect(browser.tabs.create).toHaveBeenCalledWith({
+        url: "chrome://extensions/shortcuts",
+      });
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("shows the add-ons hint when Thunderbird returns no commands", async () => {
+    setUserAgent("Mozilla/5.0 Gecko/20100101 Thunderbird/140.0");
+    browser.commands.getAll.mockResolvedValueOnce([]);
+    const { container, root } = await renderCommands();
+    try {
+      const button = container.querySelector("button");
+      expect(button.textContent).toContain("shortcuts_setting");
+      act(() => button.click());
+      expect(alert.info).toHaveBeenCalledWith("thunderbird_shortcut_edit_hint");
+      expect(browser.tabs.create).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("Thunderbird hints cover every Firefox locale without address bar instructions", () => {
+    const hints = I18N.thunderbird_shortcut_edit_hint;
+    expect(Object.keys(hints).sort()).toEqual(
+      Object.keys(I18N.firefox_shortcut_edit_hint).sort()
+    );
+    for (const hint of Object.values(hints)) {
+      expect(hint).toContain("Thunderbird");
+      expect(hint).not.toMatch(
+        /about:addons|address bar|地址栏|網址列|アドレスバー|주소 표시줄|adres çubu|thanh địa chỉ/i
+      );
+    }
+  });
+
+  test("renders nothing when Safari returns no commands", async () => {
+    setUserAgent(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+    );
+    browser.commands.getAll.mockResolvedValueOnce([]);
+    const { container, root } = await renderCommands();
+    try {
+      expect(container.firstChild).toBeNull();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("offers Firefox instructions when every description is missing or empty", async () => {
+    setUserAgent("Mozilla/5.0 Firefox/141.0");
+    browser.commands.getAll.mockResolvedValueOnce([
+      { name: "first", description: "" },
+      { name: "second" },
+    ]);
+    const { container, root } = await renderCommands();
+    try {
+      expect(container.querySelectorAll("button")).toHaveLength(1);
+      act(() => container.querySelector("button").click());
+      expect(alert.info).toHaveBeenCalledWith("firefox_shortcut_edit_hint");
+      expect(browser.tabs.create).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("logs lookup failures and keeps shortcut settings accessible", async () => {
+    const error = new Error("lookup failed");
+    browser.commands.getAll.mockRejectedValueOnce(error);
+    const { container, root } = await renderCommands();
+    try {
+      expect(logger.error).toHaveBeenCalledWith("fetch commands error:", error);
+      expect(container.querySelector("button").textContent).toContain(
+        "shortcuts_setting"
+      );
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("waits for lookup before showing bound and unbound command rows", async () => {
+    let resolveCommands;
+    browser.commands.getAll.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCommands = resolve;
+      })
+    );
+    const { container, root } = await renderCommands();
+    try {
+      expect(container.firstChild).toBeNull();
+      await act(async () => {
+        resolveCommands([
+          ...commands,
+          { name: "unbound", description: "Unbound", shortcut: "" },
+        ]);
+      });
+      expect(container.querySelectorAll("button")).toHaveLength(2);
+      const inputs = [...container.querySelectorAll("input")];
+      expect(inputs.map((input) => input.value)).toEqual(["Alt+Q", ""]);
+      for (const input of inputs) {
+        expect(
+          input
+            .closest(".MuiGrid-item")
+            .querySelector('button[aria-label="edit"]')
+        ).not.toBeNull();
+      }
+    } finally {
+      act(() => root.unmount());
+    }
   });
 });
 

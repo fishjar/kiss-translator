@@ -234,6 +234,8 @@ button.kt-options-nav__link { width: 100%; border: none; background: transparent
 .kt-settings-select:not(.kt-settings-select--with-label) .MuiSelect-select { padding: 11px 34px 11px 14px; }
 .kt-settings-segmented { width: 100%; min-width: 0; max-width: 100%; min-height: 44px; gap: 2px; overflow: hidden; padding: 3px; border: 1px solid color-mix(in srgb, var(--kt-linev) 72%, transparent); border-radius: 999px; background: var(--kt-sf0); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .04); }
 .kt-settings-segmented > button { min-width: 0; min-height: 36px; flex: 1 1 auto; overflow: hidden; padding: 6px 10px; border: 0 !important; border-radius: 999px !important; color: var(--kt-onv); font-size: var(--kt-settings-font-size); line-height: 20px; text-transform: none; transition: background-color .2s ease, color .2s ease, box-shadow .2s ease; white-space: normal; }
+/* 4.5em 给勾选图标和短标签留出空间。窄屏上限为 30%，让三个按钮及其间距都能放下。 */
+.kt-settings-segmented.kt-settings-segmented--touch-mode > button { min-width: min(4.5em, 30%); padding-inline: 6px; }
 .kt-settings-segmented > button.Mui-selected { background: var(--kt-secc); color: var(--kt-onsecc); font-weight: 650; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kt-onsecc) 24%, transparent); }
 @media (hover: hover) {
   .kt-settings-segmented > button.Mui-selected:hover { background: color-mix(in srgb, var(--kt-onsecc) 8%, var(--kt-secc)); }

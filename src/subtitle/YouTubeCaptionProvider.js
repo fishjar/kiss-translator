@@ -1175,6 +1175,7 @@ export class YouTubeCaptionProvider {
       [
         "apiSlug",
         "toLang",
+        "toLang2",
         "segSlug",
         "forceSubtitleRetranslate",
         "aiContextSlug",
@@ -1507,7 +1508,8 @@ export class YouTubeCaptionProvider {
     }
 
     try {
-      const { toLang } = this.#setting;
+      const effectiveSetting = this.#effectiveSetting(fromLang);
+      const { toLang } = effectiveSetting;
       this.#fullDescription = fullDescription || "";
       this.#rawSubtitleEvents = events;
       this.#subtitleListManager?.updateRawSubtitleEvents?.(events);
@@ -1560,8 +1562,8 @@ export class YouTubeCaptionProvider {
       )
         return;
       const [segmentationSignature, translationSignature] = await Promise.all([
-        captionSegmentationSignature(this.#setting),
-        captionTranslationSignature(this.#setting),
+        captionSegmentationSignature(effectiveSetting),
+        captionTranslationSignature(effectiveSetting),
       ]).catch(() => [null, null]);
       if (this.#isStaleProcessing(processingVersion)) return;
       this.#captionFinalCues.clear();
@@ -1633,6 +1635,39 @@ export class YouTubeCaptionProvider {
   }
 
   /**
+   * Resolve the effective target language for a subtitle source language,
+   * falling back to `toLang2` when the caption language matches `toLang`.
+   *
+   * @private
+   * @param {string} [fromLang=this.#fromLang] Subtitle source language code.
+   * @returns {string} Effective target language code.
+   */
+  #resolveTargetLang(fromLang = this.#fromLang) {
+    const { toLang, toLang2, translateVariants = true } = this.#setting;
+    if (
+      fromLang &&
+      fromLang !== "auto" &&
+      toLang2 &&
+      isSameLang(fromLang, toLang, translateVariants) &&
+      !isSameLang(fromLang, toLang2, translateVariants)
+    ) {
+      return toLang2;
+    }
+    return toLang;
+  }
+
+  /**
+   * Build a shallow setting copy with the resolved target language for a source track.
+   *
+   * @private
+   * @param {string} [fromLang=this.#fromLang] Subtitle source language code.
+   * @returns {object} Setting snapshot with effective `toLang`.
+   */
+  #effectiveSetting(fromLang = this.#fromLang) {
+    return { ...this.#setting, toLang: this.#resolveTargetLang(fromLang) };
+  }
+
+  /**
    * 核心断句分句渲染调度器。
    * 负责将展平后的 flatEvents 传递给断句流程，并启动 BilingualSubtitleManager 实例。
    *
@@ -1653,6 +1688,7 @@ export class YouTubeCaptionProvider {
     signal,
   }) {
     try {
+      const effectiveSetting = this.#effectiveSetting(fromLang);
       if (
         !(await this.#prepareTerminology()) ||
         this.#isStaleProcessing(processingVersion)
@@ -1661,8 +1697,8 @@ export class YouTubeCaptionProvider {
       if (this.#captionCacheContext) {
         const [segmentationSignature, translationSignature] = await Promise.all(
           [
-            captionSegmentationSignature(this.#setting),
-            captionTranslationSignature(this.#setting),
+            captionSegmentationSignature(effectiveSetting),
+            captionTranslationSignature(effectiveSetting),
           ]
         ).catch(() => [null, null]);
         if (this.#isStaleProcessing(processingVersion)) return;
@@ -1691,11 +1727,11 @@ export class YouTubeCaptionProvider {
       }
       const processingSetting = this.#hasRuntimeApiOverride
         ? {
-            ...this.#setting,
+            ...effectiveSetting,
             forceSubtitleRetranslate: true,
             isAsrTrack: this.#isAsrTrack,
           }
-        : { ...this.#setting, isAsrTrack: this.#isAsrTrack };
+        : { ...effectiveSetting, isAsrTrack: this.#isAsrTrack };
       const [subtitles, progressed, aiChunkScheduler] = await eventsToSubtitles(
         {
           videoId,
@@ -1873,7 +1909,7 @@ export class YouTubeCaptionProvider {
           segmentationSignature,
           translationSignature,
           complete,
-          toLang: this.#setting.toLang,
+          toLang: this.#resolveTargetLang(),
           cues: [...this.#captionFinalCues.values()].sort(
             (a, b) => a.start - b.start
           ),
@@ -2177,14 +2213,16 @@ export class YouTubeCaptionProvider {
     logger.child("subtitle").debug("Youtube Provider: Starting manager...");
 
     const processingVersion = this.#processingVersion;
+    const toLang = this.#resolveTargetLang();
     this.#managerInstance = new BilingualSubtitleManager({
       videoEl,
       formattedSubtitles: this.#subtitles,
       setting: {
         ...this.#setting,
+        toLang,
         managedTranslations: !!this.#asr?.active,
         ...(this.#asr?.active && {
-          toLang: this.#asrState.translationLanguage || this.#setting.toLang,
+          toLang: this.#asrState.translationLanguage || toLang,
         }),
         fromLang: this.#fromLang,
         getTranslationConfig: () => this.#getHoverTranslationConfig(),
@@ -2270,7 +2308,7 @@ export class YouTubeCaptionProvider {
       getSummaryConfig: () => ({
         summaryApiSlug: this.#setting.summaryApiSlug,
         summaryPromptSlug: this.#setting.summaryPromptSlug,
-        to: this.#setting.toLang || this.#setting.to || "zh-CN",
+        to: this.#resolveTargetLang() || this.#setting.to || "zh-CN",
         transApis: this.#setting.transApis || [],
         prompts: this.#setting.prompts || [],
       }),

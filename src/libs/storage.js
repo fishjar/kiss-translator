@@ -6,6 +6,7 @@ import {
   STOKEY_RULES,
   STOKEY_RULES_IGNORE_MIGRATED,
   STOKEY_RULES_KEEP_CODE_LINK_MIGRATED,
+  STOKEY_RULES_MATH_SELECTORS_MIGRATED,
   STOKEY_RULES_OLD,
   STOKEY_WORDS,
   STOKEY_FAB,
@@ -18,6 +19,7 @@ import {
   DEFAULT_RULES,
   GLOBLA_RULE,
   DEFAULT_SYNC,
+  DEFAULT_SYNC_CONNECTION,
   BUILTIN_RULES,
   getSettingVersion,
   migrateSettingPromptsToV2,
@@ -61,17 +63,7 @@ const EDIT_DEFAULTS = {
   [STOKEY_FAB]: {},
   [STOKEY_TRANBOX]: {},
 };
-const DESTINATION_FIELDS = [
-  "syncType",
-  "syncUrl",
-  "syncUser",
-  "syncKey",
-  "syncEncryptKey",
-  "s3Bucket",
-  "s3Region",
-  "s3Prefix",
-  "s3ForcePathStyle",
-];
+const DESTINATION_FIELDS = Object.keys(DEFAULT_SYNC_CONNECTION);
 
 /** Update metadata under the same boundary as related business writes. */
 export function updateSyncState(updater, options) {
@@ -702,6 +694,60 @@ export const runDataMigration = async () => {
         }
       }
       await transaction.setObj(STOKEY_RULES_KEEP_CODE_LINK_MIGRATED, true);
+    });
+    await withTransaction(async (transaction) => {
+      if (!(await transaction.getObj(STOKEY_RULES_IGNORE_MIGRATED))) return;
+      if (await transaction.getObj(STOKEY_RULES_MATH_SELECTORS_MIGRATED))
+        return;
+      const rules = await transaction.getObj(STOKEY_RULES);
+      const globalRule = Array.isArray(rules)
+        ? rules.find((rule) => rule.pattern === "*")
+        : null;
+      if (globalRule) {
+        const nextGlobal = { ...globalRule };
+        let changed = false;
+        try {
+          for (const [field, additions] of [
+            [
+              "ignoreSelector",
+              [".katex-display", "mjx-container[display='true']"],
+            ],
+            ["keepSelector", [".katex", "mjx-container"]],
+          ]) {
+            const raw = nextGlobal[field] ?? GLOBLA_RULE[field];
+            if (typeof raw !== "string") continue;
+            const selectors = [...new Set(splitSelectorList(raw))];
+            const patchMode = selectors.some((item) => /^[+-]/.test(item));
+            let fieldChanged = false;
+            for (const selector of additions) {
+              if (
+                !selectors.some(
+                  (item) => item.replace(/^[+-]\s*/, "") === selector
+                )
+              ) {
+                selectors.push(patchMode ? `+${selector}` : selector);
+                fieldChanged = true;
+              }
+            }
+            if (fieldChanged) {
+              nextGlobal[field] = selectors.join(", ");
+              changed = true;
+            }
+          }
+        } catch (err) {
+          logger
+            .child("storage")
+            .warn("Skipping invalid math selector migration:", err);
+          return;
+        }
+        if (changed) {
+          const nextRules = rules.map((rule) =>
+            rule === globalRule ? nextGlobal : rule
+          );
+          await transaction.setObj(STOKEY_RULES, nextRules);
+        }
+      }
+      await transaction.setObj(STOKEY_RULES_MATH_SELECTORS_MIGRATED, true);
     });
   } catch (err) {
     logger.child("storage").warn("Selector migration failed:", err);

@@ -2,6 +2,13 @@ import { OPTIONS_STYLES } from "./styles";
 import { getCssAtRuleBodies } from "../../styles/testUtils";
 
 describe("settings segmented controls", () => {
+  test("reserves space for a short touch mode label beside the checkmark", () => {
+    const rule = OPTIONS_STYLES.match(
+      /\.kt-settings-segmented--touch-mode > button\s*\{([^}]*)\}/
+    )?.[1];
+    expect(rule).toContain("min-width: min(4.5em, 30%)");
+  });
+
   test("keeps selected and focused states inside the segmented track", () => {
     const trackRule = OPTIONS_STYLES.match(
       /(?:^|\n)\.kt-settings-segmented\s*\{([^}]*)\}/

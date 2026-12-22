@@ -74,8 +74,7 @@ export const OPT_SYNCTYPE_ALL = [
   OPT_SYNCTYPE_GIST,
   OPT_SYNCTYPE_S3,
 ];
-export const DEFAULT_SYNC = {
-  autoSync: true, // 当前客户端是否自动同步
+export const DEFAULT_SYNC_CONNECTION = {
   syncType: OPT_SYNCTYPE_WORKER, // 默认同步方式
   syncUrl: "", // 数据同步服务器端点（Worker/WebDAV URL、Gist ID 或 S3 Endpoint）
   syncUser: "", // 同步用户名（WebDAV 账户或 S3 Access Key ID）
@@ -85,6 +84,10 @@ export const DEFAULT_SYNC = {
   s3Prefix: "", // S3 对象路径前缀（留空默认 kiss-translator）
   s3ForcePathStyle: false, // S3 是否强制使用路径风格访问
   syncEncryptKey: "", // 同步数据端到端加密口令
+};
+export const DEFAULT_SYNC = {
+  autoSync: true, // 当前客户端是否自动同步
+  ...DEFAULT_SYNC_CONNECTION,
   syncMeta: {}, // 存储同步的元信息 (如文件 ETag/修改时间等)
   subRulesSyncAt: 0, // 上一次订阅规则同步的时间戳
   dataCaches: {}, // 各类缓存项的最近同步时间
@@ -210,6 +213,7 @@ export const DEFAULT_SUBTITLE_SETTING = {
   throttleTrans: 30, // 节流延迟：两次翻译请求的最小时间间隔 (毫秒)
   // fromLang: "en",
   toLang: "zh-CN", // 字幕译文的目标语言
+  toLang2: "", // 第二目标语言，用于字幕源语言与主目标语言相同时自动互译
   autoTranslate: true, // 是否在获取并解析视频字幕后立即启动翻译
   asrApiSlug: "-", // YouTube 音频识别服务，默认不启用
   youtubeShortsSubtitlePanelWidth: 520,

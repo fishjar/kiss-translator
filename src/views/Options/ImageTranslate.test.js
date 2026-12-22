@@ -131,6 +131,7 @@ describe("ImageTranslate Options Page", () => {
   });
 
   test("shows and saves the disabled layout choice and restores it when reopened", () => {
+    const disabledLabel = "不调用独立界面分析服务";
     const mountOptions = (layoutApiSlug) => {
       mockSetting = {
         imageTranslateSetting: {
@@ -156,7 +157,7 @@ describe("ImageTranslate Options Page", () => {
       );
     };
     mountOptions("");
-    expect(select().textContent).toBe("不使用布局服务 (整图识别)");
+    expect(select().textContent).toBe(disabledLabel);
     expect(control().querySelector("label").getAttribute("data-shrink")).toBe(
       "true"
     );
@@ -170,10 +171,10 @@ describe("ImageTranslate Options Page", () => {
       },
     });
     mountOptions("");
-    expect(select().textContent).toBe("不使用布局服务 (整图识别)");
+    expect(select().textContent).toBe(disabledLabel);
     act(() => root.render(null));
     mountOptions("");
-    expect(select().textContent).toBe("不使用布局服务 (整图识别)");
+    expect(select().textContent).toBe(disabledLabel);
     choose("LocalAI-Layout");
     expect(
       mockUpdateSetting.mock.calls.slice(-1)[0][0](mockSetting)

@@ -181,7 +181,7 @@ describe("settings storage migration", () => {
       ...globalRule,
       keepSelector: DEFAULT_KEEP_SELECTOR,
       ignoreSelector:
-        ".mine, svg, address, select, option, .notranslate, [translate='no'], .MathJax_Display",
+        ".mine, svg, address, select, option, .notranslate, [translate='no'], .MathJax_Display, .katex-display, mjx-container[display='true']",
     });
     expect(migrated[1]).toEqual(site);
     expect(readStoredJson(STOKEY_RULES_IGNORE_MIGRATED)).toBe(true);
@@ -305,7 +305,7 @@ describe("settings storage migration", () => {
       expect(await runDataMigration()).toBe(true);
       const migrated = readStoredJson(STOKEY_RULES);
       expect(migrated[0].keepSelector).toBe(
-        "code, cite, math, .math, .MathJax"
+        "code, cite, math, .math, .MathJax, .katex, mjx-container"
       );
       expect(migrated[1]).toEqual(site);
       expect(readStoredJson(STOKEY_RULES_KEEP_CODE_LINK_MIGRATED)).toBe(true);
@@ -317,6 +317,36 @@ describe("settings storage migration", () => {
       expect(readStoredJson(STOKEY_RULES)[0].keepSelector).toBe(
         "code, a:has(code)"
       );
+    });
+
+    test("appends KaTeX and MathJax v3 selectors once while preserving removals and site rules", async () => {
+      const site = { pattern: "example.com", keepSelector: "code" };
+      const globalRule = {
+        pattern: "*",
+        ignoreSelector: DEFAULT_IGNORE_SELECTOR.replace(
+          ", .katex-display, mjx-container[display='true']",
+          ""
+        ),
+        keepSelector: "code, cite, math, .math, .MathJax, -.katex",
+      };
+      localStorage.setItem(STOKEY_RULES, JSON.stringify([globalRule, site]));
+      localStorage.setItem(STOKEY_RULES_IGNORE_MIGRATED, JSON.stringify(true));
+
+      expect(await runDataMigration()).toBe(true);
+      const migrated = readStoredJson(STOKEY_RULES);
+      expect(migrated[0].ignoreSelector).toContain(".katex-display");
+      expect(migrated[0].ignoreSelector).toContain(
+        "mjx-container[display='true']"
+      );
+      expect(migrated[0].keepSelector).toContain("-.katex");
+      expect(migrated[0].keepSelector).not.toContain("+.katex,");
+      expect(migrated[0].keepSelector).toContain("+mjx-container");
+      expect(migrated[1]).toEqual(site);
+
+      migrated[0].keepSelector = "code";
+      localStorage.setItem(STOKEY_RULES, JSON.stringify(migrated));
+      expect(await runDataMigration()).toBe(true);
+      expect(readStoredJson(STOKEY_RULES)[0].keepSelector).toBe("code");
     });
   });
 
@@ -429,7 +459,7 @@ describe("settings storage migration", () => {
       expect(
         migrated.find((rule) => rule.pattern === "*").ignoreSelector
       ).toContain("[translate='no']");
-      if (rules) expect(migrated.slice(1)).toEqual(rules);
+      expect(migrated.slice(1)).toEqual(rules ?? []);
       expect(readStoredJson(STOKEY_RULES_IGNORE_MIGRATED)).toBe(true);
     }
   );
@@ -613,16 +643,13 @@ describe("settings storage migration", () => {
             },
           },
         });
-        if (persist) {
-          expect(setItem).toHaveBeenCalled();
-          setItem.mockClear();
-          await runDataMigration();
-          expect(setItem).not.toHaveBeenCalled();
-          expect(readStoredJson(STOKEY_SETTING)).toEqual(setting);
-        } else {
-          expect(setItem).not.toHaveBeenCalled();
-          expect(window.localStorage.getItem(STOKEY_SETTING)).toBe(serialized);
-        }
+        expect(setItem.mock.calls.length > 0).toBe(persist);
+        setItem.mockClear();
+        if (persist) await runDataMigration();
+        expect(setItem).not.toHaveBeenCalled();
+        expect(window.localStorage.getItem(STOKEY_SETTING)).toBe(
+          persist ? JSON.stringify(setting) : serialized
+        );
       } finally {
         setItem.mockRestore();
       }
@@ -900,11 +927,10 @@ describe("settings storage migration", () => {
           "modelRef",
           "device",
         ].forEach((field) => {
-          if (Object.prototype.hasOwnProperty.call(savedApi, field)) {
-            expect(loadedApi).toHaveProperty(field, savedApi[field]);
-          } else {
-            expect(loadedApi).not.toHaveProperty(field);
-          }
+          expect(Object.hasOwn(loadedApi, field)).toBe(
+            Object.hasOwn(savedApi, field)
+          );
+          expect(loadedApi[field]).toEqual(savedApi[field]);
         });
       });
       expect(readStoredJson(STOKEY_SETTING)).toEqual(storedSetting);

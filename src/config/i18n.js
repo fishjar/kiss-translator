@@ -2342,6 +2342,15 @@ export const I18N = {
     tr: `Firefox, uzantı kısayolu yöneticisini doğrudan açamaz. Adres çubuğuna about:addons yazın, ardından dişli menüsünden “Uzantı Kısayollarını Yönet” seçeneğini belirleyin.`,
     vi: `Firefox không thể mở trực tiếp trình quản lý phím tắt tiện ích. Nhập about:addons vào thanh địa chỉ, sau đó chọn Quản lý Phím tắt Tiện ích từ menu bánh răng.`,
   },
+  thunderbird_shortcut_edit_hint: {
+    zh: `Thunderbird 无法直接打开扩展快捷键管理页面。请从应用菜单打开“附加组件和主题”，然后点击齿轮菜单中的“管理扩展快捷键”。`,
+    en: `Thunderbird cannot open the extension shortcut manager directly. Open Add-ons and Themes from the application menu, then select "Manage Extension Shortcuts" from the gear menu.`,
+    zh_TW: `Thunderbird 無法直接開啟擴充套件快速鍵管理頁面。請從應用程式選單開啟「附加元件與佈景主題」，然後在齒輪選單中選擇「管理擴充套件快速鍵」。`,
+    ja: `Thunderbird では拡張機能のショートカット管理ページを直接開けません。アプリケーションメニューから「アドオンとテーマ」を開き、歯車メニューから「拡張機能のショートカットキーの管理」を選択してください。`,
+    ko: `Thunderbird에서는 확장 기능 단축키 관리 페이지를 직접 열 수 없습니다. 애플리케이션 메뉴에서 “부가 기능 및 테마”를 연 다음 톱니바퀴 메뉴에서 “확장 기능 단축키 관리”를 선택하세요.`,
+    tr: `Thunderbird, uzantı kısayolu yöneticisini doğrudan açamaz. Uygulama menüsünden “Eklentiler ve Temalar”ı açın, ardından dişli menüsünden “Uzantı Kısayollarını Yönet” seçeneğini belirleyin.`,
+    vi: `Thunderbird không thể mở trực tiếp trình quản lý phím tắt tiện ích. Mở “Tiện ích và chủ đề” từ menu ứng dụng, sau đó chọn “Quản lý phím tắt tiện ích” từ menu bánh răng.`,
+  },
   hide_fab_button: {
     zh: `隐藏悬浮按钮`,
     en: `Hide Fab Button`,
@@ -6267,6 +6276,15 @@ export const I18N = {
     ko: `원본 언어와 대상 언어가 동일한 경우, 자막은 처리되지 않습니다`,
     tr: `Kaynak Dil Hedef Dil İle Aynı`,
     vi: "Ngôn ngữ nguồn giống ngôn ngữ đích, phụ đề sẽ không được xử lý",
+  },
+  subtitle_to_lang2_helper: {
+    zh: `当视频字幕语言与主目标语言相同时，自动切换为此语言`,
+    en: `Automatically switch to this language when the video's caption language matches the primary target language`,
+    zh_TW: `當影片字幕語言與主目標語言相同時，自動切換為此語言`,
+    ja: `動画の字幕言語が主対象言語と同じ場合、自動的にこの言語に切り替えます`,
+    ko: `동영상 자막 언어가 기본 대상 언어와 같을 때 자동으로 이 언어로 전환합니다`,
+    tr: `Videonun altyazı dili birincil hedef dille eşleştiğinde otomatik olarak bu dile geç`,
+    vi: "Tự động chuyển sang ngôn ngữ này khi ngôn ngữ phụ đề video trùng với ngôn ngữ đích chính",
   },
   plain_text_translate: {
     zh: `纯文本翻译`,
