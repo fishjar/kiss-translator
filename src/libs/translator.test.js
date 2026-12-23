@@ -4890,6 +4890,33 @@ describe("Translator rule styles", () => {
       expect(source.isConnected).toBe(false);
     });
 
+    test("allows native download when a site click handler sets download dynamically in translation-only mode", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const host = document.querySelector("p");
+      const source = host.querySelector("a");
+      source.addEventListener("click", () => {
+        source.setAttribute("download", "report.pdf");
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      createTranslator({ transOnly: "true" });
+      await flushAsync();
+
+      const translatedLink = host.querySelector(translatedLinkSelector);
+      const click = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      });
+      translatedLink.dispatchEvent(click);
+
+      expect(click.defaultPrevented).toBe(false);
+      expect(translatedLink.getAttribute("download")).toBe("report.pdf");
+      expect(source.isConnected).toBe(false);
+    });
+
     test("defers detaching source link when a site handler stops propagation without preventing default", async () => {
       document.body.innerHTML =
         '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';

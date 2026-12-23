@@ -5503,6 +5503,9 @@ overflow-wrap: anywhere !important;`;
 
       let reachedWindow = false;
       let handledBySite = false;
+      // Listen on targetWindow in the bubble phase so site handlers run first;
+      // record whether they cancelled the event, then suppress the synthetic
+      // click's default action so only the original trusted click navigates.
       const suppressSourceDefault = (e) => {
         if (e !== sourceEvent) return;
         reachedWindow = true;
@@ -5528,12 +5531,7 @@ overflow-wrap: anywhere !important;`;
           ? this.#syncTranslatedLinkAttributes(source, link, host.baseURI)
           : null;
 
-      if (
-        handledBySite ||
-        sourceNavigated ||
-        !updatedUrl ||
-        source.hasAttribute("download")
-      ) {
+      if (handledBySite || sourceNavigated || !updatedUrl) {
         event.preventDefault();
       }
       if (sourceNavigated) {
@@ -5542,6 +5540,8 @@ overflow-wrap: anywhere !important;`;
     } finally {
       if (!pending) queueMicrotask(() => temporarySourceMoves.delete(host));
       if (deferRestore) {
+        // Defer backup restoration to a macrotask so Firefox's asynchronous
+        // link navigation task still sees the connected source anchor.
         setTimeout(restoreBackup, 0);
       } else {
         restoreBackup();
