@@ -485,13 +485,14 @@ describe("icon style keys and icon color palette", () => {
 });
 
 describe("morandi icon hue ring color math", () => {
-  test("KISS Blue defaults to the logo hue on the soft ring", () => {
+  test("KISS Blue defaults to the exact logo color on the vivid ring", () => {
     const preset = ICON_COLOR_PRESETS.find(({ id }) => id === "kiss");
     const { hue, level } = resolveIconColorSettings(DEFAULT_ICON_COLOR);
-    expect(preset.darkHex).toBe(DEFAULT_ICON_COLOR);
-    expect(level.id).toBe("soft");
+    expect(hue).toBeCloseTo(preset.hue, 6);
+    expect(level.id).toBe("vivid");
     expect(Math.abs(hue - hexToHsl("#209cee").h)).toBeLessThan(0.5);
-    expect(resolveIconColor(DEFAULT_ICON_COLOR, "light")).toBe(preset.lightHex);
+    expect(resolveIconColor(DEFAULT_ICON_COLOR, "light")).toBe("#209cee");
+    expect(resolveIconColor(DEFAULT_ICON_COLOR, "dark")).toBe("#209cee");
   });
 
   test("ICON_COLOR_PRESETS canonical ring hexes reproduce the morandi ring", () => {
@@ -540,8 +541,8 @@ describe("morandi icon hue ring color math", () => {
     expect(resolveIconColor("#ba9090", "light")).toBe("#723b3b");
     expect(resolveIconColor("#90b2ba", "dark")).toBe("#a5bfc5");
     expect(resolveIconColor("  #90B2BA  ", "light")).toBe("#3b6872");
-    expect(resolveIconColor(undefined, "dark")).toBe("#3199dd");
-    expect(resolveIconColor("nope", "light")).toBe("#3199dd");
+    expect(resolveIconColor(undefined, "dark")).toBe("#209cee");
+    expect(resolveIconColor("nope", "light")).toBe("#209cee");
   });
 });
 
@@ -800,12 +801,11 @@ describe("adaptive accent families theming", () => {
     }
   });
 
-  test("unwritten snapshot falls back to the default icon color hue", () => {
+  test("missing color uses the default hue and saturation for accents", () => {
+    const { hue, level } = resolveIconColorSettings(DEFAULT_ICON_COLOR);
     expect(resolveM3Colors("dark").secondaryContainer).toBe(
-      calculateAdaptiveAccentFamilies(
-        hexToHsl(resolveIconColorHex(undefined)).h,
-        "dark"
-      ).secondaryContainer
+      calculateAdaptiveAccentFamilies(hue, "dark", level.strength)
+        .secondaryContainer
     );
   });
 });

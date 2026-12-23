@@ -1103,6 +1103,18 @@ describe("stored icon appearance normalization", () => {
     expect(normalized.iconColor).toBe("#90b2ba");
   });
 
+  test("keeps a saved soft KISS Blue selection", async () => {
+    window.localStorage.setItem(
+      STOKEY_SETTING,
+      JSON.stringify({
+        version: CURRENT_SETTINGS_VERSION,
+        iconColor: "#90a9ba",
+      })
+    );
+    const setting = await getSettingWithDefault();
+    expect(setting.iconColor).toBe("#90a9ba");
+  });
+
   test("storage reads normalize the persisted icon appearance", async () => {
     window.localStorage.setItem(
       STOKEY_SETTING,

@@ -585,12 +585,13 @@ describe("StylesSetting icon color hue entry", () => {
         expect(selected()[0].textContent).toBe(
           `settings_icon_preset_kiss_${mode}`
         );
-        expect(row.textContent).toContain("#3199DD · 204.3°");
+        expect(row.textContent).toContain("#209CEE · 204.3°");
         const levels = row.querySelectorAll('[role="radio"]');
+        expect(levels[2].getAttribute("aria-checked")).toBe("true");
         for (const [index, hex, swatch] of [
+          [0, "#3199DD", "rgb(49, 153, 221)"],
           [1, "#289AE6", "rgb(40, 154, 230)"],
           [2, "#209CEE", "rgb(32, 156, 238)"],
-          [0, "#3199DD", "rgb(49, 153, 221)"],
         ]) {
           act(() => levels[index].click());
           view.rerender();
@@ -606,7 +607,7 @@ describe("StylesSetting icon color hue entry", () => {
         expect(mockSetting.iconColor).toBe(DEFAULT_ICON_COLOR);
         mockSetting.darkMode = mode === "light" ? "dark" : "light";
         view.rerender();
-        expect(row.textContent).toContain("#3199DD · 204.3°");
+        expect(row.textContent).toContain("#209CEE · 204.3°");
         expect(mockSetting.iconColor).toBe(DEFAULT_ICON_COLOR);
       } finally {
         mockSetting.darkMode = "auto";

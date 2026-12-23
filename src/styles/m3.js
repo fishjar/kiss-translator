@@ -95,13 +95,14 @@ export const M3_BRAND_COLORS = {
 
 export const ICON_RING_S = 23.3;
 export const ICON_RING_L = 64.7;
+const ICON_VIVID_S = ICON_RING_S * 3;
 
 // 取自工具栏图标和应用内 Logo。沿用原有色环编码，兼容已保存的简约蓝。
 const KISS_BLUE_LOGO = "#209cee";
 const KISS_BLUE_HSL = hexToHsl(KISS_BLUE_LOGO);
 const KISS_BLUE = encodeIconColor(KISS_BLUE_HSL.h, ICON_RING_S);
 const KISS_BLUE_HUE = hexToHsl(KISS_BLUE).h;
-export const DEFAULT_ICON_COLOR = KISS_BLUE;
+export const DEFAULT_ICON_COLOR = encodeIconColor(KISS_BLUE_HUE, ICON_VIVID_S);
 
 // 预设选取当前饱和度档位的色相。参考值分别记录柔和档的色环编码和浅色显示色。
 export const ICON_COLOR_PRESETS = [
@@ -184,7 +185,7 @@ export const ICON_COLOR_PRESETS = [
 export const ICON_SATURATION_LEVELS = [
   { id: "soft", storage: ICON_RING_S, strength: 0 },
   { id: "balanced", storage: ICON_RING_S * 2, strength: 0.5 },
-  { id: "vivid", storage: ICON_RING_S * 3, strength: 1 },
+  { id: "vivid", storage: ICON_VIVID_S, strength: 1 },
 ];
 
 export function encodeIconColor(hue, saturation) {
