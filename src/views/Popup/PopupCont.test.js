@@ -1000,6 +1000,7 @@ describe("PopupCont capability parity", () => {
         "scan_all_nodes",
         "richtext_alt",
         "plain_text_translate",
+        "popup_site_auto",
       ]);
       expect(
         view.container.querySelector(".kt-popup-editor-button")
@@ -2021,6 +2022,52 @@ describe("PopupCont capability parity", () => {
       }
     }
   );
+
+  test("turning on site translation also starts this page", async () => {
+    mockSendTabMsg.mockResolvedValueOnce({ rule: { transOpen: "true" } });
+    const view = renderPopupCont({ rule: { transOpen: "false" } });
+    try {
+      await flushEffects();
+      await act(async () =>
+        view.container.querySelector(".kt-popup-site-auto").click()
+      );
+      expect(mockSendTabMsg).toHaveBeenCalledWith(MSG_TRANS_TOGGLE, {
+        enabled: true,
+      });
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  test("keeps an already translated page and restores it when site translation is disabled", async () => {
+    mockSendTabMsg.mockResolvedValueOnce({ rule: { transOpen: "false" } });
+    getRulesWithDefault.mockResolvedValue([
+      { pattern: "example.com", transOpen: "false" },
+    ]);
+    const view = renderPopupCont({ rule: { transOpen: "true" } });
+    try {
+      await flushEffects();
+      const toggle = view.container.querySelector(".kt-popup-site-auto");
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      await act(async () => toggle.click());
+      expect(mockSendTabMsg).not.toHaveBeenCalledWith(
+        MSG_TRANS_TOGGLE,
+        expect.anything()
+      );
+      expect(saveRule).toHaveBeenCalledWith({
+        pattern: "example.com",
+        siteAutoTranslate: true,
+      });
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      await act(async () => toggle.click());
+      expect(mockSendTabMsg).toHaveBeenCalledWith(MSG_TRANS_TOGGLE, {
+        enabled: false,
+      });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+    } finally {
+      view.cleanup();
+    }
+  });
 
   test("recognizes an existing rule for the initially selected site", async () => {
     getRulesWithDefault.mockResolvedValue([

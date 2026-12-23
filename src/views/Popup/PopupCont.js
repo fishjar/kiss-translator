@@ -162,7 +162,8 @@ export default function PopupCont({
   const [currentHref, setCurrentHref] = useState("");
   const [favicon, setFavicon] = useState("");
   const [baselineRule, setBaselineRule] = useState(() => ({ ...rule }));
-  const [savedPatterns, setSavedPatterns] = useState([]);
+  const [savedRules, setSavedRules] = useState(null);
+  const [siteStatus, setSiteStatus] = useState("idle");
   const [openMenu, setOpenMenu] = useState(null);
   const [saveStatus, setSaveStatus] = useState("idle");
   const [editorOpening, setEditorOpening] = useState(false);
@@ -230,13 +231,9 @@ export default function PopupCont({
     getRulesWithDefault()
       .then((rules) => {
         if (active)
-          setSavedPatterns((previous) => [
-            ...new Set([
-              ...previous,
-              ...rules
-                .filter((item) => item.enabled !== false)
-                .map((item) => item.pattern),
-            ]),
+          setSavedRules((previous) => [
+            ...(previous || []),
+            ...rules.filter((item) => item.enabled !== false),
           ]);
       })
       .catch((error) =>
@@ -625,6 +622,61 @@ export default function PopupCont({
       if (activeRef.current) setEditorOpening(false);
     }
   }, [canEditRule, processActions, sendPageMessage, resetLater]);
+  // 当前页可能已经手动翻译。开关从持久化规则读取，不能用页面的实时状态。
+  const sitePattern =
+    selectedDomain &&
+    currentHref &&
+    new URL(currentHref).hostname === selectedDomain
+      ? "hostname:" + selectedDomain
+      : selectedDomain;
+  const savedSite = savedRules?.find(
+    (item) => item.pattern === sitePattern || item.pattern === selectedDomain
+  );
+  const globalOpen = savedRules?.find(
+    (item) => item.pattern === "*"
+  )?.transOpen;
+  const siteAuto = enabledValue(
+    !savedSite?.transOpen || savedSite.transOpen === "*"
+      ? globalOpen
+      : savedSite.transOpen
+  );
+  const toggleSiteAuto = async () => {
+    if (
+      !sitePattern ||
+      savePendingRef.current ||
+      translationTogglePendingRef.current
+    )
+      return;
+    savePendingRef.current = true;
+    setSiteStatus("saving");
+    const pattern = savedSite?.pattern || sitePattern;
+    const request = { pattern, siteAutoTranslate: !siteAuto };
+    try {
+      const result =
+        isExt && isContent
+          ? await sendBgMsg(MSG_SAVE_RULE, request)
+          : await saveRule(request);
+      if (result?.error) throw new Error(result.error);
+      if (!activeRef.current) return;
+      setSavedRules((previous) => [
+        { pattern, transOpen: String(!siteAuto) },
+        ...previous.filter((item) => item.pattern !== pattern),
+      ]);
+      // 使用明确的目标状态，避免已手动翻译时再次点击反而恢复原文。
+      if (
+        enabledValue(ruleRef.current?.transOpen) !== request.siteAutoTranslate
+      ) {
+        await handleTransToggle(request.siteAutoTranslate);
+      }
+      if (activeRef.current) setSiteStatus("idle");
+    } catch (error) {
+      logger.child("popup").error("save site auto translation", error);
+      if (activeRef.current) setSiteStatus("error");
+    } finally {
+      savePendingRef.current = false;
+    }
+  };
+
   const handleSaveRule = useCallback(async () => {
     if (
       !selectedDomain ||
@@ -635,7 +687,11 @@ export default function PopupCont({
       return;
     savePendingRef.current = true;
     setSaveStatus("saving");
-    const savedRule = { ...ruleRef.current, pattern: selectedDomain };
+    const savedRule = {
+      ...ruleRef.current,
+      pattern: selectedDomain,
+      preserveSiteAuto: true,
+    };
     try {
       const response =
         isExt && isContent
@@ -644,9 +700,7 @@ export default function PopupCont({
       if (response?.error) throw new Error(response.error);
       if (!activeRef.current) return;
       setBaselineRule(savedRule);
-      setSavedPatterns((previous) => [
-        ...new Set([...previous, savedRule.pattern]),
-      ]);
+      setSavedRules((previous) => [...(previous || []), savedRule]);
       setSaveStatus("saved");
     } catch (error) {
       logger.child("popup").error("save popup rule", error);
@@ -764,7 +818,7 @@ export default function PopupCont({
       normalizedValue(name, baselineRule?.[name])
   );
   const isDirty = (name) => dirtyFields.includes(name);
-  const hasSavedRule = savedPatterns.includes(selectedDomain);
+  const hasSavedRule = Boolean(savedSite);
   const saved = hasSavedRule && !dirtyFields.length;
   const blockedControls = isInCurrentBlacklist || !canTranslatePage;
   const fieldLabels = {
@@ -929,6 +983,7 @@ export default function PopupCont({
             disabled={
               (!canTranslatePage && !isInCurrentBlacklist) ||
               translationUnavailable ||
+              siteStatus === "saving" ||
               translationTogglePending ||
               blacklistPending
             }
@@ -1126,6 +1181,36 @@ export default function PopupCont({
             />
           </button>
         ))}
+        <button
+          type="button"
+          className="kt-popup-option-row kt-popup-site-auto"
+          role="switch"
+          aria-label={i18n("popup_site_auto")}
+          aria-checked={siteAuto}
+          aria-busy={siteStatus === "saving"}
+          disabled={
+            blockedControls ||
+            translationTogglePending ||
+            (!siteAuto && translationUnavailable) ||
+            !savedRules ||
+            !sitePattern ||
+            sitePattern === "*" ||
+            siteStatus === "saving" ||
+            saveStatus === "saving"
+          }
+          title={i18n("popup_site_auto_hint")}
+          onClick={toggleSiteAuto}
+        >
+          <span>{i18n("popup_site_auto")}</span>
+          {siteStatus === "error" && (
+            <span role="alert">{i18n("popup_save_failed")}</span>
+          )}
+          <span
+            className="kt-popup-switch"
+            data-checked={siteAuto}
+            aria-hidden="true"
+          />
+        </button>
         <div
           className={`kt-popup-rule-actions${supportsTouch() && !blockedControls ? " kt-popup-rule-actions--touch" : ""}`}
         >
@@ -1172,6 +1257,7 @@ export default function PopupCont({
               saveStatus === "saving" ||
               Boolean(ruleUpdatePending) ||
               translationTogglePending ||
+              siteStatus === "saving" ||
               (saved && saveStatus !== "error")
             }
             aria-busy={saveStatus === "saving"}

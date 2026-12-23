@@ -317,6 +317,20 @@ export const matchRule = async (href, setting) =>
 
 /** Apply a popup edit without mutating either the request or stored rules. */
 const applySavedRule = (rules, curRule) => {
+  // 快捷开关只改所选站点的启动方式，避免改写已匹配的父域或通配符规则。
+  if (typeof curRule.siteAutoTranslate === "boolean") {
+    const { pattern, siteAutoTranslate } = curRule;
+    if (!pattern || pattern === GLOBAL_KEY) throw new Error("Invalid site");
+    const existing = rules.find((item) => item.pattern === pattern);
+    const site = {
+      ...DEFAULT_RULE,
+      ...existing,
+      pattern,
+      enabled: true,
+      transOpen: String(siteAutoTranslate),
+    };
+    return [site, ...rules.filter((item) => item !== existing)];
+  }
   const index = rules.findIndex(
     (item) =>
       item.pattern !== GLOBAL_KEY &&
@@ -366,6 +380,9 @@ const applySavedRule = (rules, curRule) => {
         : mergedRule[key];
   });
 
+  // 临时翻译当前页或保存样式不应覆盖已设置的站点启动方式。
+  if (rule && curRule.preserveSiteAuto)
+    newRule.transOpen = rule.transOpen ?? GLOBAL_KEY;
   return [newRule, ...remaining];
 };
 

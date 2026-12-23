@@ -333,6 +333,36 @@ describe("rules enabled state", () => {
     }
   );
 
+  test("persists site startup without changing sibling sites or losing the selector", async () => {
+    const broad = { pattern: "*.example.com", transOpen: "false" };
+    const site = {
+      pattern: "hostname:forum.example.com",
+      selector: "article",
+      transOpen: "false",
+    };
+    getRulesWithDefault.mockResolvedValue([broad, site, GLOBLA_RULE]);
+    await saveRule({ pattern: site.pattern, siteAutoTranslate: true });
+    const updated = (await saveEdit.mock.results[0].value).value;
+    expect(updated[0]).toMatchObject({ ...site, transOpen: "true" });
+    expect(updated[1]).toBe(broad);
+    getRulesWithDefault.mockResolvedValue(updated);
+    const config = { injectRules: false, subrulesList: [] };
+    expect(
+      (await matchRule("https://forum.example.com/post", config)).transOpen
+    ).toBe("true");
+    expect(
+      (await matchRule("https://other.example.com/post", config)).transOpen
+    ).toBe("false");
+    await saveRule({
+      pattern: "forum.example.com",
+      transOpen: "false",
+      preserveSiteAuto: true,
+    });
+    expect((await saveEdit.mock.results[1].value).value[0].transOpen).toBe(
+      "true"
+    );
+  });
+
   test("rebases a popup intent without mutating the latest rules or request", async () => {
     const existing = Object.freeze({
       pattern: "example.com",
