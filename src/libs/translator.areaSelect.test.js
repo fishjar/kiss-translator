@@ -54,9 +54,11 @@ describe("Translator partial area selection", () => {
   let originalSheet;
   let originalQueueMicrotask;
   let translator;
+  let unobservedNodes;
 
   beforeEach(() => {
     jest.useFakeTimers();
+    unobservedNodes = [];
     originalQueueMicrotask = global.queueMicrotask;
     // Match browser observer delivery before the self-mutation guard expires.
     global.queueMicrotask = (callback) => Promise.resolve().then(callback);
@@ -68,7 +70,9 @@ describe("Translator partial area selection", () => {
       observe(target) {
         this.callback([{ target, isIntersecting: true }]);
       }
-      unobserve() {}
+      unobserve(target) {
+        unobservedNodes.push(target);
+      }
       disconnect() {}
     };
     originalSheet = global.CSSStyleSheet;
@@ -223,5 +227,89 @@ describe("Translator partial area selection", () => {
 
     expect(loadTerminologySnapshot).toHaveBeenCalledTimes(1);
     expect(p.querySelector(`.${Translator.KISS_CLASS.warpper}`)).not.toBeNull();
+  });
+
+  test("full-page enable still starts when triggered while region terminology is loading", async () => {
+    let resolveTables;
+    loadTerminologySnapshot.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTables = resolve;
+        })
+    );
+    document.body.innerHTML = `
+      <main id="root">
+        <p id="p1">Selected region text</p>
+        <p id="p2">Outside region text</p>
+      </main>
+    `;
+    const p1 = document.getElementById("p1");
+    const p2 = document.getElementById("p2");
+    p1.getBoundingClientRect = () => makeRect(20, 40, 300, 40);
+    p2.getBoundingClientRect = () => makeRect(20, 140, 300, 40);
+
+    createInstance({ termsList: ["t1"] });
+    const hits = translator.collectTargetsInRect(
+      normalizeSelectionRect(10, 20, 350, 90, { width: 1000, height: 800 })
+    );
+    const regionTask = translator.translateRegionNodes(hits);
+    const enableTask = translator.enable();
+
+    expect(loadTerminologySnapshot).toHaveBeenCalledTimes(1);
+    resolveTables([{ id: "t1", entries: [] }]);
+
+    await Promise.all([regionTask, enableTask]);
+    await flushAsync();
+
+    expect(translator.rule.transOpen).toBe("true");
+    expect(p1.textContent).toContain("ZH:Selected region text");
+    expect(p2.textContent).toContain("ZH:Outside region text");
+  });
+
+  test("aborts pending region translation if runId changes while terminology loads", async () => {
+    let resolveTables;
+    loadTerminologySnapshot.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTables = resolve;
+        })
+    );
+    document.body.innerHTML = `<main id="root"><p id="p">Pending region</p></main>`;
+    const p = document.getElementById("p");
+    p.getBoundingClientRect = () => makeRect(20, 40, 300, 40);
+
+    createInstance({ termsList: ["t1"] });
+    const regionTask = translator.translateRegionNodes([p]);
+    translator.disable();
+    resolveTables([{ id: "t1", entries: [] }]);
+
+    const result = await regionTask;
+    await flushAsync();
+
+    expect(result).toEqual({ total: 1, translated: 0 });
+    expect(p.querySelector(`.${Translator.KISS_CLASS.warpper}`)).toBeNull();
+  });
+
+  test("unobserves restored nodes when full-page translation is off and prunes detached nodes", async () => {
+    document.body.innerHTML = `
+      <main id="root">
+        <p id="p1">Detached soon</p>
+        <p id="p2">Kept paragraph</p>
+      </main>
+    `;
+    const p1 = document.getElementById("p1");
+    const p2 = document.getElementById("p2");
+    p1.getBoundingClientRect = () => makeRect(20, 40, 300, 40);
+    p2.getBoundingClientRect = () => makeRect(20, 140, 300, 40);
+
+    createInstance();
+    await translator.translateRegionNodes([p1, p2]);
+    await flushAsync();
+
+    p1.remove();
+    const restored = translator.restoreRegionNodes([p2]);
+    expect(restored).toEqual({ total: 1, restored: 1 });
+    expect(unobservedNodes).toContain(p1);
+    expect(unobservedNodes).toContain(p2);
   });
 });

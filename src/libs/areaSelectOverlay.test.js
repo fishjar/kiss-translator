@@ -268,4 +268,66 @@ describe("AreaSelectOverlay", () => {
     expect(getHint().textContent).toContain("请先启用至少一个翻译服务");
     expect(getBtn("translate").disabled).toBe(true);
   });
+
+  test("coalesces drag pointermove updates into rAF using cached rects and invalidates on scroll", () => {
+    const queue = [];
+    let nextId = 1;
+    window.requestAnimationFrame.mockImplementation((cb) => {
+      const id = nextId++;
+      queue.push({ id, cb });
+      return id;
+    });
+    window.cancelAnimationFrame.mockImplementation((id) => {
+      const idx = queue.findIndex((item) => item.id === id);
+      if (idx >= 0) queue.splice(idx, 1);
+    });
+    const flushFrames = () => {
+      const batch = queue.splice(0);
+      for (const item of batch) item.cb(0);
+    };
+
+    translator.collectRegionTargetEntries = jest.fn(() => [
+      {
+        node: p1,
+        rects: [makeRect(40, 100, 300, 40)],
+        box: makeRect(40, 100, 300, 40),
+      },
+      {
+        node: p2,
+        rects: [makeRect(40, 200, 300, 40)],
+        box: makeRect(40, 200, 300, 40),
+      },
+    ]);
+
+    overlay.start();
+    flushFrames();
+    expect(translator.collectRegionTargetEntries).toHaveBeenCalledTimes(1);
+    expect(translator.collectTargetsInRect).not.toHaveBeenCalled();
+
+    const root = getRoot();
+    dispatchMouse(root, "pointerdown", 20, 80);
+    // Multiple rapid pointermoves coalesce to a single queued frame with zero DOM scans.
+    dispatchMouse(document, "pointermove", 200, 120);
+    dispatchMouse(document, "pointermove", 360, 160);
+    dispatchMouse(document, "pointermove", 360, 250);
+    expect(queue).toHaveLength(1);
+    expect(translator.collectTargetsInRect).not.toHaveBeenCalled();
+    expect(translator.collectRegionTargetEntries).toHaveBeenCalledTimes(1);
+
+    flushFrames();
+    expect(getHint().textContent).toContain("已命中 2 个段落");
+    expect(translator.collectTargetsInRect).not.toHaveBeenCalled();
+
+    // pointerup performs one final confirmation scan.
+    dispatchMouse(document, "pointerup", 360, 250);
+    flushFrames();
+    expect(translator.collectTargetsInRect).toHaveBeenCalledTimes(1);
+
+    // Scroll invalidates cached entries and triggers a throttled refresh.
+    window.dispatchEvent(new Event("scroll"));
+    window.dispatchEvent(new Event("scroll"));
+    expect(queue).toHaveLength(1);
+    flushFrames();
+    expect(translator.collectTargetsInRect).toHaveBeenCalledTimes(2);
+  });
 });

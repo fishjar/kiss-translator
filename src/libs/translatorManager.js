@@ -364,11 +364,17 @@ export default class TranslatorManager {
     if (this.#isIframe || this.#transboxOnly || !this._translator) {
       return { error: "Area selection is unavailable in this frame." };
     }
+    if (this._ruleEditorManager?.session) {
+      return {
+        error: "Page controls are paused while the rule editor is open.",
+      };
+    }
     if (this._areaSelectOverlay?.isOpen) {
       this._areaSelectOverlay.close();
+      this._areaSelectOverlay = null;
       return { ...this.#getRuntimeResponse(), areaSelectOpened: false };
     }
-    this._areaSelectOverlay = new AreaSelectOverlay({
+    const overlay = new AreaSelectOverlay({
       translator: this._translator,
       onOpen: () => {
         this.#resumeAreaSelectInteractions = this.#pausePageInteractions({
@@ -377,14 +383,20 @@ export default class TranslatorManager {
         this._popupManager?.hide();
       },
       onClose: () => {
+        if (this._areaSelectOverlay === overlay) {
+          this._areaSelectOverlay = null;
+        }
         const resume = this.#resumeAreaSelectInteractions;
         this.#resumeAreaSelectInteractions = null;
         resume?.();
       },
     });
-    const opened = this._areaSelectOverlay.start();
+    this._areaSelectOverlay = overlay;
+    const opened = overlay.start();
     if (!opened) {
-      this._areaSelectOverlay = null;
+      if (this._areaSelectOverlay === overlay) {
+        this._areaSelectOverlay = null;
+      }
       return { error: "Area selection could not be opened." };
     }
     return { ...this.#getRuntimeResponse(), areaSelectOpened: true };
@@ -1117,6 +1129,10 @@ export default class TranslatorManager {
       if (!this._ruleEditorManager) {
         return { error: "The rule editor is unavailable in this frame." };
       }
+      if (this._areaSelectOverlay?.isOpen) {
+        this._areaSelectOverlay.close();
+        this._areaSelectOverlay = null;
+      }
       this._ruleEditorManager.open();
       if (
         !this._ruleEditorManager.session ||
@@ -1128,13 +1144,13 @@ export default class TranslatorManager {
       this.#notifyTouchState();
       return { ...this.#getRuntimeResponse(), ruleEditorOpened: true };
     }
-    if (action === MSG_AREA_SELECT_TRANSLATE) {
-      return this.#openAreaSelect();
-    }
     if (this._ruleEditorManager?.session && action !== MSG_TRANS_GETRULE) {
       return {
         error: "Page controls are paused while the rule editor is open.",
       };
+    }
+    if (action === MSG_AREA_SELECT_TRANSLATE) {
+      return this.#openAreaSelect();
     }
 
     const requiresTranslator = [

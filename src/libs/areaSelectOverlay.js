@@ -8,9 +8,11 @@ import { newI18n } from "../config/i18n";
 import { RuleElementPicker } from "./ruleEditorPicker";
 import {
   clampSelectionRect,
+  collectNodeVisualRects,
   computeToolbarPosition,
   normalizeSelectionRect,
   pickHoverElement,
+  rectsOverlap,
 } from "./areaSelectGeometry";
 
 export const AREA_SELECT_OVERLAY_ID = "kiss-area-select-overlay";
@@ -208,17 +210,27 @@ export class AreaSelectOverlay {
   #picker = null;
   #candidateNodes = [];
   #candidateSet = new Set();
+  #candidateEntries = null;
+  #fallbackEntries = null;
 
   #state = "idle"; // "idle" | "hover" | "selecting" | "locked"
   #hoverElement = null;
+  #hoverElementBox = null;
   #hoverMatches = [];
+  #hoverMatchBoxes = new Map();
+  #hoverTranslatedSet = new Set();
   #hoverPointer = null;
   #selection = null;
   #matchedNodes = [];
+  #matchedNodeBoxes = new Map();
+  #matchedTranslatedSet = new Set();
   #stats = { total: 0, translated: 0, untranslated: 0 };
 
   #paintFrame = null;
   #hoverFrame = null;
+  #dragFrame = null;
+  #viewportFrame = null;
+  #pendingSelection = null;
   #cleanupGesture = null;
   #windowListeners = [];
   #isBusy = false;
@@ -260,15 +272,21 @@ export class AreaSelectOverlay {
       .querySelectorAll(`#${AREA_SELECT_OVERLAY_ID}`)
       .forEach((node) => node.remove());
 
-    this.#candidateNodes = this.#translator.collectRegionTargets();
-    this.#candidateSet = new Set(this.#candidateNodes);
+    this.#candidateEntries = null;
+    this.#fallbackEntries = null;
+    this.#ensureCandidateCache();
     this.#picker = new RuleElementPicker();
     this.#state = "hover";
     this.#hoverElement = null;
+    this.#hoverElementBox = null;
     this.#hoverMatches = [];
+    this.#hoverMatchBoxes.clear();
+    this.#hoverTranslatedSet.clear();
     this.#hoverPointer = null;
     this.#selection = null;
     this.#matchedNodes = [];
+    this.#matchedNodeBoxes.clear();
+    this.#matchedTranslatedSet.clear();
     this.#stats = { total: 0, translated: 0, untranslated: 0 };
     this.#isBusy = false;
 
@@ -291,6 +309,7 @@ export class AreaSelectOverlay {
     this.#cleanupGesture?.();
     this.#cleanupGesture = null;
 
+    this.#cancelDragFrame();
     if (this.#paintFrame !== null) {
       cancelAnimationFrame(this.#paintFrame);
       this.#paintFrame = null;
@@ -299,16 +318,26 @@ export class AreaSelectOverlay {
       cancelAnimationFrame(this.#hoverFrame);
       this.#hoverFrame = null;
     }
+    if (this.#viewportFrame !== null) {
+      cancelAnimationFrame(this.#viewportFrame);
+      this.#viewportFrame = null;
+    }
 
     this.#windowListeners.splice(0).forEach((remove) => remove());
     this.#picker?.invalidate();
     this.#picker = null;
+    this.#invalidateCandidateCache();
     this.#candidateNodes = [];
     this.#candidateSet.clear();
     this.#hoverElement = null;
+    this.#hoverElementBox = null;
     this.#hoverMatches = [];
+    this.#hoverMatchBoxes.clear();
+    this.#hoverTranslatedSet.clear();
     this.#selection = null;
     this.#matchedNodes = [];
+    this.#matchedNodeBoxes.clear();
+    this.#matchedTranslatedSet.clear();
     this.#state = "idle";
     this.#isBusy = false;
 
@@ -446,20 +475,137 @@ export class AreaSelectOverlay {
     }
   };
 
+  #invalidateCandidateCache() {
+    this.#candidateEntries = null;
+    this.#fallbackEntries = null;
+  }
+
+  #buildEntriesFromNodes(nodes) {
+    const entries = [];
+    for (const node of nodes || []) {
+      if (!node?.isConnected) continue;
+      const rects = collectNodeVisualRects(node);
+      if (!rects.length) continue;
+      entries.push({
+        node,
+        rects,
+        box: node.getBoundingClientRect?.() || null,
+      });
+    }
+    return entries;
+  }
+
+  #ensureCandidateCache() {
+    if (this.#candidateEntries !== null) {
+      return this.#candidateEntries;
+    }
+    if (!this.#translator) {
+      this.#candidateEntries = [];
+      return this.#candidateEntries;
+    }
+    if (typeof this.#translator.collectRegionTargetEntries === "function") {
+      const entries = this.#translator
+        .collectRegionTargetEntries()
+        .filter((entry) => entry?.node?.isConnected && entry.rects?.length);
+      this.#candidateEntries = entries;
+      this.#candidateNodes = entries.map((entry) => entry.node);
+      this.#candidateSet = new Set(this.#candidateNodes);
+      return entries;
+    }
+    const nodes = this.#translator.collectRegionTargets?.() || [];
+    this.#candidateNodes = nodes;
+    this.#candidateSet = new Set(nodes);
+    this.#candidateEntries = this.#buildEntriesFromNodes(nodes);
+    return this.#candidateEntries;
+  }
+
+  #matchEntriesInRect(rect) {
+    if (!rect || rect.w <= 0 || rect.h <= 0) return [];
+    const matches = (entries) =>
+      entries.filter(
+        (entry) =>
+          entry.node?.isConnected &&
+          entry.rects.some((r) => rectsOverlap(r, rect, 2))
+      );
+
+    let hits = matches(this.#ensureCandidateCache());
+    if (!hits.length && this.#translator?.rule?.autoScan === "false") {
+      if (this.#fallbackEntries === null) {
+        this.#fallbackEntries =
+          typeof this.#translator.collectRegionTargetEntries === "function"
+            ? this.#translator
+                .collectRegionTargetEntries({ forceAutoScan: true })
+                .filter(
+                  (entry) => entry?.node?.isConnected && entry.rects?.length
+                )
+            : [];
+      }
+      hits = matches(this.#fallbackEntries);
+    }
+    return hits;
+  }
+
+  #computeSelectionState(nodes, stats) {
+    if (!nodes.length || stats.translated === 0) {
+      return new Set();
+    }
+    if (stats.translated === stats.total) {
+      return new Set(nodes);
+    }
+    return new Set(
+      nodes.filter(
+        (node) =>
+          this.#translator?.getRegionSelectionStats([node]).translated > 0
+      )
+    );
+  }
+
+  #cancelDragFrame() {
+    if (this.#dragFrame !== null) {
+      cancelAnimationFrame(this.#dragFrame);
+      this.#dragFrame = null;
+    }
+    this.#pendingSelection = null;
+  }
+
+  #scheduleDragUpdate(nextSelection) {
+    this.#pendingSelection = nextSelection;
+    if (this.#dragFrame !== null) return;
+    this.#dragFrame = requestAnimationFrame(() => {
+      this.#dragFrame = null;
+      const selection = this.#pendingSelection;
+      this.#pendingSelection = null;
+      if (!selection || !this.isOpen) return;
+      this.#selection = selection;
+      this.#refreshSelectionMatches({ useCache: true });
+      this.#updateDomControls();
+      this.#paintCanvas();
+    });
+  }
+
   #handleViewportChange = () => {
     if (!this.isOpen) return;
     this.#picker?.invalidate();
-    if (this.#selection) {
-      this.#selection = clampSelectionRect(this.#selection);
-      this.#refreshSelectionMatches();
-      this.#renderAll();
-      return;
-    }
-    if (this.#hoverPointer) {
-      this.#scheduleHoverDetect();
-    } else {
-      this.#schedulePaint();
-    }
+    this.#invalidateCandidateCache();
+    if (this.#viewportFrame !== null) return;
+    this.#viewportFrame = requestAnimationFrame(() => {
+      this.#viewportFrame = null;
+      if (!this.isOpen) return;
+      if (this.#selection) {
+        this.#selection = clampSelectionRect(this.#selection);
+        this.#refreshSelectionMatches({ useCache: false });
+        this.#updateDomControls();
+        this.#paintCanvas();
+        return;
+      }
+      if (this.#hoverPointer) {
+        this.#hoverElement = null;
+        this.#hoverElementBox = null;
+        this.#detectHoverAt(this.#hoverPointer.x, this.#hoverPointer.y);
+      }
+      this.#updateDomControls();
+      this.#paintCanvas();
+    });
   };
 
   #handleKeyDown = (event) => {
@@ -520,22 +666,36 @@ export class AreaSelectOverlay {
     });
     if (element === this.#hoverElement) return;
     this.#hoverElement = element;
+    this.#hoverMatchBoxes.clear();
+    this.#hoverTranslatedSet.clear();
     if (!element) {
+      this.#hoverElementBox = null;
       this.#hoverMatches = [];
       return;
     }
     const box = element.getBoundingClientRect?.();
     if (!box || box.width <= 0 || box.height <= 0) {
+      this.#hoverElementBox = null;
       this.#hoverMatches = [];
       return;
     }
+    this.#hoverElementBox = box;
     const rect = normalizeSelectionRect(
       box.left,
       box.top,
       box.right,
       box.bottom
     );
-    this.#hoverMatches = this.#translator.collectTargetsInRect(rect);
+    const entries = this.#matchEntriesInRect(rect);
+    this.#hoverMatches = entries.map((entry) => entry.node);
+    for (const entry of entries) {
+      if (entry.box) this.#hoverMatchBoxes.set(entry.node, entry.box);
+    }
+    const stats = this.#translator.getRegionSelectionStats(this.#hoverMatches);
+    this.#hoverTranslatedSet = this.#computeSelectionState(
+      this.#hoverMatches,
+      stats
+    );
   }
 
   #isInSelection(x, y) {
@@ -569,7 +729,20 @@ export class AreaSelectOverlay {
     const startedInLocked =
       this.#state === "locked" && this.#isInSelection(startX, startY);
     const initialSelection = startedInLocked ? { ...this.#selection } : null;
+    this.#ensureCandidateCache();
     let dragged = false;
+
+    const computeNextSelection = (clientX, clientY) => {
+      if (startedInLocked && initialSelection) {
+        return clampSelectionRect({
+          x: initialSelection.x + (clientX - startX),
+          y: initialSelection.y + (clientY - startY),
+          w: initialSelection.w,
+          h: initialSelection.h,
+        });
+      }
+      return normalizeSelectionRect(startX, startY, clientX, clientY);
+    };
 
     const onPointerMove = (moveEvent) => {
       if (moveEvent.pointerId !== pointerId) return;
@@ -581,32 +754,22 @@ export class AreaSelectOverlay {
         if (!startedInLocked) {
           this.#state = "selecting";
           this.#hoverElement = null;
+          this.#hoverElementBox = null;
           this.#hoverMatches = [];
+          this.#hoverMatchBoxes.clear();
+          this.#hoverTranslatedSet.clear();
         }
       }
       if (!dragged) return;
 
-      if (startedInLocked && initialSelection) {
-        this.#selection = clampSelectionRect({
-          x: initialSelection.x + dx,
-          y: initialSelection.y + dy,
-          w: initialSelection.w,
-          h: initialSelection.h,
-        });
-      } else {
-        this.#selection = normalizeSelectionRect(
-          startX,
-          startY,
-          moveEvent.clientX,
-          moveEvent.clientY
-        );
-      }
-      this.#refreshSelectionMatches();
-      this.#renderAll();
+      this.#scheduleDragUpdate(
+        computeNextSelection(moveEvent.clientX, moveEvent.clientY)
+      );
     };
 
     const onPointerUp = (upEvent) => {
       if (upEvent.pointerId !== pointerId) return;
+      this.#cancelDragFrame();
       this.#cleanupGesture?.();
       this.#cleanupGesture = null;
 
@@ -623,17 +786,22 @@ export class AreaSelectOverlay {
         return;
       }
 
+      const finalSelection = computeNextSelection(
+        upEvent.clientX,
+        upEvent.clientY
+      );
       if (
-        !this.#selection ||
-        this.#selection.w < MIN_SELECTION_PX ||
-        this.#selection.h < MIN_SELECTION_PX
+        !finalSelection ||
+        finalSelection.w < MIN_SELECTION_PX ||
+        finalSelection.h < MIN_SELECTION_PX
       ) {
         this.#lockHoveredAt(startX, startY);
         return;
       }
 
+      this.#selection = finalSelection;
       this.#state = "locked";
-      this.#refreshSelectionMatches();
+      this.#refreshSelectionMatches({ useCache: false });
       this.#renderAll();
     };
 
@@ -664,11 +832,11 @@ export class AreaSelectOverlay {
     const startX = event.clientX;
     const startY = event.clientY;
     const init = { ...this.#selection };
+    this.#ensureCandidateCache();
 
-    const onPointerMove = (moveEvent) => {
-      if (moveEvent.pointerId !== pointerId) return;
-      const dx = moveEvent.clientX - startX;
-      const dy = moveEvent.clientY - startY;
+    const computeResizedSelection = (clientX, clientY) => {
+      const dx = clientX - startX;
+      const dy = clientY - startY;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
 
@@ -702,17 +870,27 @@ export class AreaSelectOverlay {
         );
       }
 
-      this.#selection = normalizeSelectionRect(left, top, right, bottom);
-      this.#refreshSelectionMatches();
-      this.#renderAll();
+      return normalizeSelectionRect(left, top, right, bottom);
+    };
+
+    const onPointerMove = (moveEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      this.#scheduleDragUpdate(
+        computeResizedSelection(moveEvent.clientX, moveEvent.clientY)
+      );
     };
 
     const onPointerUp = (upEvent) => {
       if (upEvent.pointerId !== pointerId) return;
+      this.#cancelDragFrame();
       this.#cleanupGesture?.();
       this.#cleanupGesture = null;
+      this.#selection = computeResizedSelection(
+        upEvent.clientX,
+        upEvent.clientY
+      );
       this.#state = "locked";
-      this.#refreshSelectionMatches();
+      this.#refreshSelectionMatches({ useCache: false });
       this.#renderAll();
     };
 
@@ -771,23 +949,51 @@ export class AreaSelectOverlay {
   };
 
   #resetToHover() {
+    this.#cancelDragFrame();
+    this.#invalidateCandidateCache();
     this.#state = "hover";
     this.#selection = null;
     this.#matchedNodes = [];
+    this.#matchedNodeBoxes.clear();
+    this.#matchedTranslatedSet.clear();
     this.#stats = { total: 0, translated: 0, untranslated: 0 };
     this.#hoverElement = null;
+    this.#hoverElementBox = null;
     this.#hoverMatches = [];
+    this.#hoverMatchBoxes.clear();
+    this.#hoverTranslatedSet.clear();
     this.#renderAll();
   }
 
-  #refreshSelectionMatches() {
+  #refreshSelectionMatches({ useCache = false } = {}) {
+    this.#matchedNodeBoxes.clear();
+    this.#matchedTranslatedSet.clear();
     if (!this.#translator || !this.#selection) {
       this.#matchedNodes = [];
       this.#stats = { total: 0, translated: 0, untranslated: 0 };
       return;
     }
-    this.#matchedNodes = this.#translator.collectTargetsInRect(this.#selection);
+    if (useCache) {
+      const entries = this.#matchEntriesInRect(this.#selection);
+      this.#matchedNodes = entries.map((entry) => entry.node);
+      for (const entry of entries) {
+        if (entry.box) this.#matchedNodeBoxes.set(entry.node, entry.box);
+      }
+    } else {
+      this.#matchedNodes = this.#translator.collectTargetsInRect(
+        this.#selection
+      );
+      for (const node of this.#matchedNodes) {
+        if (!node?.isConnected) continue;
+        const box = node.getBoundingClientRect?.();
+        if (box) this.#matchedNodeBoxes.set(node, box);
+      }
+    }
     this.#stats = this.#translator.getRegionSelectionStats(this.#matchedNodes);
+    this.#matchedTranslatedSet = this.#computeSelectionState(
+      this.#matchedNodes,
+      this.#stats
+    );
   }
 
   async #confirmTranslate() {
@@ -827,7 +1033,7 @@ export class AreaSelectOverlay {
     // 选区/悬停在顶部 72px 范围内时，把提示条挪到底部，防止遮挡待选内容。
     const activeTop =
       this.#selection?.top ??
-      this.#hoverElement?.getBoundingClientRect?.()?.top ??
+      this.#hoverElementBox?.top ??
       this.#hoverPointer?.y ??
       999;
     this.#hintEl.classList.toggle("kt-area-hint--bottom", activeTop < 72);
@@ -958,7 +1164,12 @@ export class AreaSelectOverlay {
       ctx.rect(sel.x, sel.y, sel.w, sel.h);
       ctx.fill("evenodd");
 
-      this.#drawMatchedNodes(ctx, this.#matchedNodes);
+      this.#drawMatchedNodes(
+        ctx,
+        this.#matchedNodes,
+        this.#matchedNodeBoxes,
+        this.#matchedTranslatedSet
+      );
 
       ctx.strokeStyle = "#209cee";
       ctx.lineWidth = 2;
@@ -969,9 +1180,14 @@ export class AreaSelectOverlay {
       ctx.fillRect(0, 0, vw, vh);
 
       if (this.#hoverElement?.isConnected) {
-        const box = this.#hoverElement.getBoundingClientRect?.();
+        const box = this.#hoverElementBox;
         if (box && box.width > 0 && box.height > 0) {
-          this.#drawMatchedNodes(ctx, this.#hoverMatches);
+          this.#drawMatchedNodes(
+            ctx,
+            this.#hoverMatches,
+            this.#hoverMatchBoxes,
+            this.#hoverTranslatedSet
+          );
           ctx.fillStyle = "rgba(32, 156, 238, 0.08)";
           ctx.fillRect(box.left, box.top, box.width, box.height);
           ctx.strokeStyle = "#209cee";
@@ -985,19 +1201,13 @@ export class AreaSelectOverlay {
     ctx.restore();
   }
 
-  #drawMatchedNodes(ctx, nodes) {
+  #drawMatchedNodes(ctx, nodes, boxesMap, translatedSet) {
     if (!nodes?.length) return;
-    const statsMap = new Set(
-      nodes.filter(
-        (node) =>
-          this.#translator?.getRegionSelectionStats([node]).translated > 0
-      )
-    );
     for (const node of nodes) {
       if (!node?.isConnected) continue;
-      const box = node.getBoundingClientRect?.();
+      const box = boxesMap?.get(node);
       if (!box || box.width <= 0 || box.height <= 0) continue;
-      const translated = statsMap.has(node);
+      const translated = translatedSet?.has(node) ?? false;
       ctx.fillStyle = translated
         ? "rgba(22, 163, 74, 0.1)"
         : "rgba(14, 165, 233, 0.1)";

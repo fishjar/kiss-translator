@@ -93,7 +93,10 @@ import { readNextPlainTextChunk } from "./plainTextChunk";
 import { normalizeRuleApi } from "./apiSelection";
 import { isSameStorageValue } from "./storageEquality";
 import { KISS_UI_SELECTOR } from "./kissUi";
-import { doesNodeIntersectSelection } from "./areaSelectGeometry";
+import {
+  collectNodeVisualRects,
+  doesNodeIntersectSelection,
+} from "./areaSelectGeometry";
 
 const PARAGRAPH_METADATA_SELECTOR = "script, style, template";
 const EMPTY_TRANSLATION_WRAPPERS = Object.freeze([]);
@@ -5257,6 +5260,10 @@ overflow-wrap: anywhere !important;`;
     this.#regionTranslatedNodes.forEach((node) => {
       if (node.isConnected) {
         this.#cleanupDirectTranslations(node);
+      } else {
+        this.#io?.unobserve?.(node);
+        this.#observedNodes.delete(node);
+        this.#viewNodes.delete(node);
       }
       this.#processedNodes.delete(node);
     });
@@ -6111,7 +6118,7 @@ overflow-wrap: anywhere !important;`;
   }
 
   // 统一加载当前规则与接口引用的术语表；enable() 与区域框选翻译共用该逻辑。
-  #ensureTerminologyLoaded({ onReady } = {}) {
+  #ensureTerminologyLoaded() {
     const sources = [
       ...terminologySourceList(this.#rule),
       this.#apiSetting || {},
@@ -6126,7 +6133,7 @@ overflow-wrap: anywhere !important;`;
       const runId = this.#runId;
       const pending = loadTerminologySnapshot(sources)
         .then((tables) => {
-          if (runId !== this.#runId) return;
+          if (runId !== this.#runId) return false;
           this.#terminologyTables = tables;
           this.#terminologyReady = true;
           this.#parseTerms(this.#rule.terms);
@@ -6136,11 +6143,12 @@ overflow-wrap: anywhere !important;`;
               .child("translator")
               .warn("Terminology tables unavailable", missing);
           }
-          onReady?.();
+          return true;
         })
-        .catch((error) =>
-          logger.child("translator").warn("Unable to load terminology", error)
-        )
+        .catch((error) => {
+          logger.child("translator").warn("Unable to load terminology", error);
+          return false;
+        })
         .finally(() => {
           if (this.#terminologyLoading === pending) {
             this.#terminologyLoading = null;
@@ -6149,6 +6157,29 @@ overflow-wrap: anywhere !important;`;
       this.#terminologyLoading = pending;
     }
     return this.#terminologyLoading;
+  }
+
+  #createRegionVisualOptions(scanContext) {
+    return {
+      wrapperClass: Translator.KISS_CLASS.warpper,
+      originalClass: Translator.KISS_CLASS.original,
+      isChildBlock: (el) =>
+        scanContext.isBlock(el) ||
+        this.#linkBoundaries.has(el) ||
+        this.#observedNodes.has(el),
+    };
+  }
+
+  #pruneRegionTranslatedNodes() {
+    for (const node of this.#regionTranslatedNodes) {
+      if (!node?.isConnected) {
+        this.#io?.unobserve?.(node);
+        this.#observedNodes.delete(node);
+        this.#viewNodes.delete(node);
+        this.#processedNodes.delete(node);
+        this.#regionTranslatedNodes.delete(node);
+      }
+    }
   }
 
   #collectRegionCandidates(scanContext, { forceAutoScan = false } = {}) {
@@ -6173,6 +6204,23 @@ overflow-wrap: anywhere !important;`;
     return Array.from(targets);
   }
 
+  // 预采集候选节点及其视觉矩形，供拖拽框选期间在 rAF 中做纯矩形相交判定。
+  collectRegionTargetEntries({ forceAutoScan = false } = {}) {
+    if (this.#editorPaused) return [];
+    if (!this.#isInitialized) {
+      this.#init();
+    }
+    const scanContext = this.#createScanContext();
+    const visualOptions = this.#createRegionVisualOptions(scanContext);
+    return this.#collectRegionCandidates(scanContext, { forceAutoScan }).map(
+      (node) => ({
+        node,
+        rects: collectNodeVisualRects(node, visualOptions),
+        box: node.getBoundingClientRect?.() || null,
+      })
+    );
+  }
+
   // 根据视口矩形收集相交的可翻译单元（供 PixPin 式区域框选翻译使用）。
   collectTargetsInRect(rect) {
     if (this.#editorPaused || !rect || rect.w <= 0 || rect.h <= 0) {
@@ -6182,14 +6230,7 @@ overflow-wrap: anywhere !important;`;
       this.#init();
     }
     const scanContext = this.#createScanContext();
-    const visualOptions = {
-      wrapperClass: Translator.KISS_CLASS.warpper,
-      originalClass: Translator.KISS_CLASS.original,
-      isChildBlock: (el) =>
-        scanContext.isBlock(el) ||
-        this.#linkBoundaries.has(el) ||
-        this.#observedNodes.has(el),
-    };
+    const visualOptions = this.#createRegionVisualOptions(scanContext);
     let hits = this.#collectRegionCandidates(scanContext).filter((node) =>
       doesNodeIntersectSelection(node, rect, visualOptions)
     );
@@ -6251,13 +6292,23 @@ overflow-wrap: anywhere !important;`;
     if (!this.#isInitialized) {
       this.#init();
     }
+    const runId = this.#runId;
     const pendingTerm = this.#ensureTerminologyLoaded();
     if (pendingTerm) {
-      await pendingTerm;
+      const loaded = await pendingTerm;
+      if (
+        !loaded ||
+        runId !== this.#runId ||
+        this.#editorPaused ||
+        !this.#isInitialized
+      ) {
+        return { total: nodes?.length || 0, translated: 0 };
+      }
     }
     if (!this.#apiSetting) {
       return { total: nodes?.length || 0, translated: 0, error: "NO_API" };
     }
+    this.#pruneRegionTranslatedNodes();
     if (
       (transOnly === "true" || transOnly === "false") &&
       transOnly !== this.#rule.transOnly
@@ -6307,19 +6358,25 @@ overflow-wrap: anywhere !important;`;
 
   // 还原选定区域内已生成的译文，保留页面其余部分的翻译状态不变。
   restoreRegionNodes(nodes = []) {
+    this.#pruneRegionTranslatedNodes();
     let restored = 0;
     const seen = new Set();
     for (const unit of nodes) {
       if (!Translator.isElement(unit) || seen.has(unit)) continue;
       seen.add(unit);
-      if (
+      const hadRegionTracking = this.#regionTranslatedNodes.delete(unit);
+      const hasTranslation =
         this.#processedNodes.has(unit) ||
-        this.#findTranslationWrappers(unit).length > 0
-      ) {
+        this.#findTranslationWrappers(unit).length > 0;
+      if (hasTranslation) {
         this.#cleanupDirectTranslations(unit);
         this.#processedNodes.delete(unit);
-        this.#regionTranslatedNodes.delete(unit);
         restored += 1;
+      }
+      if (!this.#enabled && (hadRegionTracking || hasTranslation)) {
+        this.#io?.unobserve?.(unit);
+        this.#observedNodes.delete(unit);
+        this.#viewNodes.delete(unit);
       }
     }
     return { total: seen.size, restored };
@@ -6331,8 +6388,18 @@ overflow-wrap: anywhere !important;`;
     // SPA restarts and popup replies read the switch while terminology is still loading.
     this.#rule.transOpen = "true";
 
-    const pending = this.#ensureTerminologyLoaded({
-      onReady: () => {
+    const pending = this.#ensureTerminologyLoaded();
+    if (pending) {
+      const runId = this.#runId;
+      return pending.then((loaded) => {
+        if (
+          !loaded ||
+          runId !== this.#runId ||
+          this.#editorPaused ||
+          this.#rule.transOpen !== "true"
+        ) {
+          return;
+        }
         if (this.#enabled) {
           this.#terminologyWarning = terminologyWarningHandler(
             this.#setting.uiLang
@@ -6341,9 +6408,8 @@ overflow-wrap: anywhere !important;`;
         } else {
           this.enable();
         }
-      },
-    });
-    if (pending) return pending;
+      });
+    }
 
     if (this.#enabled) return;
     this.#terminologyWarning = terminologyWarningHandler(this.#setting.uiLang);
@@ -6354,6 +6420,7 @@ overflow-wrap: anywhere !important;`;
     if (this.#isInitialized) {
       if (
         this.#transAllnow ||
+        this.#regionTranslatedNodes.size > 0 ||
         (this.#rule.isPlainText &&
           this.#apiSetting &&
           document.querySelector('pre:not([data-kiss-preprocessed="true"])'))

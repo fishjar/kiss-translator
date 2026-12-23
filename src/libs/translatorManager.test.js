@@ -2434,5 +2434,52 @@ describe("TranslatorManager SPA lifecycle", () => {
       );
       expect(mockAreaSelectInstances).toHaveLength(0);
     });
+
+    test("blocks area selection while the rule editor session is active", () => {
+      const manager = createManager();
+      manager.start();
+      manager._ruleEditorManager.session = { runtimeState: { enabled: true } };
+
+      const res = sendRuntimeMessage({ action: MSG_AREA_SELECT_TRANSLATE });
+      expect(res).toEqual({
+        error: "Page controls are paused while the rule editor is open.",
+      });
+      expect(mockAreaSelectInstances).toHaveLength(0);
+      expect(mockFabInstances[0].suspend).not.toHaveBeenCalled();
+    });
+
+    test("closes active area selection before opening the rule editor so pause state stays consistent", () => {
+      const manager = createManager();
+      manager.start();
+      const events = [];
+      mockTransboxInstances[0].enable.mockImplementation(() =>
+        events.push("transbox-enable")
+      );
+      mockInputTranslatorInstances[0].enable.mockImplementation(() =>
+        events.push("input-enable")
+      );
+      manager._ruleEditorManager.open.mockImplementation(() => {
+        events.push("rule-editor-open");
+        manager._ruleEditorManager.session = {};
+        manager._ruleEditorManager.isVisible = true;
+      });
+
+      const openArea = sendRuntimeMessage({
+        action: MSG_AREA_SELECT_TRANSLATE,
+      });
+      expect(openArea.areaSelectOpened).toBe(true);
+      expect(mockAreaSelectInstances).toHaveLength(1);
+
+      const openEditor = sendRuntimeMessage({ action: "rule-editor" });
+      expect(openEditor.ruleEditorOpened).toBe(true);
+      expect(mockAreaSelectInstances[0].close).toHaveBeenCalledTimes(1);
+      expect(mockFabInstances[0].resume).toHaveBeenCalledTimes(1);
+      expect(events).toEqual([
+        "transbox-enable",
+        "input-enable",
+        "rule-editor-open",
+      ]);
+      expect(manager._areaSelectOverlay).toBeNull();
+    });
   });
 });
