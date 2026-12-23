@@ -578,7 +578,11 @@ describe("theme saturation", () => {
           expect(palette.primary).toBe(expected);
           expect(palette.icon).toBe(expected);
           expect(resolveIconColor(hex, theme)).toBe(expected);
-          if (preset.id === "kiss") expect(palette.onPrimary).toBe("#1F1F1F");
+          if (preset.id === "kiss") {
+            expect(palette.onPrimary).toBe(
+              theme === "light" ? "#FFFFFF" : "#1F1F1F"
+            );
+          }
           return palette;
         });
         for (const key of [

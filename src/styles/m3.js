@@ -403,7 +403,10 @@ export function resolveM3Colors(mode = "light", brand = "blue", iconColor) {
     ...family,
     ...calculateAdaptiveAccentFamilies(hue, mode, level.strength),
     primary,
-    onPrimary: fixedColor ? M3_COLORS.light.onSurface : family.onPrimary,
+    onPrimary:
+      fixedColor && mode === "dark"
+        ? M3_COLORS.light.onSurface
+        : family.onPrimary,
     icon: primary,
   };
 }
