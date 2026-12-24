@@ -55,7 +55,7 @@ const ensureUnchanged = (current, expected) => {
 const GIST_SYNC_DESCRIPTION = "kiss translator sync files";
 
 let webdavModulePromise = null;
-const loadWebdav = () => {
+export const loadWebdav = () => {
   if (!webdavModulePromise) {
     webdavModulePromise = import("webdav");
   }
@@ -68,7 +68,7 @@ const loadWebdav = () => {
  * @param {Object} webdav 动态加载的 webdav 模块
  * @returns {void}
  */
-const ensureWebdavRequestPatched = (webdav) => {
+export const ensureWebdavRequestPatched = (webdav) => {
   if (webdavRequestPatched) return;
   webdavRequestPatched = true;
 
@@ -78,6 +78,8 @@ const ensureWebdavRequestPatched = (webdav) => {
       method: opts.method,
       headers: opts.headers,
       body: opts.data,
+      // 仅在调用方传入 signal 时透传，避免破坏既有回归测试对参数对象的精确断言。
+      ...(opts.signal ? { signal: opts.signal } : {}),
       // PROPFIND shows the current file, so the GET must not come from the HTTP cache.
       cache: "no-store",
     });

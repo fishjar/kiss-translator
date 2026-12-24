@@ -399,7 +399,13 @@ const formatS3HttpError = (parsed, accessKeyId) => {
   return new Error(redactValue(summary, accessKeyId));
 };
 
-const requestS3Object = async (rawConfig, method, key, body = "") => {
+const requestS3Object = async (
+  rawConfig,
+  method,
+  key,
+  body = "",
+  { signal } = {}
+) => {
   const config = normalizeS3Config(rawConfig);
   const { url, host, canonicalUri } = buildS3RequestUrl({
     endpoint: config.endpoint,
@@ -435,6 +441,9 @@ const requestS3Object = async (rawConfig, method, key, body = "") => {
         expect: "text",
         // secretAccessKey 仅在本地参与 HMAC 签名，不随 MSG_FETCH 或诊断参数外传。
         diagnosticSecrets: [config.accessKeyId],
+        // 同步包内可能含历史明文或业务密文，禁止详细 HTTP 诊断落盘请求/响应正文。
+        omitDiagnosticBody: true,
+        ...(signal ? { signal } : {}),
       }
     );
   } catch (error) {
@@ -460,9 +469,12 @@ const requestS3Object = async (rawConfig, method, key, body = "") => {
  *
  * @param {Object} config S3 配置
  * @param {string} key 同步文件名
+ * @param {Object} [options] 请求选项
+ * @param {AbortSignal} [options.signal] 取消信号
  * @returns {Promise<string|null>}
  */
-export const getS3Object = (config, key) => requestS3Object(config, "GET", key);
+export const getS3Object = (config, key, options) =>
+  requestS3Object(config, "GET", key, "", options);
 
 /**
  * 写入 S3 同步对象 JSON 文本内容。

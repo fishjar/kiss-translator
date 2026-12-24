@@ -74,7 +74,7 @@ const deriveSyncKey = async (syncKey, salt) => {
  * @param {string} value 远端同步包中的 value 字符串
  * @returns {Object|null}
  */
-const parseSyncValueEnvelope = (value) => {
+export const parseSyncValueEnvelope = (value) => {
   try {
     const parsed = JSON.parse(value);
     if (
