@@ -7,6 +7,7 @@ import {
   STOKEY_RULES_IGNORE_MIGRATED,
   STOKEY_RULES_KEEP_CODE_LINK_MIGRATED,
   STOKEY_RULES_MATH_SELECTORS_MIGRATED,
+  STOKEY_RULES_ROOT_TRANSLATE_MIGRATED,
   STOKEY_RULES_OLD,
   STOKEY_WORDS,
   STOKEY_FAB,
@@ -609,7 +610,7 @@ export const runDataMigration = async () => {
               "select",
               "option",
               ".notranslate",
-              "[translate='no']",
+              "[translate='no']:not(html):not(body)",
               "svg",
               ".MathJax_Display",
             ],
@@ -748,6 +749,49 @@ export const runDataMigration = async () => {
         }
       }
       await transaction.setObj(STOKEY_RULES_MATH_SELECTORS_MIGRATED, true);
+    });
+    await withTransaction(async (transaction) => {
+      if (!(await transaction.getObj(STOKEY_RULES_IGNORE_MIGRATED))) return;
+      if (await transaction.getObj(STOKEY_RULES_ROOT_TRANSLATE_MIGRATED))
+        return;
+      const rules = await transaction.getObj(STOKEY_RULES);
+      const globalRule = Array.isArray(rules)
+        ? rules.find((rule) => rule.pattern === "*")
+        : null;
+      if (globalRule && typeof globalRule.ignoreSelector === "string") {
+        let selectors;
+        try {
+          selectors = splitSelectorList(globalRule.ignoreSelector);
+        } catch (err) {
+          logger
+            .child("storage")
+            .warn("Skipping invalid root translate selector migration:", err);
+          return;
+        }
+        // 仅改写无条件命中的旧默认；补丁模式或已手工改过的列表保持原样。
+        // 迁移一次后标记完成，用户后续手动改回 [translate='no'] 不会被反复改写。
+        if (
+          !selectors.some((item) => /^[+-]/.test(item)) &&
+          selectors.includes("[translate='no']")
+        ) {
+          const nextRules = rules.map((rule) =>
+            rule === globalRule
+              ? {
+                  ...globalRule,
+                  ignoreSelector: selectors
+                    .map((selector) =>
+                      selector === "[translate='no']"
+                        ? "[translate='no']:not(html):not(body)"
+                        : selector
+                    )
+                    .join(", "),
+                }
+              : rule
+          );
+          await transaction.setObj(STOKEY_RULES, nextRules);
+        }
+      }
+      await transaction.setObj(STOKEY_RULES_ROOT_TRANSLATE_MIGRATED, true);
     });
   } catch (err) {
     logger.child("storage").warn("Selector migration failed:", err);

@@ -12,6 +12,7 @@ const {
   STOKEY_RULES,
   STOKEY_RULES_IGNORE_MIGRATED,
   STOKEY_RULES_KEEP_CODE_LINK_MIGRATED,
+  STOKEY_RULES_ROOT_TRANSLATE_MIGRATED,
   DEFAULT_IGNORE_SELECTOR,
   DEFAULT_KEEP_SELECTOR,
   STOKEY_SYNC,
@@ -181,7 +182,7 @@ describe("settings storage migration", () => {
       ...globalRule,
       keepSelector: DEFAULT_KEEP_SELECTOR,
       ignoreSelector:
-        ".mine, svg, address, select, option, .notranslate, [translate='no'], .MathJax_Display, .katex-display, mjx-container[display='true']",
+        ".mine, svg, address, select, option, .notranslate, [translate='no']:not(html):not(body), .MathJax_Display, .katex-display, mjx-container[display='true']",
     });
     expect(migrated[1]).toEqual(site);
     expect(readStoredJson(STOKEY_RULES_IGNORE_MIGRATED)).toBe(true);
@@ -407,7 +408,7 @@ describe("settings storage migration", () => {
       ".repaired"
     );
     expect(readStoredJson(STOKEY_RULES)[0].ignoreSelector).toContain(
-      "[translate='no']"
+      "[translate='no']:not(html):not(body)"
     );
   });
 
@@ -458,11 +459,53 @@ describe("settings storage migration", () => {
       const migrated = await getRulesWithDefault();
       expect(
         migrated.find((rule) => rule.pattern === "*").ignoreSelector
-      ).toContain("[translate='no']");
+      ).toContain("[translate='no']:not(html):not(body)");
       expect(migrated.slice(1)).toEqual(rules ?? []);
       expect(readStoredJson(STOKEY_RULES_IGNORE_MIGRATED)).toBe(true);
     }
   );
+
+  test("narrows a stored global [translate='no'] to non-root elements once", async () => {
+    const site = { pattern: "example.com", ignoreSelector: "[translate='no']" };
+    const globalRule = {
+      pattern: "*",
+      ignoreSelector:
+        "svg, [translate='no'], .MathJax_Display, .katex-display, mjx-container[display='true']",
+    };
+    localStorage.setItem(STOKEY_RULES, JSON.stringify([globalRule, site]));
+    localStorage.setItem(STOKEY_RULES_IGNORE_MIGRATED, JSON.stringify(true));
+    expect(await runDataMigration()).toBe(true);
+    const migrated = readStoredJson(STOKEY_RULES);
+    expect(migrated[0].ignoreSelector).toBe(
+      "svg, [translate='no']:not(html):not(body), .MathJax_Display, .katex-display, mjx-container[display='true']"
+    );
+    expect(migrated[1]).toEqual(site);
+    expect(readStoredJson(STOKEY_RULES_ROOT_TRANSLATE_MIGRATED)).toBe(true);
+
+    // 已标记完成：用户手动改回宽选择器后不应被再次改写。
+    migrated[0].ignoreSelector = "svg, [translate='no']";
+    localStorage.setItem(STOKEY_RULES, JSON.stringify(migrated));
+    expect(await runDataMigration()).toBe(true);
+    expect(readStoredJson(STOKEY_RULES)[0].ignoreSelector).toBe(
+      "svg, [translate='no']"
+    );
+  });
+
+  test("preserves patch-mode global ignore lists during root translate migration", async () => {
+    const globalRule = {
+      pattern: "*",
+      ignoreSelector: "+svg, -[translate='no']",
+    };
+    localStorage.setItem(STOKEY_RULES, JSON.stringify([globalRule]));
+    localStorage.setItem(STOKEY_RULES_IGNORE_MIGRATED, JSON.stringify(true));
+    expect(await runDataMigration()).toBe(true);
+    // Math migration appends KaTeX selectors to patch-mode lists; the root
+    // translate migration must leave the explicit -[translate='no'] removal alone.
+    expect(readStoredJson(STOKEY_RULES)[0].ignoreSelector).toBe(
+      "+svg, -[translate='no'], +.katex-display, +mjx-container[display='true']"
+    );
+    expect(readStoredJson(STOKEY_RULES_ROOT_TRANSLATE_MIGRATED)).toBe(true);
+  });
 
   test("rolls back rule changes if the completion marker fails, then retries", async () => {
     const rules = [{ pattern: "*", ignoreSelector: ".mine" }];
