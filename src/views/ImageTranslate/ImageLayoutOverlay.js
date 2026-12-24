@@ -16,7 +16,7 @@ export default function ImageLayoutOverlay({
   onToggleRegion,
 }) {
   // 悬浮线框层游离于 M3Theme 之外（挂在宿主页面 body），无 CSS 变量可消费：
-  // 恒浅口径主色族取自 useIconAccent（深调主色，白字/徽章达标）；
+  // 主色和徽章前景统一取自 useIconAccent；
   // disabled 灰取 MUI 运行时 palette.grey（非 CSS 变量）。
   const { accent } = useIconAccent();
   const theme = useTheme();

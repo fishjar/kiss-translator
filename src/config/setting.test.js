@@ -72,6 +72,6 @@ describe("translation box defaults", () => {
 
   test("ships lucide icons and soft KISS Blue by default", () => {
     expect(DEFAULT_SETTING.iconStyle).toBe("lucide");
-    expect(DEFAULT_SETTING.iconColor).toBe("#90a9ba");
+    expect(DEFAULT_SETTING.iconColor).toBe("#66b1e4");
   });
 });

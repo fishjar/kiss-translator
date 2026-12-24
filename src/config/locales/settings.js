@@ -147,14 +147,15 @@ export const SETTINGS_I18N = {
     ru: "Цвет темы",
   },
   settings_icon_color_desc: {
-    zh: "拖动滑块或选取预设色，再调节饱和度。明度随深浅模式自动调整。",
-    en: "Choose a hue with the slider or a preset, then adjust saturation. Lightness adapts to the theme.",
-    zh_TW: "拖曳滑桿或選取預設色，再調整飽和度。明度會隨深淺模式自動調整。",
-    ja: "スライダーかプリセットで色相を選び、彩度を調整します。明度はテーマに合わせて自動で変わります。",
-    ko: "슬라이더나 기본 색상으로 색조를 선택하고 채도를 조절하세요. 명도는 테마에 따라 자동으로 조정됩니다.",
-    tr: "Kaydırıcıyla veya hazır renklerden bir ton seçip doygunluğu ayarlayın. Açıklık temaya göre değişir.",
-    vi: "Chọn màu bằng thanh trượt hoặc màu mẫu, rồi chỉnh độ bão hòa. Độ sáng tự điều chỉnh theo chủ đề.",
-    ru: "Выберите оттенок ползунком или из палитры и настройте насыщенность. Яркость подстраивается под тему.",
+    zh: "拖动滑块或选取预设色，再调节饱和度。简约蓝在深浅模式下使用相同的颜色。",
+    en: "Choose a hue with the slider or a preset, then adjust saturation. KISS Blue uses the same colors in light and dark modes.",
+    zh_TW:
+      "拖曳滑桿或選取預設色，再調整飽和度。簡約藍在深淺模式下使用相同的顏色。",
+    ja: "スライダーかプリセットで色相を選び、彩度を調整します。KISSブルーはライトモードとダークモードで同じ色を使います。",
+    ko: "슬라이더나 기본 색상으로 색조를 선택하고 채도를 조절하세요. KISS 블루는 라이트 모드와 다크 모드에서 동일한 색상을 사용합니다.",
+    tr: "Kaydırıcıyla veya hazır renklerden bir ton seçip doygunluğu ayarlayın. KISS Mavisi, açık ve koyu modlarda aynı renkleri kullanır.",
+    vi: "Chọn màu bằng thanh trượt hoặc màu mẫu, rồi chỉnh độ bão hòa. Màu xanh KISS dùng cùng bảng màu ở chế độ sáng và tối.",
+    ru: "Выберите оттенок ползунком или из палитры и настройте насыщенность. Синий KISS использует одни и те же цвета в светлом и тёмном режимах.",
   },
   settings_icon_saturation: {
     zh: "饱和度",
