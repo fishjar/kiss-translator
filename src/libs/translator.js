@@ -5368,6 +5368,28 @@ overflow-wrap: anywhere !important;`;
     }
   }
 
+  #syncTranslatedLinkAttributes(source, link, baseURI) {
+    const href = source.getAttribute("href");
+    let url;
+    try {
+      if (href !== null) url = new URL(href, baseURI);
+    } catch {
+      // A malformed or removed destination cannot be proxied.
+    }
+    const isWebLink = url?.protocol === "http:" || url?.protocol === "https:";
+    if (!isWebLink) {
+      if (href !== link.getAttribute("href")) link.removeAttribute("href");
+      return null;
+    }
+    for (const attribute of ["href", "target", "download", "rel"]) {
+      const value = source.getAttribute(attribute);
+      if (value === null) link.removeAttribute(attribute);
+      else if (value !== link.getAttribute(attribute))
+        link.setAttribute(attribute, value);
+    }
+    return url;
+  }
+
   #handleTranslatedLinkActivation(event) {
     const target = event.composedPath()[0];
     const link = target?.closest?.("a");
@@ -5387,24 +5409,8 @@ overflow-wrap: anywhere !important;`;
     const isBackedUp = backup?.content.contains(source);
     if (!isBackedUp && !host.contains(source)) return;
 
-    const href = source.getAttribute("href");
-    let url;
-    try {
-      if (href !== null) url = new URL(href, host.baseURI);
-    } catch {
-      // A malformed or removed destination cannot be proxied.
-    }
-    const isWebLink = url?.protocol === "http:" || url?.protocol === "https:";
-    if (!isWebLink) {
-      if (href !== link.getAttribute("href")) link.removeAttribute("href");
-      return;
-    }
-    for (const attribute of ["href", "target", "download", "rel"]) {
-      const value = source.getAttribute(attribute);
-      if (value === null) link.removeAttribute(attribute);
-      else if (value !== link.getAttribute(attribute))
-        link.setAttribute(attribute, value);
-    }
+    const url = this.#syncTranslatedLinkAttributes(source, link, host.baseURI);
+    if (!url) return;
 
     if (
       event.type !== "click" ||
@@ -5420,19 +5426,20 @@ overflow-wrap: anywhere !important;`;
       return;
     }
 
+    if (isBackedUp) {
+      this.#activateBackedUpLink(wrapper, backup, source, link, url, event);
+      return;
+    }
+
     // Let the site's listeners cancel navigation on the original anchor,
     // including when the link would otherwise open another tab.
-    const activate = () => {
-      if (!host.contains(source) || source.href !== url.href) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      source.click();
-    };
-    if (isBackedUp) this.#activateBackedUpLink(wrapper, backup, activate);
-    else activate();
+    if (!host.contains(source) || source.href !== url.href) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    source.click();
   }
 
-  #activateBackedUpLink(wrapper, backup, activate) {
+  #activateBackedUpLink(wrapper, backup, source, link, url, event) {
     const host = wrapper.parentNode;
     const { content } = backup;
     const units = new Set(content.childNodes);
@@ -5444,28 +5451,102 @@ overflow-wrap: anywhere !important;`;
     // Give the original anchor its page ancestry for activation. Suppress
     // only the backup's own DOM moves so new content from the site is scanned.
     const data = this.#translationNodes.get(wrapper);
+    const restoreBackup = () => {
+      if (
+        wrapper.parentNode !== host ||
+        backup.parentNode !== wrapper ||
+        this.#translationNodes.get(wrapper) !== data
+      ) {
+        return;
+      }
+      const restorePending = temporarySourceMoves.get(host);
+      const restoreMoves = restorePending || {
+        added: new Set(),
+        removed: new Set(),
+      };
+      if (!restorePending) temporarySourceMoves.set(host, restoreMoves);
+      for (const node of Array.from(host.childNodes)) {
+        if (!units.has(node)) continue;
+        restoreMoves.removed.add(node);
+        content.appendChild(node);
+      }
+      if (!restorePending) {
+        queueMicrotask(() => temporarySourceMoves.delete(host));
+      }
+      if (data.originalWrapper?.parentNode === content) {
+        data.nodes = Array.from(data.originalWrapper.childNodes);
+      } else {
+        data.nodes = Array.from(content.childNodes);
+        data.originalWrapper = null;
+      }
+    };
+
+    let deferRestore = false;
     try {
       if (this.#rule.transOrder === "translation-first") wrapper.after(content);
       else wrapper.before(content);
-      activate();
+
+      if (!host.contains(source) || source.href !== url.href) return;
+
+      const targetWindow = host.ownerDocument?.defaultView || window;
+      const sourceEvent = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: event.view ?? null,
+        detail: event.detail,
+        screenX: event.screenX,
+        screenY: event.screenY,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        button: event.button,
+        buttons: event.buttons,
+      });
+
+      let reachedWindow = false;
+      let handledBySite = false;
+      // Listen on targetWindow in the bubble phase so site handlers run first;
+      // record whether they cancelled the event, then suppress the synthetic
+      // click's default action so only the original trusted click navigates.
+      const suppressSourceDefault = (e) => {
+        if (e !== sourceEvent) return;
+        reachedWindow = true;
+        handledBySite = e.defaultPrevented;
+        e.preventDefault();
+      };
+      targetWindow.addEventListener("click", suppressSourceDefault);
+      let notCancelled = true;
+      try {
+        notCancelled = source.dispatchEvent(sourceEvent);
+      } finally {
+        targetWindow.removeEventListener("click", suppressSourceDefault);
+      }
+
+      const sourceNavigated = !reachedWindow && notCancelled;
+      if (!reachedWindow) {
+        handledBySite = !notCancelled;
+      }
+
+      event.stopImmediatePropagation();
+      const updatedUrl =
+        !handledBySite && !sourceNavigated && host.contains(source)
+          ? this.#syncTranslatedLinkAttributes(source, link, host.baseURI)
+          : null;
+
+      if (handledBySite || sourceNavigated || !updatedUrl) {
+        event.preventDefault();
+      }
+      if (sourceNavigated) {
+        deferRestore = true;
+      }
     } finally {
       if (!pending) queueMicrotask(() => temporarySourceMoves.delete(host));
-      if (
-        wrapper.parentNode === host &&
-        backup.parentNode === wrapper &&
-        this.#translationNodes.get(wrapper) === data
-      ) {
-        for (const node of Array.from(host.childNodes)) {
-          if (!units.has(node)) continue;
-          moves.removed.add(node);
-          content.appendChild(node);
-        }
-        if (data.originalWrapper?.parentNode === content) {
-          data.nodes = Array.from(data.originalWrapper.childNodes);
-        } else {
-          data.nodes = Array.from(content.childNodes);
-          data.originalWrapper = null;
-        }
+      if (deferRestore) {
+        // Defer backup restoration to a macrotask so Firefox's asynchronous
+        // link navigation task still sees the connected source anchor.
+        setTimeout(restoreBackup, 0);
+      } else {
+        restoreBackup();
       }
     }
   }

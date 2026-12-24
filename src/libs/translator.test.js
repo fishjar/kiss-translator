@@ -4835,6 +4835,116 @@ describe("Translator rule styles", () => {
       }
     );
 
+    test("preserves native navigation on plain left-click in translation-only mode when site does not cancel", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const host = document.querySelector("p");
+      const source = host.querySelector("a");
+      const hostClicks = [];
+      host.addEventListener("click", (event) => {
+        hostClicks.push([event.target, host.contains(source)]);
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      createTranslator({ transOnly: "true" });
+      await flushAsync();
+
+      const translatedLink = host.querySelector(translatedLinkSelector);
+      const click = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      });
+      translatedLink.dispatchEvent(click);
+
+      expect(hostClicks).toEqual([[source, true]]);
+      expect(click.defaultPrevented).toBe(false);
+      expect(source.isConnected).toBe(false);
+    });
+
+    test("syncs href updated by a site click handler before native navigation in translation-only mode", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const host = document.querySelector("p");
+      const source = host.querySelector("a");
+      source.addEventListener("click", () => {
+        source.setAttribute("href", "#updated");
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      createTranslator({ transOnly: "true" });
+      await flushAsync();
+
+      const translatedLink = host.querySelector(translatedLinkSelector);
+      const click = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      });
+      translatedLink.dispatchEvent(click);
+
+      expect(click.defaultPrevented).toBe(false);
+      expect(translatedLink.getAttribute("href")).toBe("#updated");
+      expect(source.isConnected).toBe(false);
+    });
+
+    test("allows native download when a site click handler sets download dynamically in translation-only mode", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const host = document.querySelector("p");
+      const source = host.querySelector("a");
+      source.addEventListener("click", () => {
+        source.setAttribute("download", "report.pdf");
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      createTranslator({ transOnly: "true" });
+      await flushAsync();
+
+      const translatedLink = host.querySelector(translatedLinkSelector);
+      const click = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      });
+      translatedLink.dispatchEvent(click);
+
+      expect(click.defaultPrevented).toBe(false);
+      expect(translatedLink.getAttribute("download")).toBe("report.pdf");
+      expect(source.isConnected).toBe(false);
+    });
+
+    test("defers detaching source link when a site handler stops propagation without preventing default", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
+      const host = document.querySelector("p");
+      const source = host.querySelector("a");
+      source.addEventListener("click", (event) => {
+        event.stopPropagation();
+      });
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文 ${text}`,
+      }));
+      createTranslator({ transOnly: "true" });
+      await flushAsync();
+
+      const translatedLink = host.querySelector(translatedLinkSelector);
+      const click = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      });
+      translatedLink.dispatchEvent(click);
+
+      expect(click.defaultPrevented).toBe(true);
+      expect(source.isConnected).toBe(true);
+      jest.advanceTimersByTime(0);
+      expect(source.isConnected).toBe(false);
+    });
+
     test("observes source changes made by a link handler in translation-only mode", async () => {
       document.body.innerHTML =
         '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
