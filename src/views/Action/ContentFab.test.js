@@ -26,6 +26,7 @@ import {
   MSG_TRANS_TOGGLE_STYLE,
   MSG_TRANSBOX_TOGGLE,
   MSG_IMAGE_SCREENSHOT,
+  MSG_AREA_SELECT_TRANSLATE,
 } from "../../config";
 import { sendBgMsg } from "../../libs/msg";
 import { useFab } from "../../hooks/Fab";
@@ -241,6 +242,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
       "fab_toggle_style",
       "fab_open_translation",
       "image_screenshot_translate",
+      "area_select_translate",
       "open_menu",
       "open_setting",
     ]);
@@ -270,8 +272,9 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
     [0, MSG_TRANS_TOGGLE],
     [1, MSG_TRANS_TOGGLE_STYLE],
     [2, MSG_OPEN_TRANBOX],
-    [4, MSG_POPUP_TOGGLE],
+    [5, MSG_POPUP_TOGGLE],
     [3, MSG_IMAGE_SCREENSHOT],
+    [4, MSG_AREA_SELECT_TRANSLATE],
   ])("menu item %i dispatches its action and closes", (index, action) => {
     render();
     clickFab();
@@ -319,7 +322,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
     expect(menuItems()[2].getAttribute("aria-disabled")).toBe("true");
     act(() => menuItems()[2].click());
     expect(processActions).not.toHaveBeenCalled();
-    expect(menuItems()).toHaveLength(6);
+    expect(menuItems()).toHaveLength(7);
 
     pressMenuKey("ArrowDown");
     expect(focusRoot.activeElement).toBe(menuItems()[1]);
@@ -374,11 +377,11 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
     pressMenuKey("ArrowUp");
     expect(focusRoot.activeElement).toBe(menuItems()[1]);
     expect(pressMenuKey("End").defaultPrevented).toBe(true);
-    expect(focusRoot.activeElement).toBe(menuItems()[5]);
+    expect(focusRoot.activeElement).toBe(menuItems()[6]);
     pressMenuKey("ArrowDown");
     expect(focusRoot.activeElement).toBe(menuItems()[0]);
     pressMenuKey("ArrowUp");
-    expect(focusRoot.activeElement).toBe(menuItems()[5]);
+    expect(focusRoot.activeElement).toBe(menuItems()[6]);
     expect(pressMenuKey("Home").defaultPrevented).toBe(true);
     expect(focusRoot.activeElement).toBe(menuItems()[0]);
     expect(processActions).not.toHaveBeenCalled();
@@ -389,11 +392,11 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
     clickFab();
 
     expect(pressMenuKey("o").defaultPrevented).toBe(true);
-    expect(focusRoot.activeElement).toBe(menuItems()[4]);
-    pressMenuKey("o");
     expect(focusRoot.activeElement).toBe(menuItems()[5]);
     pressMenuKey("o");
-    expect(focusRoot.activeElement).toBe(menuItems()[4]);
+    expect(focusRoot.activeElement).toBe(menuItems()[6]);
+    pressMenuKey("o");
+    expect(focusRoot.activeElement).toBe(menuItems()[5]);
   });
 
   test("matches typed prefixes after the first character", () => {
@@ -404,7 +407,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
       pressMenuKey(key);
     }
 
-    expect(focusRoot.activeElement).toBe(menuItems()[5]);
+    expect(focusRoot.activeElement).toBe(menuItems()[6]);
     expect(processActions).not.toHaveBeenCalled();
   });
 
@@ -414,7 +417,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
     render();
     clickFab();
     pressMenuKey("o");
-    expect(focusRoot.activeElement).toBe(menuItems()[4]);
+    expect(focusRoot.activeElement).toBe(menuItems()[5]);
 
     pressMenuKey("Escape");
     clickFab();
@@ -427,7 +430,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
     render();
     clickFab();
 
-    act(() => menuItems()[5].click());
+    act(() => menuItems()[6].click());
 
     expect(sendBgMsg).toHaveBeenCalledWith(MSG_OPEN_OPTIONS);
     expect(processActions).not.toHaveBeenCalled();
@@ -502,7 +505,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
     expect(onVisibilityChange).not.toHaveBeenCalled();
     expect(window.alert).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    expect(menuItems()).toHaveLength(7);
+    expect(menuItems()).toHaveLength(8);
     expect(menuItems().at(-1).getAttribute("aria-disabled")).toBeNull();
     act(() => dialog.querySelector("button").click());
     expect(onClose).not.toHaveBeenCalled();
@@ -604,7 +607,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
   test("switching to the panel action dismisses the menu and does not restore it later", () => {
     render();
     clickFab();
-    expect(menuItems()).toHaveLength(6);
+    expect(menuItems()).toHaveLength(7);
 
     render({ fabClickAction: 2 });
     expect(menuItems()).toHaveLength(0);
@@ -613,7 +616,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
     expect(processActions).not.toHaveBeenCalled();
 
     clickFab();
-    expect(menuItems()).toHaveLength(6);
+    expect(menuItems()).toHaveLength(7);
   });
 
   test.each([0, 1, 2])(
@@ -643,7 +646,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
     expect(draggableProps.expanded).toBe(true);
 
     act(() => draggableProps.onStart());
-    expect(menuItems()).toHaveLength(6);
+    expect(menuItems()).toHaveLength(7);
     act(() => draggableProps.onMove());
 
     expect(menuItems()).toHaveLength(0);
@@ -655,7 +658,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
 
     act(() => draggableProps.onStart());
     clickFab();
-    expect(menuItems()).toHaveLength(6);
+    expect(menuItems()).toHaveLength(7);
     expect(draggableProps.expanded).toBe(true);
   });
 
@@ -675,7 +678,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
   test("entering video fullscreen closes an open menu", () => {
     render();
     clickFab();
-    expect(menuItems()).toHaveLength(6);
+    expect(menuItems()).toHaveLength(7);
 
     mockIsVideoFullscreen = true;
     act(() =>

@@ -34,5 +34,8 @@
   },
   "translate_image": {
     "message": "이미지 번역"
+  },
+  "area_select_translate_command": {
+    "message": "영역 선택 번역"
   }
 }

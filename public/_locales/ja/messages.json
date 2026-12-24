@@ -34,5 +34,8 @@
   },
   "translate_image": {
     "message": "画像を翻訳"
+  },
+  "area_select_translate_command": {
+    "message": "範囲選択翻訳"
   }
 }

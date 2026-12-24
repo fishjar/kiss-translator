@@ -34,5 +34,8 @@
   },
   "translate_image": {
     "message": "Bild übersetzen"
+  },
+  "area_select_translate_command": {
+    "message": "Bereichsauswahl übersetzen"
   }
 }

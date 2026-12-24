@@ -160,6 +160,10 @@ export const POPUP_STYLES = String.raw`
 .kt-popup-hero--no-service .kt-popup-translate-button:hover,
 .kt-popup-hero--no-service .kt-popup-translate-button:active { border-color: var(--kt-sf4); background: var(--kt-sf3); color: var(--kt-onv); box-shadow: none; cursor: not-allowed; transform: none; }
 .kt-popup-hero--no-service .kt-popup-translate-label { color: var(--kt-onv); }
+.kt-popup-area-select-button { grid-column: 1 / -1; height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--kt-sf0); color: var(--kt-pri); font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background .15s, opacity .15s; }
+.kt-popup-area-select-button:hover:not(:disabled) { background: var(--kt-sf3); }
+.kt-popup-area-select-button:disabled { opacity: .45; cursor: not-allowed; }
+.kt-popup-area-select-button svg { width: 17px; height: 17px; flex: none; }
 
 .kt-popup-settings-grid { position: relative; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 6px; transition: opacity .3s; }
 .kt-popup-settings-grid[aria-disabled="true"],
