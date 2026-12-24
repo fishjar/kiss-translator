@@ -75,6 +75,16 @@ export const FILE_TRANSLATE_I18N = {
     vi: "Vùng dán",
     ru: "Область вставки",
   },
+  file_import_text: {
+    zh: "导入文本",
+    en: "Import text",
+    zh_TW: "匯入文字",
+    ja: "テキストを読み込む",
+    ko: "텍스트 가져오기",
+    tr: "Metni içe aktar",
+    vi: "Nhập văn bản",
+    ru: "Импортировать текст",
+  },
   file_paste_hint: {
     zh: "在下方区域按 Ctrl+V（Mac：⌘V）粘贴文件、截图或文本。文本默认按 TXT 导入，可在选项中切换为 Markdown。若无法粘贴文件，请选择或拖入文件。",
     en: "Press Ctrl+V (Mac: ⌘V) below to paste a file, screenshot, or text. Text imports as TXT; switch to Markdown in the options. If file paste fails, select or drag in the file.",
@@ -245,6 +255,16 @@ export const FILE_TRANSLATE_I18N = {
     tr: "Yapıştırılan metin.txt",
     vi: "Văn bản đã dán.txt",
     ru: "Вставленный текст.txt",
+  },
+  file_manual_text_name: {
+    zh: "输入文本.txt",
+    en: "Entered text.txt",
+    zh_TW: "輸入文字.txt",
+    ja: "入力テキスト.txt",
+    ko: "입력한 텍스트.txt",
+    tr: "Girilen metin.txt",
+    vi: "Văn bản đã nhập.txt",
+    ru: "Введённый текст.txt",
   },
   file_text_format: {
     zh: "文本格式",

@@ -518,6 +518,7 @@ export default function FileTranslateView() {
     typeof file.slice(0, 0).arrayBuffer === "function";
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteError, setPasteError] = useState("");
+  const [manualText, setManualText] = useState("");
   const [onlineImport, setOnlineImport] = useState(null);
   const [epubPreparation, setEpubPreparation] = useState(null);
   const epubPreparationAbort = useRef(null);
@@ -878,10 +879,10 @@ export default function FileTranslateView() {
     }
   };
 
-  const pastedTextFile = (text) =>
-    new File([text], i18n("file_pasted_text_name", "粘贴文本.txt"), {
-      type: "text/plain",
-    });
+  const textFile = (
+    text,
+    name = i18n("file_pasted_text_name", "粘贴文本.txt")
+  ) => new File([text], name, { type: "text/plain" });
 
   const handlePaste = (event) => {
     event.preventDefault();
@@ -932,7 +933,7 @@ export default function FileTranslateView() {
     if (url) {
       void importOnline(url, text);
     } else {
-      selectFile(selected || pastedTextFile(text));
+      selectFile(selected || textFile(text));
     }
   };
 
@@ -2928,6 +2929,7 @@ export default function FileTranslateView() {
               }}
               onClick={() => {
                 setPasteError("");
+                setManualText("");
                 setPasteOpen(true);
               }}
             >
@@ -3627,9 +3629,7 @@ export default function FileTranslateView() {
             ) : onlineImport.pastedText ? (
               <Button
                 size="small"
-                onClick={() =>
-                  selectFile(pastedTextFile(onlineImport.pastedText))
-                }
+                onClick={() => selectFile(textFile(onlineImport.pastedText))}
               >
                 {i18n("file_online_as_text", "按文本导入")}
               </Button>
@@ -4721,6 +4721,11 @@ export default function FileTranslateView() {
             autoFocus
             aria-label={i18n("file_paste_area", "粘贴区域")}
             onPaste={handlePaste}
+            value={manualText}
+            onChange={(event) => {
+              setManualText(event.target.value);
+              setPasteError("");
+            }}
             sx={{
               width: "100%",
               minHeight: 120,
@@ -4739,6 +4744,22 @@ export default function FileTranslateView() {
         <DialogActions>
           <Button onClick={() => setPasteOpen(false)}>
             {i18n("cancel", "取消")}
+          </Button>
+          <Button
+            variant="contained"
+            disabled={!manualText.trim()}
+            onClick={() => {
+              setPasteOpen(false);
+              // 手输内容按原文导入，保留空白和换行，不解析为下载链接。
+              selectFile(
+                textFile(
+                  manualText,
+                  i18n("file_manual_text_name", "输入文本.txt")
+                )
+              );
+            }}
+          >
+            {i18n("file_import_text", "导入文本")}
           </Button>
         </DialogActions>
       </Dialog>
