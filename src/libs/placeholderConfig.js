@@ -29,6 +29,16 @@ export function compilePlaceholderConfig({ placeholder, placetag, format }) {
   const escapedStart = escapeRegex(startDelimiter);
   const escapedEnd = escapeRegex(endDelimiter);
   const placeholderRegex = new RegExp(`${escapedStart}\\d+${escapedEnd}`, "g");
+  const tagRegex = new RegExp(`${openRegex.source}|${closeRegex.source}`, "gi");
+  const tagGap = `(?:${tagRegex.source})*`;
+  const splitPlaceholderRegex = new RegExp(
+    [
+      ...Array.from(startDelimiter, escapeRegex),
+      `\\d(?:${tagGap}\\d)*`,
+      ...Array.from(endDelimiter, escapeRegex),
+    ].join(tagGap),
+    "gi"
+  );
 
   return {
     startDelimiter,
@@ -39,5 +49,7 @@ export function compilePlaceholderConfig({ placeholder, placetag, format }) {
     openRegex,
     closeRegex,
     placeholderRegex,
+    tagRegex,
+    splitPlaceholderRegex,
   };
 }

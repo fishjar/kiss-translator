@@ -6,6 +6,9 @@
 export const NON_CONTENT_SELECTOR =
   "script, style, noscript, template, textarea, iframe";
 
+// 维基百科的读屏公式副本被裁剪并绝对定位，计算样式虽为 block，却不占正文布局。
+export const MATH_ACCESSIBILITY_COPY_CLASS = "mwe-math-mathml-a11y";
+
 // Only used when the DOM implementation supplies no computed display value.
 export const BLOCK_LAYOUT_TAGS = new Set([
   "ADDRESS",
@@ -49,6 +52,7 @@ export const BLOCK_LAYOUT_TAGS = new Set([
 export function getNodeLayout(node) {
   if (node?.nodeType === 11) return "contents";
   if (node?.nodeType !== 1) return "inline";
+  if (node.classList.contains(MATH_ACCESSIBILITY_COPY_CLASS)) return "hidden";
   const win = node.ownerDocument?.defaultView || window;
   const display = win.getComputedStyle(node).display;
   if (display === "none") return "hidden";
@@ -146,6 +150,7 @@ export function isInNonContent(node) {
 
 export function isInlineHidden(node) {
   if (node?.nodeType !== 1) return false;
+  if (node.classList.contains(MATH_ACCESSIBILITY_COPY_CLASS)) return true;
   const win = node.ownerDocument?.defaultView || window;
   return win.getComputedStyle(node).display === "none";
 }

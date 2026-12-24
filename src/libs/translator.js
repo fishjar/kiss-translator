@@ -75,6 +75,7 @@ import { getDocInfo } from "./docInfo";
 import {
   isInNonContent,
   NON_CONTENT_SELECTOR,
+  MATH_ACCESSIBILITY_COPY_CLASS,
   visitTranslationTargets,
   BLOCK_LAYOUT_TAGS,
   getNodeLayout,
@@ -4936,6 +4937,24 @@ overflow-wrap: anywhere !important;`;
         const keptInline =
           contentRole === "keep" || this.#isKeptOnlyInlineLink(node);
 
+        if (keptInline && node.matches('mjx-container.MathJax[jax="SVG"]')) {
+          const copy = node.previousElementSibling;
+          const math = copy?.firstElementChild;
+          if (
+            copy?.classList.contains(MATH_ACCESSIBILITY_COPY_CLASS) &&
+            math?.localName === "math"
+          ) {
+            // MathJax SVG 的字形引用会被清洗。用同一公式的原生 MathML 回填，
+            // 保留 mathjax_ignore，避免维基重新渲染，并去掉与原文冲突的 ID。
+            const formula = math.cloneNode(true);
+            formula.removeAttribute("id");
+            formula.querySelectorAll("[id]").forEach((child) => {
+              child.removeAttribute("id");
+            });
+            return pushReplace(formula.outerHTML);
+          }
+        }
+
         if (
           (this.#rule.hasRichText === "true" &&
             Translator.TAGS.REPLACE.has(node.tagName)) ||
@@ -5056,12 +5075,24 @@ overflow-wrap: anywhere !important;`;
 
     if (!translatedText) return "";
 
-    const { safeTag, openRegex, closeRegex } = placeholderConfig;
+    const { safeTag, openRegex, closeRegex, tagRegex, splitPlaceholderRegex } =
+      placeholderConfig;
     const restoreAttr = "data-kiss-restore";
     let textToParse = translatedText;
     let result = translatedText;
 
     try {
+      // 有的翻译服务会把富文本标签插在数字占位符中间，例如 {{1}<i2>}。
+      // 只合并当前请求已知的占位符，并保留被移出的标签及其顺序。
+      textToParse = textToParse.replace(splitPlaceholderRegex, (match) => {
+        const tags = match.match(tagRegex);
+        if (!tags) return match;
+        const placeholder = match.replace(tagRegex, "");
+        return placeholderMap.has(placeholder)
+          ? placeholder + tags.join("")
+          : match;
+      });
+
       // 1. 规范化占位符：将不同翻译源返回的不同占位标签（如 <a1>... </a1> 或 <span i=1>...）统一替换为统一的临时标记格式 `<span data-kiss-restore="序号">`
       textToParse = textToParse.replace(
         openRegex,
