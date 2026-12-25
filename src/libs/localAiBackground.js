@@ -3,6 +3,10 @@ import { providerHostBusy } from "../providers/hostLease";
 import { ensureOffscreenDocument } from "../providers/offscreenDocument";
 import { packBinaryValue, unpackBinaryValue } from "../localAi/runtime/rpc";
 const CHANNEL = "kiss-ai-runtime-rpc";
+const REQUEST_TIMEOUT_CANCEL_REASON =
+  "REQUEST_TIMEOUT: 本地 AI 运行时超时已取消";
+const DEFAULT_CANCEL_REASON = "REQUEST_CANCELLED: 用户已取消";
+const activeRelayRequests = new Map();
 let creating;
 let closing;
 
@@ -88,16 +92,54 @@ function getLocalAiErrorCode(error) {
   return "INFERENCE_FAILED";
 }
 
+function broadcastRuntimeCancel(id, reason) {
+  const channel = new BroadcastChannel(CHANNEL);
+  channel.postMessage({ kind: "cancel", id, reason });
+  channel.close();
+}
+
+function getAbortCancelReason(signal) {
+  const reason = signal?.reason;
+  return typeof reason === "string" && reason ? reason : DEFAULT_CANCEL_REASON;
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw new DOMException("已取消", "AbortError");
+}
+
+function waitForAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("已取消", "AbortError"));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("已取消", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
 function exchange(envelope, accept, timeout = 300000, onTimeout, hooks = {}) {
   return new Promise((resolve, reject) => {
     const channel = new BroadcastChannel(CHANNEL);
+    let posted = false;
     const cleanup = () => {
       clearTimeout(timer);
       hooks.signal?.removeEventListener("abort", abort);
       channel.close();
     };
     const abort = () => {
-      onTimeout?.();
+      // 已发出的请求通知运行时取消；仍在握手/加载阶段时仅中断本地流程。
+      if (posted) hooks.onAbort?.();
       cleanup();
       reject(new DOMException("已取消", "AbortError"));
     };
@@ -123,25 +165,33 @@ function exchange(envelope, accept, timeout = 300000, onTimeout, hooks = {}) {
       return;
     }
     channel.postMessage(envelope);
+    posted = true;
   });
 }
 
 export async function localAiRequest(request, hooks = {}) {
-  await ensureHost();
+  throwIfAborted(hooks.signal);
+  await waitForAbort(ensureHost(), hooks.signal);
+  throwIfAborted(hooks.signal);
   let ready = false;
   for (let attempt = 0; attempt < 8 && !ready; attempt++) {
+    throwIfAborted(hooks.signal);
     const id = `${request.id}-ping-${attempt}`;
     try {
       await exchange(
         { kind: "ping", id },
         (data) => data?.kind === "pong" && data.id === id,
-        500
+        500,
+        undefined,
+        { signal: hooks.signal }
       );
       ready = true;
     } catch {
+      if (hooks.signal?.aborted) throwIfAborted(hooks.signal);
       // The Firefox background module and Chrome Offscreen document may still be loading.
     }
   }
+  throwIfAborted(hooks.signal);
   if (!ready)
     throw localAiRuntimeError(
       "INFERENCE_FAILED",
@@ -153,13 +203,13 @@ export async function localAiRequest(request, hooks = {}) {
     hooks.timeoutMs ?? 300000,
     () => {
       // 超时时发送取消通知，避免运行时继续占用推理算力
-      cancelLocalAiRequest(
-        request.id,
-        "REQUEST_TIMEOUT: 本地 AI 运行时超时已取消"
-      );
+      broadcastRuntimeCancel(request.id, REQUEST_TIMEOUT_CANCEL_REASON);
     },
     {
       signal: hooks.signal,
+      onAbort: () => {
+        broadcastRuntimeCancel(request.id, getAbortCancelReason(hooks.signal));
+      },
       onEvent: (data) => {
         if (data?.kind === "stream" && data.stream?.id === request.id)
           hooks.onStream?.(data.stream);
@@ -181,16 +231,23 @@ export async function localAiRequest(request, hooks = {}) {
  * 扩展消息通道使用 JSON 序列化，会破坏二进制载荷，因此在此编解码并返回结构化响应信封。
  */
 export async function localAiRequestFromMessage(request) {
+  const requestId =
+    request && typeof request === "object" && typeof request.id === "string"
+      ? request.id
+      : undefined;
+  const controller = new AbortController();
+  const activeEntry = requestId ? { controller } : undefined;
+  if (requestId) activeRelayRequests.set(requestId, activeEntry);
   try {
     const decoded = await unpackBinaryValue(request);
     const timeoutMs =
       typeof decoded?.deadlineMs === "number" && decoded.deadlineMs > 0
         ? decoded.deadlineMs
         : undefined;
-    const result = await localAiRequest(
-      decoded,
-      timeoutMs ? { timeoutMs } : undefined
-    );
+    const result = await localAiRequest(decoded, {
+      signal: controller.signal,
+      ...(timeoutMs ? { timeoutMs } : {}),
+    });
     return { ok: true, result: await packBinaryValue(result) };
   } catch (error) {
     return {
@@ -198,14 +255,21 @@ export async function localAiRequestFromMessage(request) {
       code: getLocalAiErrorCode(error),
       message: error instanceof Error ? error.message : String(error),
     };
+  } finally {
+    if (
+      requestId &&
+      activeRelayRequests.get(requestId)?.controller === controller
+    ) {
+      activeRelayRequests.delete(requestId);
+    }
   }
 }
 
-export function cancelLocalAiRequest(
-  id,
-  reason = "REQUEST_CANCELLED: 用户已取消"
-) {
-  const channel = new BroadcastChannel(CHANNEL);
-  channel.postMessage({ kind: "cancel", id, reason });
-  channel.close();
+export function cancelLocalAiRequest(id, reason = DEFAULT_CANCEL_REASON) {
+  const activeEntry = activeRelayRequests.get(id);
+  if (activeEntry) {
+    activeEntry.controller.abort(reason);
+    return;
+  }
+  broadcastRuntimeCancel(id, reason);
 }

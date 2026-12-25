@@ -260,6 +260,183 @@ describe("localAiBackground", () => {
     }
   });
 
+  test("cancels a relayed request during host warm-up without posting inference", async () => {
+    const original = global.BroadcastChannel;
+    let markPingPosted;
+    const pingPosted = new Promise((resolve) => {
+      markPingPosted = resolve;
+    });
+    let releasePing;
+    let inferenceRequested = false;
+    global.BroadcastChannel = class SlowWarmupChannel {
+      constructor(name) {
+        this.name = name;
+        this.onmessage = null;
+        this.closed = false;
+      }
+      postMessage(data) {
+        this.lastMessage = data;
+        if (data?.kind === "ping") {
+          releasePing = () => {
+            if (!this.closed && this.onmessage) {
+              this.onmessage({ data: { kind: "pong", id: data.id } });
+            }
+          };
+          markPingPosted();
+        } else if (data?.kind === "request") {
+          inferenceRequested = true;
+        }
+      }
+      close() {
+        this.closed = true;
+      }
+    };
+    try {
+      const pending = localAiRequestFromMessage({
+        id: "warmup-cancel",
+        service: "tts",
+        method: "synthesize",
+        payload: {},
+      });
+      await pingPosted;
+      cancelLocalAiRequest("warmup-cancel", "REQUEST_CANCELLED: 用户已取消");
+      releasePing();
+      await expect(pending).resolves.toMatchObject({
+        ok: false,
+        code: "REQUEST_CANCELLED",
+      });
+      expect(inferenceRequested).toBe(false);
+    } finally {
+      global.BroadcastChannel = original;
+    }
+  });
+
+  test("cancels a relayed request while host initialization is pending", async () => {
+    const originalChrome = global.chrome;
+    const originalBroadcastChannel = global.BroadcastChannel;
+    let resolveCreate;
+    const createDocument = jest.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        })
+    );
+    const channels = [];
+    global.chrome = {
+      runtime: {
+        getURL: (path) => `chrome-extension://test/${path}`,
+        ContextType: { OFFSCREEN_DOCUMENT: "OFFSCREEN_DOCUMENT" },
+        getContexts: jest.fn().mockResolvedValue([]),
+      },
+      offscreen: {
+        Reason: { WORKERS: "WORKERS" },
+        createDocument,
+        closeDocument: jest.fn(),
+      },
+    };
+    global.BroadcastChannel = class RecordingChannel {
+      constructor(name) {
+        this.name = name;
+        this.onmessage = null;
+        this.closed = false;
+        this.lastMessage = null;
+        channels.push(this);
+      }
+      postMessage(data) {
+        this.lastMessage = data;
+      }
+      close() {
+        this.closed = true;
+      }
+    };
+    try {
+      const pending = localAiRequestFromMessage({
+        id: "init-cancel",
+        service: "tts",
+        method: "synthesize",
+        payload: {},
+      });
+      for (let i = 0; i < 20 && createDocument.mock.calls.length === 0; i++) {
+        await Promise.resolve();
+      }
+      expect(createDocument).toHaveBeenCalledTimes(1);
+      cancelLocalAiRequest("init-cancel", "REQUEST_CANCELLED: 测试取消");
+      await expect(pending).resolves.toMatchObject({
+        ok: false,
+        code: "REQUEST_CANCELLED",
+      });
+      expect(
+        channels.some(
+          (channel) =>
+            channel.lastMessage?.kind === "ping" ||
+            channel.lastMessage?.kind === "request"
+        )
+      ).toBe(false);
+      resolveCreate();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    } finally {
+      resolveCreate?.();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      global.chrome = originalChrome;
+      global.BroadcastChannel = originalBroadcastChannel;
+    }
+  });
+
+  test("cancels a posted relayed request through the runtime cancel message", async () => {
+    const original = global.BroadcastChannel;
+    let markRequestPosted;
+    const requestPosted = new Promise((resolve) => {
+      markRequestPosted = resolve;
+    });
+    let requestChannel;
+    const messages = [];
+    global.BroadcastChannel = class PostedCancelChannel {
+      constructor() {
+        this.onmessage = null;
+        this.closed = false;
+      }
+      postMessage(data) {
+        messages.push(data);
+        if (data?.kind === "ping") {
+          queueMicrotask(() => {
+            if (!this.closed && this.onmessage) {
+              this.onmessage({ data: { kind: "pong", id: data.id } });
+            }
+          });
+        } else if (data?.kind === "request") {
+          requestChannel = this;
+          markRequestPosted();
+        }
+      }
+      close() {
+        this.closed = true;
+      }
+    };
+    try {
+      const pending = localAiRequestFromMessage({
+        id: "posted-cancel",
+        service: "tts",
+        method: "synthesize",
+        payload: {},
+      });
+      await requestPosted;
+      cancelLocalAiRequest("posted-cancel", "REQUEST_CANCELLED: 测试取消");
+      await expect(pending).resolves.toMatchObject({
+        ok: false,
+        code: "REQUEST_CANCELLED",
+      });
+      expect(
+        messages.some(
+          (message) =>
+            message.kind === "cancel" && message.id === "posted-cancel"
+        )
+      ).toBe(true);
+      expect(requestChannel.closed).toBe(true);
+    } finally {
+      global.BroadcastChannel = original;
+    }
+  });
+
   test("localAiRequestFromMessage 将 deadlineMs 透传为后台超时", async () => {
     jest.useFakeTimers();
     const requestPromise = localAiRequestFromMessage({
@@ -267,7 +444,7 @@ describe("localAiBackground", () => {
       deadlineMs: 5000,
     });
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 20; i++) {
       jest.advanceTimersByTime(10);
       await Promise.resolve();
     }
