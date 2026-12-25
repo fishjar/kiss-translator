@@ -301,3 +301,113 @@ describe("issue #1545 reproduction", () => {
     expect(fire).toHaveBeenCalledTimes(2);
   });
 });
+
+// 复现 issue #1610：Windows 中文输入法下，普通键的 keyup 可能不到达页面
+describe("issue #1610 reproduction", () => {
+  const pressAltI = () => {
+    keydown("AltLeft");
+    keydown("KeyI");
+    keyup("KeyI");
+    keyup("AltLeft");
+  };
+
+  test("chord still fires on every press after letter keys lost their keyup", () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["AltLeft", "KeyI"], fire);
+
+    keydown("KeyO");
+    keydown("KeyA");
+    pressAltI();
+    expect(fire).toHaveBeenCalledTimes(1);
+
+    pressAltI();
+    unregister();
+
+    expect(fire).toHaveBeenCalledTimes(2);
+  });
+
+  test("single modifier shortcut still fires after a letter key lost its keyup", () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["ControlLeft"], fire);
+
+    keydown("KeyO");
+    keydown("ControlLeft");
+    keyup("ControlLeft");
+    unregister();
+
+    expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  test("a stuck shortcut letter does not misfire on the modifier alone", () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["AltLeft", "KeyI"], fire);
+
+    keydown("KeyI");
+    keydown("AltLeft");
+    keyup("AltLeft");
+    expect(fire).not.toHaveBeenCalled();
+
+    pressAltI();
+    unregister();
+
+    expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  test("first press after blur fires even if a key was stuck before", () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["AltLeft", "KeyI"], fire);
+
+    keydown("KeyO");
+    window.dispatchEvent(new Event("blur"));
+    pressAltI();
+    unregister();
+
+    expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  test("a letter released after the modifier went down still counts as interference", () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["ShiftLeft"], fire);
+
+    // 快速打字：KeyA 尚未松开就按下 Shift
+    keydown("KeyA");
+    keydown("ShiftLeft");
+    keyup("KeyA");
+    keyup("ShiftLeft");
+    expect(fire).not.toHaveBeenCalled();
+
+    keydown("ShiftLeft");
+    keyup("ShiftLeft");
+    unregister();
+
+    expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  test("pressing the letter before the modifier still fires the chord", () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["AltLeft", "KeyI"], fire);
+
+    keydown("KeyI");
+    keydown("AltLeft");
+    keyup("KeyI");
+    keyup("AltLeft");
+    unregister();
+
+    expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  test("another letter pressed inside the chord still blocks it", () => {
+    const fire = jest.fn();
+    const unregister = shortcutRegister(["AltLeft", "KeyI"], fire);
+
+    keydown("AltLeft");
+    keydown("KeyO");
+    keydown("KeyI");
+    keyup("KeyO");
+    keyup("KeyI");
+    keyup("AltLeft");
+    unregister();
+
+    expect(fire).not.toHaveBeenCalled();
+  });
+});
