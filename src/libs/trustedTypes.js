@@ -5,6 +5,16 @@
 
 import DOMPurify from "dompurify";
 
+// MathJax 的 CHTML 公式由未注册的 <mjx-*> 元素组成，间距和字号靠属性选择器控制。
+// DOMPurify 默认会拆掉这些标签，这里只放行它们，以及 MathJax 样式表用到的属性。
+const MATHJAX_CONFIG = {
+  CUSTOM_ELEMENT_HANDLING: {
+    tagNameCheck: /^mjx-[a-z-]+$/,
+    attributeNameCheck:
+      /^(?:align|atop|bevelled|break-align|break-top|breakable|delims|display|double|extra|inline-breaks|jax|justify|limits|overflow|rowalign|rspace|script-align|side|size|space|type|width)$/,
+  },
+};
+
 // JSDoc 类型的 Trusted Types 辅助工具类
 export const trustedTypesHelper = (() => {
   const POLICY_NAME = "kiss-translator-policy";
@@ -58,6 +68,9 @@ export const trustedTypesHelper = (() => {
      * @param {string} htmlString
      */
     createHTML: (htmlString) => createHTML(htmlString),
+    // 译文中保留原文的 MathJax 公式结构。
+    createHTMLWithMathJax: (htmlString) =>
+      createHTML(htmlString, MATHJAX_CONFIG),
     // Only inert text extraction retains noscript fallback children.
     createHTMLForText: (htmlString) =>
       createHTML(htmlString, { ADD_TAGS: ["noscript"] }),
