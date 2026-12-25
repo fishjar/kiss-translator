@@ -173,6 +173,12 @@ export function unmaskInlineElements(text, masks = []) {
   return result;
 }
 
+// 分割线与表格分隔行的判定。重复分组之间必须有明确的分界（符号或竖线），
+// 否则同一串空格或短横线有多种切分方式，匹配失败时会指数级回溯并卡死页面。
+const HORIZONTAL_RULE_RE = /^\s*[-*_](?:\s*[-*_]){2,}\s*$/;
+const TABLE_DELIMITER_RE =
+  /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$/;
+
 /**
  * 解析并切分 Markdown 结构块（代码块、公式块、标题、列表项、表格、引用块、段落等）
  */
@@ -248,7 +254,7 @@ export function splitMarkdownBlocks(content) {
     }
 
     // 3. 分割线
-    if (/^(\s*[-*_]\s*){3,}$/.test(line)) {
+    if (HORIZONTAL_RULE_RE.test(line)) {
       blocks.push({ type: "hr", raw: line, translatable: false });
       i++;
       continue;
@@ -293,7 +299,7 @@ export function splitMarkdownBlocks(content) {
       line.includes("|") &&
       i + 1 < lines.length &&
       lines[i + 1].includes("|") &&
-      /^\s*\|?\s*:?-+:?\s*(\|?\s*:?-+:?\s*)+\|?\s*$/.test(lines[i + 1])
+      TABLE_DELIMITER_RE.test(lines[i + 1])
     ) {
       const tableLines = [line, lines[i + 1]];
       i += 2;
@@ -339,7 +345,7 @@ export function splitMarkdownBlocks(content) {
       !lines[i].startsWith("```") &&
       !lines[i].startsWith("~~~") &&
       !lines[i].startsWith("$$") &&
-      !/^(\s*[-*_]\s*){3,}$/.test(lines[i]) &&
+      !HORIZONTAL_RULE_RE.test(lines[i]) &&
       !lines[i].match(/^\s*(?:[-*+]|\d+\.)\s+/)
     ) {
       paraLines.push(lines[i]);

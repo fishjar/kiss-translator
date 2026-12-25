@@ -409,6 +409,40 @@ describe("Markdown file translation", () => {
     expect(result.translatedHtml).toContain("译:Alice");
   });
 
+  test.each([
+    ["a tear-off line", `${"- ".repeat(28)}cut here`, ["list_item"]],
+    ["blanks to fill in", `Name:\n${"_ ".repeat(28)}(print)`, ["paragraph"]],
+    [
+      "an Org mode table",
+      `| Name | Age |\n|${"-".repeat(28)}+-----|\n| Alice | 20 |`,
+      ["paragraph"],
+    ],
+    ["a dashed table row", `| a |\n| ${"-".repeat(28)} none |`, ["paragraph"]],
+  ])("splits markdown with %s without freezing", (_name, md, types) => {
+    const start = performance.now();
+    const blocks = splitMarkdownBlocks(md);
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(blocks.map((b) => b.type)).toEqual(types);
+  });
+
+  test.each(["---", "***", "_ _ _", " - - - ", "*  *  *  *"])(
+    "keeps %j as a horizontal rule",
+    (line) => {
+      expect(splitMarkdownBlocks(line)[0].type).toBe("hr");
+    }
+  );
+
+  test.each([
+    "| --- | :---: |",
+    "--- | ---",
+    " |:--|--:| ",
+    "|---|",
+    "| - | - |",
+  ])("keeps %j as a table delimiter row", (delimiter) => {
+    const blocks = splitMarkdownBlocks(`| a | b |\n${delimiter}\n| 1 | 2 |`);
+    expect(blocks.map((b) => b.type)).toEqual(["table"]);
+  });
+
   test("markdown translation abort signal cancels gracefully", async () => {
     const abort = new AbortController();
     apiTranslate.mockImplementation(async () => ({ trText: "ok" }));
