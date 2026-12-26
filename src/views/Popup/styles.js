@@ -212,6 +212,24 @@ button:active > .kt-popup-switch > span,
 button:active > .kt-popup-switch::after { width: 28px; height: 28px; }
 button:active > .kt-popup-switch[data-checked="true"] > span,
 button:active > .kt-popup-switch[data-checked="true"]::after { left: 21px; }
+/* forced-colors 域 UA 把轨道与滑块背景统一改写为同一底色：滑块消失、开关态
+   不可分辨。此处退出强制改写并只用系统色重绘（仍跟随用户高对比配色）：
+   关态 ButtonText 滑块，开态 Highlight 轨道 + HighlightText 滑块，禁用态
+   GrayText，与按钮文字的强制色同源。 */
+@media (forced-colors: active) {
+  .kt-popup-switch { forced-color-adjust: none; border-color: ButtonText; background: ButtonFace; }
+  .kt-popup-switch > span,
+  .kt-popup-switch::after { background: ButtonText; }
+  .kt-popup-switch[data-checked="true"] { border-color: Highlight; background: Highlight; }
+  .kt-popup-switch[data-checked="true"] > span,
+  .kt-popup-switch[data-checked="true"]::after { background: HighlightText; }
+  button:disabled > .kt-popup-switch { border-color: GrayText; }
+  button:disabled > .kt-popup-switch > span,
+  button:disabled > .kt-popup-switch::after { background: GrayText; }
+  button:disabled > .kt-popup-switch[data-checked="true"] { background: GrayText; }
+  button:disabled > .kt-popup-switch[data-checked="true"] > span,
+  button:disabled > .kt-popup-switch[data-checked="true"]::after { background: ButtonFace; }
+}
 .kt-popup-rule-actions { grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
 .kt-popup-rule-actions--touch { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .kt-popup-rule-actions--touch > button { padding: 0 6px; gap: 3px; font-size: 12px; }

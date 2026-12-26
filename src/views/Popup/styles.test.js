@@ -347,6 +347,64 @@ describe("popup menus", () => {
   });
 });
 
+describe("option row switches in forced-colors mode", () => {
+  function getForcedColorRuleBodies(selector) {
+    return getCssAtRuleBodies(POPUP_STYLES, "@media (forced-colors: active)")
+      .flatMap((body) => parseTopLevelRules(body))
+      .filter((rule) => rule.members.includes(selector))
+      .map((rule) => rule.body);
+  }
+
+  test("repaints track and thumb with system colors per state", () => {
+    // forced-colors 域 UA 把轨道与滑块背景改写为同一底色：须退出强制改写，
+    // 以系统色区分关/开/禁用三态，滑块（::after 与 > span 两种形态）均覆盖。
+    const track = getForcedColorRuleBodies(".kt-popup-switch")[0];
+    expect(track).toContain("forced-color-adjust: none");
+    expect(track).toContain("border-color: ButtonText");
+    expect(track).toContain("background: ButtonFace");
+    for (const thumb of [
+      ".kt-popup-switch::after",
+      ".kt-popup-switch > span",
+    ]) {
+      expect(getForcedColorRuleBodies(thumb)[0]).toContain(
+        "background: ButtonText"
+      );
+    }
+
+    const checkedTrack = getForcedColorRuleBodies(
+      '.kt-popup-switch[data-checked="true"]'
+    )[0];
+    expect(checkedTrack).toContain("border-color: Highlight");
+    expect(checkedTrack).toContain("background: Highlight");
+    expect(
+      getForcedColorRuleBodies(
+        '.kt-popup-switch[data-checked="true"]::after'
+      )[0]
+    ).toContain("background: HighlightText");
+
+    expect(
+      getForcedColorRuleBodies("button:disabled > .kt-popup-switch")[0]
+    ).toContain("border-color: GrayText");
+    expect(
+      getForcedColorRuleBodies("button:disabled > .kt-popup-switch::after")[0]
+    ).toContain("background: GrayText");
+    expect(
+      getForcedColorRuleBodies(
+        'button:disabled > .kt-popup-switch[data-checked="true"]'
+      )[0]
+    ).toContain("background: GrayText");
+  });
+
+  test("orders the forced-colors switch block after the default switch rules", () => {
+    // 媒体查询不增加特异度：兜底块须晚于默认开关规则，才能靠源码序生效。
+    expect(POPUP_STYLES.indexOf("forced-color-adjust: none")).toBeGreaterThan(
+      POPUP_STYLES.indexOf(
+        'button:active > .kt-popup-switch[data-checked="true"]::after'
+      )
+    );
+  });
+});
+
 describe("segmented track tokens", () => {
   test("tracks drop to sf0 and the selected segment carries secc/onsecc", () => {
     expect(getRuleBodies(".kt-popup-services-block")[0]).toContain(
@@ -384,7 +442,9 @@ describe("persistent global feature segments", () => {
       )
     ).toBe(true);
     expect(
-      POPUP_STYLES.indexOf("@media (forced-colors: active)")
+      POPUP_STYLES.indexOf(
+        ".kt-popup-global-feature:focus-visible { outline: 3px solid;"
+      )
     ).toBeGreaterThan(
       POPUP_STYLES.indexOf(".kt-popup-global-feature:focus-visible")
     );
