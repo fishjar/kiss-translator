@@ -135,9 +135,9 @@ export function maskInlineElements(text) {
     }
   );
 
-  // 4. 保护链接 [text](url) 中的 url 部分（排除图片）
+  // 4. 保护链接 [text](url) 中的 url 部分（排除图片，但链接文本可以是图片，如徽章）
   current = current.replace(
-    /(^|[^!])\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
+    /(^|[^!])\[((?:!\[[^\]]*\]\([^)\n]*\)|(?!!\[)[^\]])+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
     (match, lead, linkText, url, title) => {
       const key = `__KTURL_${masks.length}__`;
       masks.push({ key, original: url });
@@ -163,8 +163,15 @@ export function maskInlineElements(text) {
  */
 export function unmaskInlineElements(text, masks = []) {
   if (!text || !masks.length) return text || "";
-  let result = text;
-  for (const { key, original } of masks) {
+  // 翻译服务可能把地址两侧的括号改成全角，或在图片的 ! 与 [ 之间插入空格，使链接和图片失效
+  let result = text
+    .replace(
+      /\]\s*[(（]\s*(__\s*KT(?:IMG)?URL_\d+\s*__)([^()（）\n]*)[)）]/gi,
+      "]($1$2)"
+    )
+    .replace(/[!！]\s*\[(?=[^[\]\n]*\]\(__\s*KTIMGURL_)/gi, "![");
+  // 后生成的占位符原文中可能包含先生成的占位符，需按逆序还原
+  for (const { key, original } of [...masks].reverse()) {
     const cleanKey = key.replace(/^__/, "").replace(/__$/, "");
     const reg = new RegExp(`__\\s*${cleanKey}\\s*__`, "gi");
     // 使用函数替换，避免 original 中的 $$、$& 等被解析为替换模式
