@@ -6,7 +6,8 @@ import { getVisibleServices } from "./services";
 import { tryClearCaches } from "../../libs/cache";
 import { saveRule } from "../../libs/rules";
 import { isCurrentPopupDocument } from "../../libs/popupDocument";
-import { getRulesWithDefault } from "../../libs/storage";
+import { getRulesWithDefault, getDisabledSubRules } from "../../libs/storage";
+import { loadOrFetchSubRules } from "../../libs/subRules";
 import * as focusModality from "../../hooks/focusModality";
 import {
   MSG_AREA_SELECT_TRANSLATE,
@@ -104,9 +105,15 @@ jest.mock("../../libs/log", () =>
     }))()
   )
 );
-jest.mock("../../libs/rules", () => ({ saveRule: jest.fn() }));
+jest.mock("../../libs/rules", () => ({
+  ...jest.requireActual("../../libs/rules"),
+  saveRule: jest.fn(),
+}));
+jest.mock("../../libs/subRules", () => ({ loadOrFetchSubRules: jest.fn() }));
+jest.mock("../../libs/sync", () => ({ trySyncRules: jest.fn() }));
 jest.mock("../../libs/storage", () => ({
   getRulesWithDefault: jest.fn(async () => []),
+  getDisabledSubRules: jest.fn(),
 }));
 jest.mock("../../libs/popupDocument", () => ({
   isCurrentPopupDocument: jest.fn(async () => true),
@@ -270,6 +277,8 @@ describe("PopupCont capability parity", () => {
     saveRule.mockResolvedValue({ changed: true });
     getRulesWithDefault.mockReset();
     getRulesWithDefault.mockResolvedValue([]);
+    getDisabledSubRules.mockResolvedValue([]);
+    loadOrFetchSubRules.mockResolvedValue([]);
     mockCss.mockClear();
   });
 
@@ -1001,6 +1010,7 @@ describe("PopupCont capability parity", () => {
         "scan_all_nodes",
         "richtext_alt",
         "plain_text_translate",
+        "popup_site_auto",
       ]);
       expect(
         view.container.querySelector(".kt-popup-editor-button")
@@ -2082,6 +2092,158 @@ describe("PopupCont capability parity", () => {
       }
     }
   );
+
+  test("turning on site translation also starts this page", async () => {
+    mockSendTabMsg.mockResolvedValueOnce({ rule: { transOpen: "true" } });
+    const view = renderPopupCont({ rule: { transOpen: "false" } });
+    try {
+      await flushEffects();
+      await act(async () =>
+        view.container.querySelector(".kt-popup-site-auto").click()
+      );
+      expect(mockSendTabMsg).toHaveBeenCalledWith(MSG_TRANS_TOGGLE, {
+        enabled: true,
+      });
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  test("keeps an already translated page and restores it when site translation is disabled", async () => {
+    mockSendTabMsg.mockResolvedValueOnce({ rule: { transOpen: "false" } });
+    getRulesWithDefault.mockResolvedValue([
+      { pattern: "example.com", transOpen: "false" },
+    ]);
+    const view = renderPopupCont({ rule: { transOpen: "true" } });
+    try {
+      await flushEffects();
+      const toggle = view.container.querySelector(".kt-popup-site-auto");
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      await act(async () => toggle.click());
+      expect(mockSendTabMsg).not.toHaveBeenCalledWith(
+        MSG_TRANS_TOGGLE,
+        expect.anything()
+      );
+      expect(saveRule).toHaveBeenCalledWith({
+        pattern: "hostname:example.com",
+        siteAutoTranslate: true,
+      });
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      await act(async () => toggle.click());
+      expect(mockSendTabMsg).toHaveBeenCalledWith(MSG_TRANS_TOGGLE, {
+        enabled: false,
+      });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  test("shows wildcard startup state for the actual URL, not the live translation", async () => {
+    mockGetCurTab.mockResolvedValue({ url: "https://www.example.com/page" });
+    getRulesWithDefault.mockResolvedValue([
+      { pattern: "*.example.com", transOpen: "true", selector: "article" },
+      { pattern: "*", transOpen: "false" },
+    ]);
+    const view = renderPopupCont({ rule: { transOpen: "false" } });
+    try {
+      await flushEffects();
+      const toggle = view.container.querySelector(".kt-popup-site-auto");
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      await act(async () => toggle.click());
+      expect(saveRule).toHaveBeenCalledWith({
+        pattern: "hostname:www.example.com",
+        siteAutoTranslate: false,
+      });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      // Changing the save scope must not change the current page's startup state.
+      await selectScope(view.container, "*.example.com");
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  test("shows subscription startup state even when the current page is untranslated", async () => {
+    mockGetCurTab.mockResolvedValue({ url: "https://www.example.com/page" });
+    getRulesWithDefault.mockResolvedValue([
+      { pattern: "*", transOpen: "false" },
+    ]);
+    loadOrFetchSubRules.mockResolvedValue([
+      { pattern: "*.example.com", transOpen: "true" },
+    ]);
+    mockContextSetting = {
+      ...mockContextSetting,
+      injectRules: true,
+      subrulesList: [
+        { url: "https://rules.example/main.json", selected: true },
+      ],
+    };
+    const view = renderPopupCont({ rule: { transOpen: "false" } });
+    try {
+      await flushEffects();
+      const toggle = view.container.querySelector(".kt-popup-site-auto");
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      expect(toggle.disabled).toBe(false);
+      expect(loadOrFetchSubRules).toHaveBeenCalledWith(
+        "https://rules.example/main.json"
+      );
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  test("disables the startup switch until a reopened popup refreshes persisted rules", async () => {
+    getRulesWithDefault.mockResolvedValue([
+      { pattern: "*", transOpen: "false" },
+    ]);
+    const view = renderPopupCont();
+    try {
+      await flushEffects();
+      const toggle = view.container.querySelector(".kt-popup-site-auto");
+      expect(toggle.disabled).toBe(false);
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      view.rerender({ isVisible: false });
+      let completeRead;
+      getRulesWithDefault.mockReturnValueOnce(
+        new Promise((resolve) => {
+          completeRead = resolve;
+        })
+      );
+      view.rerender({ isVisible: true });
+      await flushEffects();
+      expect(toggle.disabled).toBe(true);
+      await act(async () => toggle.click());
+      expect(saveRule).not.toHaveBeenCalled();
+      await act(async () =>
+        completeRead([{ pattern: "*", transOpen: "true" }])
+      );
+      expect(toggle.disabled).toBe(false);
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  test("marks a completed style save as saved when the stored rule uses a wildcard", async () => {
+    mockGetCurTab.mockResolvedValue({ url: "https://www.example.com/page" });
+    const broad = { pattern: "*.example.com", transOpen: "true" };
+    getRulesWithDefault.mockResolvedValue([broad, { pattern: "*" }]);
+    saveRule.mockResolvedValue({
+      value: [broad, { pattern: "*" }],
+      changed: true,
+    });
+    const view = renderPopupCont();
+    try {
+      await flushEffects();
+      const action = view.container.querySelector(".kt-popup-save-button");
+      await act(async () => action.click());
+      expect(action.textContent).toContain("popup_saved");
+      expect(action.disabled).toBe(true);
+    } finally {
+      view.cleanup();
+    }
+  });
 
   test("recognizes an existing rule for the initially selected site", async () => {
     getRulesWithDefault.mockResolvedValue([

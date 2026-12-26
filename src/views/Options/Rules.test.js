@@ -1336,6 +1336,35 @@ describe("Options Rules personal tab", () => {
     view.unmount();
   });
 
+  test("lists independent startup exceptions and can restore inheritance without deleting a rule", async () => {
+    const removeOverride = jest.fn();
+    useRules.mockReturnValue({
+      list: [
+        { pattern: "example.com", enabled: true },
+        {
+          pattern: "*",
+          selector: "p",
+          siteAutoTranslateOverrides: [
+            { pattern: "hostname:example.com", transOpen: "false" },
+          ],
+        },
+      ],
+      put: mockPutRule,
+      removeSiteAutoTranslateOverride: removeOverride,
+    });
+    const view = renderRules();
+    await openPersonalTab(view);
+    const group = view.container.querySelector(
+      '[aria-label="site_auto_exceptions"]'
+    );
+    expect(group.textContent).toContain("example.com");
+    expect(group.textContent).toContain("default_disabled");
+    await act(async () => group.querySelector("button").click());
+    expect(removeOverride).toHaveBeenCalledWith("hostname:example.com");
+    expect(mockPutRule).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
   test("prevents duplicate rule sharing while the upload is pending", async () => {
     let resolveShare;
     getSyncWithDefault.mockResolvedValue({
@@ -1350,6 +1379,13 @@ describe("Options Rules personal tab", () => {
       })
     );
     const openWindow = jest.spyOn(window, "open").mockImplementation(() => {});
+    const global = {
+      pattern: "*",
+      siteAutoTranslateOverrides: [
+        { pattern: "hostname:private.example", transOpen: "true" },
+      ],
+    };
+    useRules.mockReturnValue({ list: [global], put: mockPutRule });
     const view = renderRules();
     await openPersonalTab(view);
     const shareButton = Array.from(
@@ -1365,6 +1401,10 @@ describe("Options Rules personal tab", () => {
     expect(shareButton.getAttribute("aria-busy")).toBe("true");
     shareButton.click();
     expect(syncShareRules).toHaveBeenCalledTimes(1);
+    expect(syncShareRules.mock.calls[0][0].rules).not.toContainEqual(
+      expect.objectContaining({ siteAutoTranslateOverrides: expect.anything() })
+    );
+    expect(global.siteAutoTranslateOverrides).toHaveLength(1);
 
     await act(async () => {
       resolveShare("https://share.example/rules");

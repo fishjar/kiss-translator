@@ -10,6 +10,8 @@ import { getRulesWithDefault, saveEdit, getDisabledSubRules } from "./storage";
 import { trySyncRules } from "./sync";
 import { logger } from "./log";
 import { splitSelectorList } from "./selectorList";
+import { normalizeSiteAutoTranslateOverrides } from "./ruleValidation";
+import { getDomainOptions } from "./url";
 
 export { checkRules } from "./ruleValidation";
 
@@ -101,6 +103,32 @@ export const hostnamePattern = (href) => {
     throw new Error("unsupported-page");
   }
   return `hostname:${url.hostname}`;
+};
+
+// 弹窗生成的是站点范围，而非任意 URL 模糊匹配规则。只检查主机/端口，
+// 防止另一个站点的路径或查询字符串包含域名时也自动翻译。
+const matchesSiteAutoTranslatePattern = (href, pattern) => {
+  if (pattern.startsWith("hostname:")) return matchesRulePattern(href, pattern);
+  try {
+    const url = new URL(href);
+    if (url.protocol === "file:")
+      return getDomainOptions(href).includes(pattern);
+    if (!["http:", "https:"].includes(url.protocol)) return false;
+    const scope = pattern.toLowerCase();
+    const wildcard = /^((?:\*\.)+)([^*:/]+)$/.exec(scope);
+    if (wildcard) {
+      const [, prefix, domain] = wildcard;
+      const minDepth = prefix.length / 2;
+      if (url.hostname === domain) return minDepth === 1;
+      if (!url.hostname.endsWith(`.${domain}`)) return false;
+      return (
+        url.hostname.split(".").length - domain.split(".").length >= minDepth
+      );
+    }
+    return [url.hostname, url.host, `${url.hostname}:*`].includes(scope);
+  } catch {
+    return false;
+  }
 };
 
 export const findMatchingRule = (rules, href) => {
@@ -222,10 +250,17 @@ export const deriveRuleContext = (
   sitePattern
 ) => {
   // Derive inheritance from one caller-owned storage snapshot.
-  const globalRule = {
+  const storedGlobal = {
     ...GLOBLA_RULE,
     ...(personalRules.find((r) => r.pattern === GLOBAL_KEY) || {}),
   };
+  const { siteAutoTranslateOverrides, ...globalRule } = storedGlobal;
+  const startupOverride = normalizeSiteAutoTranslateOverrides(
+    siteAutoTranslateOverrides
+  ).find(({ pattern }) => matchesSiteAutoTranslatePattern(href, pattern));
+  // 例外只覆盖启动状态；其余字段仍由原个人规则、订阅规则和全局规则决定。
+  const applyStartupOverride = (rule) =>
+    startupOverride ? { ...rule, transOpen: startupOverride.transOpen } : rule;
   // Find the active personal rule, excluding the global rule.
   // The visual editor can keep editing a renamed rule even when its new
   // pattern no longer matches the page used to select elements.
@@ -257,7 +292,9 @@ export const deriveRuleContext = (
 
   // Apply global, subscribed and personal rules in increasing priority.
   const inherited = mergeRules(globalRule, matchedSubRule);
-  const finalRule = mergeRules(inherited, matchedPersonalRule);
+  const finalRule = applyStartupOverride(
+    mergeRules(inherited, matchedPersonalRule)
+  );
   finalRule.terminologySources = [
     matchedPersonalRule,
     matchedSubRule,
@@ -272,11 +309,11 @@ export const deriveRuleContext = (
     // Restore the page rule after previewing an off-page rule.
     pageEffective:
       matchedPersonalRule !== activePersonalRule
-        ? mergeRules(inherited, activePersonalRule)
+        ? applyStartupOverride(mergeRules(inherited, activePersonalRule))
         : null,
     personal: matchedPersonalRule || null,
     subscription: matchedSubRule,
-    global: globalRule,
+    global: storedGlobal,
     site: matchedPersonalRule || null,
   };
 };
@@ -284,9 +321,10 @@ export const deriveRuleContext = (
 export const resolveRuleContext = async (
   href,
   { injectRules, subrulesList = [] } = {},
-  sitePattern
+  sitePattern,
+  personalRules = undefined
 ) => {
-  const personalRules = await getRulesWithDefault();
+  personalRules ??= await getRulesWithDefault();
   let subRules = [];
   let disabledPatterns = [];
   if (injectRules) {
@@ -315,8 +353,40 @@ export const resolveRuleContext = async (
 export const matchRule = async (href, setting) =>
   (await resolveRuleContext(href, setting)).effective;
 
+// 将启动例外保存在同一个规则存储快照中，按最近一次设置匹配。
+// 不插入或移动正常的个人规则，因此不会改变首条匹配规则的优先级。
+export const applySiteAutoTranslate = (
+  rules,
+  { pattern, siteAutoTranslate }
+) => {
+  if (
+    typeof pattern !== "string" ||
+    !pattern.trim() ||
+    pattern.trim() === GLOBAL_KEY ||
+    typeof siteAutoTranslate !== "boolean"
+  )
+    throw new Error("Invalid site");
+  pattern = pattern.trim();
+  const storedGlobal = rules.find((rule) => rule.pattern === GLOBAL_KEY);
+  const overrides = normalizeSiteAutoTranslateOverrides(
+    storedGlobal?.siteAutoTranslateOverrides
+  );
+  const globalRule = {
+    ...(storedGlobal || GLOBLA_RULE),
+    siteAutoTranslateOverrides: [
+      { pattern, transOpen: String(siteAutoTranslate) },
+      ...overrides.filter((entry) => entry.pattern !== pattern),
+    ],
+  };
+  return storedGlobal
+    ? rules.map((rule) => (rule === storedGlobal ? globalRule : rule))
+    : [...rules, globalRule];
+};
+
 /** Apply a popup edit without mutating either the request or stored rules. */
 const applySavedRule = (rules, curRule) => {
+  if (typeof curRule.siteAutoTranslate === "boolean")
+    return applySiteAutoTranslate(rules, curRule);
   const index = rules.findIndex(
     (item) =>
       item.pattern !== GLOBAL_KEY &&
@@ -366,11 +436,17 @@ const applySavedRule = (rules, curRule) => {
         : mergedRule[key];
   });
 
+  // 临时翻译当前页或保存样式不应覆盖已设置的站点启动方式。
+  if (curRule.preserveSiteAuto)
+    newRule.transOpen = rule?.transOpen ?? GLOBAL_KEY;
   return [newRule, ...remaining];
 };
 
 /** Persist the edit and its metadata before starting synchronization. */
 export const saveRule = async (curRule) => {
-  await saveEdit(STOKEY_RULES, (rules) => applySavedRule(rules, curRule));
+  const result = await saveEdit(STOKEY_RULES, (rules) =>
+    applySavedRule(rules, curRule)
+  );
   trySyncRules();
+  return result;
 };

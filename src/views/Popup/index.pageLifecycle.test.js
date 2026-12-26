@@ -112,6 +112,7 @@ jest.mock("../../libs/log", () =>
 );
 jest.mock("../../libs/rules", () => ({
   saveRule: (...args) => mockSaveRule(...args),
+  resolveRuleContext: async () => ({ effective: { transOpen: "false" } }),
 }));
 jest.mock("../../libs/cache", () => ({
   tryClearCaches: jest.fn(async () => true),

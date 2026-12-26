@@ -198,6 +198,7 @@ export const POPUP_STYLES = String.raw`
 .kt-popup-display-mode button { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; border: 0; border-radius: 9px; background: transparent; color: var(--kt-onv); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color .2s; }
 .kt-popup-display-mode button[aria-checked="true"] { color: var(--kt-onsecc); }
 .kt-popup-option-row { min-width: 0; height: 36px; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 10px 0 12px; border: 0; border-radius: 12px; background: var(--kt-sf2); color: var(--kt-on); font-size: 12px; font-weight: 500; text-align: left; cursor: pointer; }
+.kt-popup-site-auto { grid-column: 1 / -1; }
 .kt-popup-option-row:hover { background: var(--kt-sf3); }
 .kt-popup-option-row > span:first-child { min-width: 0; display: flex; align-items: center; gap: 5px; }
 .kt-popup-option-row > span:first-child > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
