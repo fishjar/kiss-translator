@@ -4244,7 +4244,7 @@ export class Translator {
           placeholderConfig,
           selectedApi.apiType
         );
-        inner.innerHTML = trustedTypesHelper.createHTML(
+        inner.innerHTML = trustedTypesHelper.createHTMLWithMathJax(
           `${leadingSpace}${html}${trailingSpace}`
         );
         if (sourceLinks.length) {
@@ -4968,6 +4968,15 @@ overflow-wrap: anywhere !important;`;
               `${Translator.KISS_IGNORE_SELECTOR}, ${NON_CONTENT_SELECTOR}`
             )
             .forEach((child) => child.remove());
+          // SVG 公式的字形引用 <use> 会被清洗，译文里只能看到读屏用的 MathML 副本。
+          // 拆掉副本的外壳，否则 MathJax 样式会把它隐藏，公式就变成空白。
+          serializedNode
+            .querySelectorAll("mjx-assistive-mml")
+            .forEach((copy) => {
+              if (!copy.closest('mjx-container[jax="CHTML"]')) {
+                copy.replaceWith(...copy.childNodes);
+              }
+            });
           if (!preserveFavoriteHighlights) {
             serializedNode
               .querySelectorAll(`.${Translator.KISS_CLASS.highlight}`)

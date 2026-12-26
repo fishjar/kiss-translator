@@ -132,6 +132,20 @@ describe("trustedTypesHelper", () => {
     expect(trustedTypesHelper.isEnabled()).toBe(false);
   });
 
+  test("keeps only MathJax elements and their layout attributes", () => {
+    const { trustedTypesHelper } = require("./trustedTypes");
+    const formula =
+      '<mjx-container class="MathJax" jax="CHTML"><mjx-mo space="4"><mjx-c class="mjx-c3D">=</mjx-c></mjx-mo><mjx-multiscripts script-align="right"></mjx-multiscripts></mjx-container>';
+
+    expect(trustedTypesHelper.createHTMLWithMathJax(formula)).toBe(formula);
+    expect(
+      trustedTypesHelper.createHTMLWithMathJax(
+        '<mjx-mo onclick="alert(1)" href="javascript:alert(1)">=</mjx-mo><x-widget size="1">text</x-widget><script>alert(1)</script>'
+      )
+    ).toBe("<mjx-mo>=</mjx-mo>text");
+    expect(trustedTypesHelper.createHTML(formula)).toBe("=");
+  });
+
   test("treats allow-duplicates CSP rejection as unavailable policy", () => {
     const createPolicy = jest.fn(() => {
       throw new Error(

@@ -4331,6 +4331,40 @@ describe("Translator rule styles", () => {
       }
     );
 
+    test("keeps the structure of MathJax CHTML formulas in the translation", async () => {
+      const formula =
+        '<mjx-container class="MathJax" jax="CHTML" style="font-size: 122.8%;"><mjx-math data-latex="a \\ne 0"><mjx-mi><mjx-c class="mjx-c1D44E">𝑎</mjx-c></mjx-mi><mjx-break size="4"></mjx-break><mjx-mo space="4"><mjx-c class="mjx-c2260">≠</mjx-c></mjx-mo></mjx-math><mjx-assistive-mml><span>MathML copy</span></mjx-assistive-mml></mjx-container>';
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text.replace("Suppose", "假设"),
+        isSame: false,
+      }));
+      document.body.innerHTML = `<main id="root"><p id="target">Suppose that ${formula} holds here.</p></main>`;
+      createTranslator({ keepSelector: DEFAULT_KEEP_SELECTOR });
+      await flushAsync();
+
+      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      expect(inner.textContent).toContain("假设");
+      expect(inner.querySelector("mjx-container").outerHTML).toBe(formula);
+    });
+
+    test("keeps the MathML copy visible for MathJax SVG formulas", async () => {
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text.replace("Suppose", "假设"),
+        isSame: false,
+      }));
+      document.body.innerHTML =
+        '<main id="root"><p id="target">Suppose that <mjx-container class="MathJax" jax="SVG"><svg><use href="#glyph"></use></svg><mjx-assistive-mml><span>MathML copy</span></mjx-assistive-mml></mjx-container> holds here.</p></main>';
+      createTranslator({ keepSelector: DEFAULT_KEEP_SELECTOR });
+      await flushAsync();
+
+      const inner = document.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      expect(inner.textContent).toContain("MathML copy");
+      expect(inner.querySelector("mjx-assistive-mml")).toBeNull();
+      expect(
+        document.querySelector("#target mjx-assistive-mml")
+      ).not.toBeNull();
+    });
+
     test("rechecks formula display after a temporary rendering state", async () => {
       document.body.innerHTML =
         '<main id="root"><p>Before the formula <span class="MathJax" style="display:none">x+y</span> and after it.</p></main>';
