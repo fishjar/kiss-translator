@@ -549,6 +549,48 @@ describe("FileTranslatePage (M2 UI)", () => {
       }
     );
 
+    test("manual text requires nonblank input and imports the original as TXT", async () => {
+      const lib = require("../../libs/fileTranslate");
+      lib.translateTxt
+        .mockReset()
+        .mockResolvedValue({ text: "translated", comparisons: [] });
+      await act(async () => root.render(<FileTranslatePage />));
+      await act(async () => button("粘贴文件或文本").click());
+      const dialog = document.querySelector('[role="dialog"]');
+      const area = dialog.querySelector("textarea");
+      const importButton = [...dialog.querySelectorAll("button")].find(
+        (item) => item.textContent === "导入文本"
+      );
+      const setValue = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value"
+      ).set;
+      const typeText = (value) =>
+        act(async () => {
+          setValue.call(area, value);
+          area.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+
+      expect(importButton.disabled).toBe(true);
+      await typeText("  \n\t");
+      expect(importButton.disabled).toBe(true);
+      const text = "  hello\nworld  ";
+      await typeText(text);
+      expect(importButton.disabled).toBe(false);
+      await act(async () => {
+        importButton.click();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(container.textContent).toContain("输入文本.txt");
+      expect(
+        container.querySelector('[aria-label="文本格式"][role="combobox"]')
+          .textContent
+      ).toBe("TXT");
+      expect(lib.translateTxt).not.toHaveBeenCalled();
+      await act(async () => button("一键翻译").click());
+      expect(lib.translateTxt.mock.calls[0][0]).toBe(text);
+    });
+
     test("invalid and empty paste keep the current document and results", async () => {
       const lib = require("../../libs/fileTranslate");
       lib.translateTxt
