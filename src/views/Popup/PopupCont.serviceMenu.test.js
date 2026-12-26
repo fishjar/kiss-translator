@@ -57,7 +57,10 @@ jest.mock("../../libs/log", () =>
     }))()
   )
 );
-jest.mock("../../libs/rules", () => ({ saveRule: jest.fn() }));
+jest.mock("../../libs/rules", () => ({
+  saveRule: jest.fn(),
+  resolveRuleContext: async () => ({ effective: { transOpen: "false" } }),
+}));
 jest.mock("../../libs/storage", () => ({
   getRulesWithDefault: jest.fn(async () => []),
 }));

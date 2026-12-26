@@ -46,7 +46,11 @@ import {
   OPT_LANGS_FROM_REVERSED as OPT_LANGS_FROM,
   OPT_LANGS_TO_REVERSED as OPT_LANGS_TO,
 } from "../../config";
-import { saveRule } from "../../libs/rules";
+import {
+  applySiteAutoTranslate,
+  resolveRuleContext,
+  saveRule,
+} from "../../libs/rules";
 import { getRulesWithDefault } from "../../libs/storage";
 import { logger } from "../../libs/log";
 import { getDomainOptions } from "../../libs/url";
@@ -164,6 +168,7 @@ export default function PopupCont({
   const [baselineRule, setBaselineRule] = useState(() => ({ ...rule }));
   const [savedRules, setSavedRules] = useState(null);
   const [siteStatus, setSiteStatus] = useState("idle");
+  const [startupState, setStartupState] = useState(null);
   const [openMenu, setOpenMenu] = useState(null);
   const [saveStatus, setSaveStatus] = useState("idle");
   const [editorOpening, setEditorOpening] = useState(false);
@@ -179,6 +184,7 @@ export default function PopupCont({
   const timersRef = useRef(new Map());
   const translationTogglePendingRef = useRef(false);
   const savePendingRef = useRef(false);
+  const rulesWriteVersionRef = useRef(0);
   const blacklistPendingRef = useRef(false);
   const editorPendingRef = useRef(false);
   const ruleUpdatePendingRef = useRef(0);
@@ -227,14 +233,17 @@ export default function PopupCont({
   }, [isVisible, targetTab?.id, documentInfo?.token]);
 
   useEffect(() => {
+    if (!isVisible) return;
     let active = true;
+    const version = rulesWriteVersionRef.current;
+    // 刷新期间不要用上一次打开弹窗时的规则执行新的开关操作。
+    setSavedRules(null);
+    setStartupState(null);
     getRulesWithDefault()
       .then((rules) => {
-        if (active)
-          setSavedRules((previous) => [
-            ...(previous || []),
-            ...rules.filter((item) => item.enabled !== false),
-          ]);
+        // 打开弹窗重新读取规则，但不能让旧快照覆盖已完成的保存。
+        if (active && version === rulesWriteVersionRef.current)
+          setSavedRules(rules);
       })
       .catch((error) =>
         logger.child("popup").warn("read saved popup rules", error)
@@ -242,7 +251,7 @@ export default function PopupCont({
     return () => {
       active = false;
     };
-  }, []);
+  }, [isVisible, targetTabUrl]);
 
   const blacklistValue = contextSetting?.blacklist ?? setting?.blacklist ?? "";
   const isInCurrentBlacklist = useMemo(
@@ -630,26 +639,59 @@ export default function PopupCont({
       ? "hostname:" + selectedDomain
       : selectedDomain;
   const savedSite = savedRules?.find(
-    (item) => item.pattern === sitePattern || item.pattern === selectedDomain
+    (item) =>
+      item.enabled !== false &&
+      (item.pattern === sitePattern || item.pattern === selectedDomain)
   );
-  const globalOpen = savedRules?.find(
-    (item) => item.pattern === "*"
-  )?.transOpen;
-  const siteAuto = enabledValue(
-    !savedSite?.transOpen || savedSite.transOpen === "*"
-      ? globalOpen
-      : savedSite.transOpen
-  );
+  // 使用页面实际 URL 解析持久化启动状态；下拉框只决定保存范围。
+  const injectRules = contextSetting?.injectRules ?? setting?.injectRules;
+  const subrulesList = contextSetting?.subrulesList ?? setting?.subrulesList;
+  useEffect(() => {
+    if (!currentHref || !savedRules || !isVisible) return;
+    let active = true;
+    resolveRuleContext(
+      currentHref,
+      { injectRules, subrulesList },
+      undefined,
+      savedRules
+    )
+      .then(({ effective }) => {
+        if (active)
+          setStartupState({
+            href: currentHref,
+            rules: savedRules,
+            injectRules,
+            subrulesList,
+            enabled: enabledValue(effective.transOpen),
+          });
+      })
+      .catch((error) => {
+        if (active) {
+          setStartupState(null);
+          logger.child("popup").warn("read site startup state", error);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentHref, savedRules, injectRules, subrulesList, isVisible]);
+  const siteAutoReady =
+    startupState?.href === currentHref &&
+    startupState.rules === savedRules &&
+    startupState.injectRules === injectRules &&
+    startupState.subrulesList === subrulesList;
+  const siteAuto = siteAutoReady && startupState.enabled;
   const toggleSiteAuto = async () => {
     if (
       !sitePattern ||
+      !siteAutoReady ||
       savePendingRef.current ||
       translationTogglePendingRef.current
     )
       return;
     savePendingRef.current = true;
     setSiteStatus("saving");
-    const pattern = savedSite?.pattern || sitePattern;
+    const pattern = sitePattern;
     const request = { pattern, siteAutoTranslate: !siteAuto };
     try {
       const result =
@@ -658,10 +700,12 @@ export default function PopupCont({
           : await saveRule(request);
       if (result?.error) throw new Error(result.error);
       if (!activeRef.current) return;
-      setSavedRules((previous) => [
-        { pattern, transOpen: String(!siteAuto) },
-        ...previous.filter((item) => item.pattern !== pattern),
-      ]);
+      rulesWriteVersionRef.current += 1;
+      setSavedRules((previous) =>
+        Array.isArray(result?.value)
+          ? result.value
+          : applySiteAutoTranslate(previous || [], request)
+      );
       // 使用明确的目标状态，避免已手动翻译时再次点击反而恢复原文。
       if (
         enabledValue(ruleRef.current?.transOpen) !== request.siteAutoTranslate
@@ -700,7 +744,12 @@ export default function PopupCont({
       if (response?.error) throw new Error(response.error);
       if (!activeRef.current) return;
       setBaselineRule(savedRule);
-      setSavedRules((previous) => [...(previous || []), savedRule]);
+      rulesWriteVersionRef.current += 1;
+      setSavedRules((previous) =>
+        Array.isArray(response?.value)
+          ? response.value
+          : [...(previous || []), savedRule]
+      );
       setSaveStatus("saved");
     } catch (error) {
       logger.child("popup").error("save popup rule", error);
@@ -819,7 +868,7 @@ export default function PopupCont({
   );
   const isDirty = (name) => dirtyFields.includes(name);
   const hasSavedRule = Boolean(savedSite);
-  const saved = hasSavedRule && !dirtyFields.length;
+  const saved = (hasSavedRule || saveStatus === "saved") && !dirtyFields.length;
   const blockedControls = isInCurrentBlacklist || !canTranslatePage;
   const fieldLabels = {
     fromLang: i18n("from_lang"),
@@ -1192,7 +1241,7 @@ export default function PopupCont({
             blockedControls ||
             translationTogglePending ||
             (!siteAuto && translationUnavailable) ||
-            !savedRules ||
+            !siteAutoReady ||
             !sitePattern ||
             sitePattern === "*" ||
             siteStatus === "saving" ||

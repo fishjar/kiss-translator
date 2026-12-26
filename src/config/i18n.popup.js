@@ -102,6 +102,16 @@ const labels = {
   popup_bilingual: ["双语对照", "Bilingual", "雙語對照"],
   popup_translation_only: ["仅译文", "Translation only", "僅譯文"],
   popup_style: ["样式", "Style", "樣式"],
+  site_auto_exceptions: [
+    "站点自动翻译例外",
+    "Site auto-translation exceptions",
+    "網站自動翻譯例外",
+  ],
+  site_auto_restore_inheritance: [
+    "恢复继承",
+    "Restore inheritance",
+    "恢復繼承",
+  ],
   popup_site_auto: ["本站自动翻译", "Auto-translate this site", "本站自動翻譯"],
   popup_site_auto_hint: [
     "立即翻译或恢复原文，并记住本站设置",
