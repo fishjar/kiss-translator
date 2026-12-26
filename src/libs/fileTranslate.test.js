@@ -439,6 +439,48 @@ describe("Markdown file translation", () => {
     expect(codeBlock.raw).toContain('console.log("hello");');
   });
 
+  test.each([
+    [
+      "a fence in a quote",
+      "> Run it\n> ```js\n> run('a');\n>\n> run('b');\n> ```\n> Done",
+      ["Run it", "Done"],
+      "run('a');\n\nrun('b');",
+    ],
+    [
+      "a fence in a nested quote",
+      "> > Run it\n> > ~~~\n> > run();\n> > ~~~\n> > Done",
+      ["Run it", "Done"],
+      "run();",
+    ],
+    [
+      "a fence that ends with its quote",
+      "> ```\n> run();\n\nDone",
+      ["Done"],
+      "run();",
+    ],
+    [
+      "code on one line",
+      "> ```run()``` starts it\n> Done",
+      ["```run()``` starts it", "Done"],
+      undefined,
+    ],
+  ])("translates only the text around %s", async (_name, md, texts, code) => {
+    apiTranslate.mockImplementation(async ({ text }) => ({
+      trText: `译:${text}`,
+    }));
+    const { translateMarkdown } = require("./fileTranslate");
+    const result = await translateMarkdown(md, scene, setting);
+
+    expect(
+      result.comparisons.map(({ source }) => source.replace(/^> /, ""))
+    ).toEqual(texts);
+    expect(result.translatedMd.replaceAll("译:", "")).toBe(md);
+    const shown = new DOMParser()
+      .parseFromString(result.translatedHtml, "text/html")
+      .querySelector("pre code");
+    expect(shown?.textContent).toBe(code);
+  });
+
   test("translates markdown preserving code blocks and generating bilingual and target versions", async () => {
     apiTranslate.mockImplementation(async ({ text }) => ({
       trText: `中:${text}`,

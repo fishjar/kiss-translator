@@ -186,6 +186,13 @@ const HORIZONTAL_RULE_RE = /^\s*[-*_](?:\s*[-*_]){2,}\s*$/;
 const TABLE_DELIMITER_RE =
   /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$/;
 
+// 去掉行首的 depth 层引用标记；层数不足说明引用已结束，返回 null
+const stripQuoteMarks = (line, depth) => {
+  if (!depth) return line;
+  const match = line.match(new RegExp(`^(?:\\s*>){${depth}} ?(.*)$`));
+  return match && match[1];
+};
+
 /**
  * 解析并切分 Markdown 结构块（代码块、公式块、标题、列表项、表格、引用块、段落等）
  */
@@ -205,9 +212,10 @@ export function splitMarkdownBlocks(content) {
       continue;
     }
 
-    // 1. 代码块 ``` 或 ~~~
-    const fenceMatch = line.match(/^(\s*)(`{3,}|~{3,})(.*)$/);
+    // 1. 代码块 ``` 或 ~~~（可以位于引用块内）
+    const fenceMatch = line.match(/^((?:\s*>)*\s*)(`{3,}(?!.*`)|~{3,})(.*)$/);
     if (fenceMatch) {
+      const quoteDepth = fenceMatch[1].split(">").length - 1;
       const fenceMarker = fenceMatch[2][0];
       const fenceLen = fenceMatch[2].length;
       const fenceLang = fenceMatch[3].trim();
@@ -215,9 +223,11 @@ export function splitMarkdownBlocks(content) {
       i++;
       while (i < lines.length) {
         const nextLine = lines[i];
+        const codeLine = stripQuoteMarks(nextLine, quoteDepth);
+        if (codeLine === null) break;
         codeLines.push(nextLine);
         i++;
-        const closeMatch = nextLine.match(/^(\s*)(`{3,}|~{3,})\s*$/);
+        const closeMatch = codeLine.match(/^(\s*)(`{3,}|~{3,})\s*$/);
         if (
           closeMatch &&
           closeMatch[2][0] === fenceMarker &&
@@ -230,6 +240,7 @@ export function splitMarkdownBlocks(content) {
         type: "code",
         raw: codeLines.join("\n"),
         codeLang: fenceLang,
+        quoteDepth,
         translatable: false,
       });
       continue;
@@ -564,6 +575,9 @@ export function renderMarkdownBlocksToHtml(
 
     if (block.type === "code") {
       const codeContent = block.raw
+        .split("\n")
+        .map((codeLine) => stripQuoteMarks(codeLine, block.quoteDepth))
+        .join("\n")
         .replace(/^(\s*)(`{3,}|~{3,})[^\n]*\n?/, "")
         .replace(/\n?(\s*)(`{3,}|~{3,})\s*$/, "");
       const escaped = codeContent
