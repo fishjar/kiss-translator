@@ -4346,6 +4346,39 @@ describe("Translator rule styles", () => {
       );
     });
 
+    test("skips Wikipedia's MathML accessibility copies while keeping displayed formula boundaries", async () => {
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text.replace("{{1}} <i1>", "{{1}<i1>} "),
+        isSame: false,
+      }));
+      document.body.innerHTML =
+        '<main id="root"><p id="target">Before the inline formula <span class="mwe-math-mathml-a11y" style="position:absolute;display:block"><math id="inline" class="mathjax_ignore"><mi id="variable">x</mi></math></span><mjx-container class="MathJax" jax="SVG" style="display:inline"><svg><defs><path id="glyph" d="M0 0L5 5"/></defs><use href="#glyph"/></svg></mjx-container> <i>and after</i> it.<span class="mwe-math-mathml-a11y" style="position:absolute;display:block">secret block copy</span><mjx-container class="MathJax" display="true" style="display:block"><svg></svg></mjx-container>After the displayed formula.</p></main>';
+      const target = document.getElementById("target");
+      const copies = [...target.querySelectorAll(".mwe-math-mathml-a11y")];
+      const block = target.querySelector("mjx-container[display='true']");
+      createTranslator();
+      await flushAsync();
+
+      expect(apiTranslate.mock.calls.map(([args]) => args.text)).toEqual([
+        "Before the inline formula {{1}} <i1>and after</i1> it.",
+        "After the displayed formula.",
+      ]);
+      expect([...target.querySelectorAll(".mwe-math-mathml-a11y")]).toEqual(
+        copies
+      );
+      expect(block.previousElementSibling.matches("kiss-translator")).toBe(
+        true
+      );
+      const formula = target.querySelector("kiss-translator math");
+      expect(formula.textContent).toBe("x");
+      expect(formula.classList.contains("mathjax_ignore")).toBe(true);
+      expect(formula.hasAttribute("id")).toBe(false);
+      expect(formula.querySelector("[id]")).toBeNull();
+      expect(target.querySelector("kiss-translator i").textContent.trim()).toBe(
+        "and after"
+      );
+    });
+
     test.each(["true", "false"])(
       "scan and preview keep formula internals atomic: autoScan=%s",
       async (autoScan) => {
