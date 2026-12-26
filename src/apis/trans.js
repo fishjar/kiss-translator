@@ -1920,8 +1920,18 @@ export const handleNativeSummarize = async ({
             : {}),
         },
       });
-      if (typeof response === "string") return response.trim();
-      return (response?.text || "").trim();
+      if (!response || typeof response !== "object" || response.ok !== true) {
+        const error = new Error(
+          typeof response?.message === "string"
+            ? response.message
+            : "Local AI inference failed"
+        );
+        if (typeof response?.code === "string") error.code = response.code;
+        throw error;
+      }
+      const result = response.result;
+      if (typeof result === "string") return result.trim();
+      return (result?.text || "").trim();
     } finally {
       signal?.removeEventListener("abort", cancel);
     }
