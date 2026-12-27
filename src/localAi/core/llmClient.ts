@@ -105,6 +105,10 @@ export class LlmClient {
           priority: TASK_PRIORITY.LLM,
         },
         {
+          // GGUF/wllama 加载在最后一次进度后可能长时间静默；默认 120s RPC
+          // 看门狗会把仍在进行的大模型加载误判为超时（Firefox 上更明显）。
+          // 与模型导入等待一致，给 load 至少 10 分钟。
+          timeoutMs: 600_000,
           onProgress: (p) => {
             this.onProgress?.(p.status ?? "加载中");
           },
