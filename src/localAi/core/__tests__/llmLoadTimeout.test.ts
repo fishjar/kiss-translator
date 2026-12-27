@@ -22,9 +22,7 @@ it("keeps a silent wllama GGUF load alive past the default 120s RPC timeout", as
   // progress/stream 时续期。wllama loadModel 在最后一次进度之后可能
   // 长时间无消息，2GB 模型在较慢后端上会超过 120s。
   const channel = {
-    onmessage: null as
-      | ((event: { data: RpcChannelEnvelope }) => void)
-      | null,
+    onmessage: null as ((event: { data: RpcChannelEnvelope }) => void) | null,
     close() {},
     postMessage(message: RpcChannelEnvelope) {
       if (message.kind === "ping") {
