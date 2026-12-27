@@ -1,4 +1,7 @@
-import { isNonSpeechSegment } from "./subtitleTextClassification.js";
+import {
+  isNonSpeechSegment,
+  splitSubtitleWords,
+} from "./subtitleTextClassification.js";
 
 const NO_SPACE_LANGUAGES = ["zh", "ja", "ko", "th", "lo", "km", "my"];
 
@@ -84,11 +87,7 @@ export function buildSegmentationMetrics({
   const safeCues = Array.isArray(cues) ? cues : [];
   const charLengths = safeCues.map((cue) => String(cue.text || "").length);
   const wordLengths = safeCues.map(
-    (cue) =>
-      String(cue.text || "")
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean).length
+    (cue) => splitSubtitleWords(cue.text || "").length
   );
   const durations = safeCues.map((cue) =>
     Math.max(0, Number(cue.end) - Number(cue.start))
