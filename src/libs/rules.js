@@ -383,8 +383,25 @@ export const applySiteAutoTranslate = (
     : [...rules, globalRule];
 };
 
+// 手动选择服务只更新全局兜底值，不改变已有的站点规则、启动例外或匹配顺序。
+const applyDefaultApiSlug = (rules, apiSlug) => {
+  if (
+    typeof apiSlug !== "string" ||
+    !apiSlug.trim() ||
+    apiSlug.trim() === GLOBAL_KEY
+  )
+    throw new Error("Invalid default translation service");
+  const storedGlobal = rules.find((rule) => rule.pattern === GLOBAL_KEY);
+  const globalRule = { ...(storedGlobal || GLOBLA_RULE), apiSlug };
+  return storedGlobal
+    ? rules.map((rule) => (rule === storedGlobal ? globalRule : rule))
+    : [...rules, globalRule];
+};
+
 /** Apply a popup edit without mutating either the request or stored rules. */
 const applySavedRule = (rules, curRule) => {
+  if (Object.hasOwn(curRule, "defaultApiSlug"))
+    return applyDefaultApiSlug(rules, curRule.defaultApiSlug);
   if (typeof curRule.siteAutoTranslate === "boolean")
     return applySiteAutoTranslate(rules, curRule);
   const index = rules.findIndex(

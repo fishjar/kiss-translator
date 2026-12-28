@@ -538,6 +538,35 @@ export default function PopupCont({
     (name, value, options) => putRuleValues({ [name]: value }, options),
     [putRuleValues]
   );
+  const selectService = useCallback(
+    async (apiSlug) => {
+      if (
+        !canTranslatePage ||
+        isInCurrentBlacklist ||
+        !getEnabledApis(configuredApisRef.current).some(
+          (api) => api.apiSlug === apiSlug
+        )
+      )
+        return;
+      // 主动选择即更新全局默认服务；自动回退仍只修改当前页。
+      // 扩展里先把保存请求交给后台，即使用户立刻关闭弹窗也能完成写入。
+      const remember = async () => {
+        try {
+          const request = { defaultApiSlug: apiSlug };
+          const response = isExt
+            ? await sendBgMsg(MSG_SAVE_RULE, request)
+            : await saveRule(request);
+          if (!response || response.error)
+            throw new Error(response?.error || "Default service was not saved");
+        } catch (error) {
+          showActionError(error);
+        }
+      };
+      // 独立应用当前页的选择，不因持久化失败阻塞本页翻译。
+      await Promise.all([remember(), putRuleValue("apiSlug", apiSlug)]);
+    },
+    [canTranslatePage, isInCurrentBlacklist, putRuleValue, showActionError]
+  );
   const handleSwapLanguages = useCallback(() => {
     const { fromLang, toLang } = ruleRef.current;
     void putRuleValues({ fromLang: toLang, toLang: fromLang });
@@ -1108,7 +1137,7 @@ export default function PopupCont({
                     key={service.key}
                     title={service.name}
                     disabled={blockedControls}
-                    onClick={() => void putRuleValue("apiSlug", service.key)}
+                    onClick={() => void selectService(service.key)}
                   >
                     <ApiProviderIcon
                       apiType={service.type}
@@ -1415,7 +1444,7 @@ export default function PopupCont({
             aria-checked={service.key === apiSlug}
             selected={service.key === apiSlug}
             onClick={() => {
-              void putRuleValue("apiSlug", service.key);
+              void selectService(service.key);
               setOpenMenu(null);
             }}
           >

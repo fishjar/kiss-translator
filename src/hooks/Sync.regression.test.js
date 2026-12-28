@@ -261,6 +261,36 @@ describe("synchronization regression scenarios", () => {
     );
   });
 
+  test("persists the latest manual default service alongside startup exceptions and rule sync", async () => {
+    await act(async () => {
+      await Promise.all([
+        saveRule({ defaultApiSlug: "Google" }),
+        saveRule({ pattern: "hostname:example.com", siteAutoTranslate: true }),
+        saveRule({ defaultApiSlug: "DeepSeek" }),
+      ]);
+    });
+    await advance(6000);
+    const global = (await storage.getObj(STOKEY_RULES)).find(
+      (rule) => rule.pattern === "*"
+    );
+    expect(global).toMatchObject({
+      apiSlug: "DeepSeek",
+      siteAutoTranslateOverrides: [
+        { pattern: "hostname:example.com", transOpen: "true" },
+      ],
+    });
+    expect(
+      packetValue(packets[KV_RULES_KEY]).find((rule) => rule.pattern === "*")
+    ).toEqual(global);
+    expect(await matchRule("https://example.com/new", {})).toMatchObject({
+      apiSlug: "DeepSeek",
+      transOpen: "true",
+    });
+    expect((await matchRule("https://new.example", {})).apiSlug).toBe(
+      "DeepSeek"
+    );
+  });
+
   test("restoring one site exception and importing a legacy rule set preserve other exceptions", async () => {
     await act(async () => {
       await saveRule({
