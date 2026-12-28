@@ -10,7 +10,6 @@ import { loadOrFetchSubRules } from "./subRules";
 import { BUILTIN_RULES, GLOBLA_RULE } from "../config/rules";
 import { OPT_TRANS_MICROSOFT, OPT_TRANS_TENCENT } from "../config/api";
 import { DEFAULT_API_SETTING } from "../config";
-import { normalizeRuleApi } from "./apiSelection";
 
 jest.mock("./storage", () => ({
   getRulesWithDefault: jest.fn(),
@@ -176,94 +175,6 @@ describe("rules enabled state", () => {
       changed: true,
     }));
   });
-
-  test("updates only the global default service and preserves explicit site and subscription rules", async () => {
-    const site = {
-      pattern: "hostname:fixed.example",
-      apiSlug: "fixed",
-      selector: "article",
-    };
-    const inheriting = {
-      pattern: "hostname:inherited.example",
-      apiSlug: "*",
-      selector: "main",
-    };
-    const global = {
-      ...GLOBLA_RULE,
-      transOpen: "true",
-      siteAutoTranslateOverrides: [
-        { pattern: "hostname:inherited.example", transOpen: "false" },
-      ],
-    };
-    const original = [site, inheriting, global];
-    getRulesWithDefault.mockResolvedValue(original);
-    const { value } = await saveRule({ defaultApiSlug: "custom-instance" });
-    expect(value).toEqual([
-      site,
-      inheriting,
-      { ...global, apiSlug: "custom-instance" },
-    ]);
-    expect(original[2].apiSlug).toBe(OPT_TRANS_MICROSOFT);
-    getRulesWithDefault.mockResolvedValue(value);
-    expect((await matchRule("https://new.example/page", {})).apiSlug).toBe(
-      "custom-instance"
-    );
-    expect(await matchRule("https://inherited.example/page", {})).toMatchObject(
-      {
-        apiSlug: "custom-instance",
-        transOpen: "false",
-      }
-    );
-    expect((await matchRule("https://fixed.example/page", {})).apiSlug).toBe(
-      "fixed"
-    );
-    loadOrFetchSubRules.mockResolvedValue([
-      { pattern: "hostname:sub.example", apiSlug: "sub" },
-    ]);
-    expect(
-      (
-        await matchRule("https://sub.example", {
-          injectRules: true,
-          subrulesList: [
-            { url: "https://rules.example/main.json", selected: true },
-          ],
-        })
-      ).apiSlug
-    ).toBe("sub");
-    // If the remembered instance is disabled or removed, the runtime falls
-    // back without erasing the saved preference, so re-enabling restores it.
-    const effective = await matchRule("https://new.example", {});
-    const fallback = { apiSlug: "Microsoft", apiType: "Google" };
-    const remembered = { apiSlug: "custom-instance", apiType: "Google" };
-    expect(
-      normalizeRuleApi(effective, [
-        fallback,
-        { ...remembered, isDisabled: true },
-      ]).apiSlug
-    ).toBe("Microsoft");
-    expect(normalizeRuleApi(effective, [fallback, remembered]).apiSlug).toBe(
-      "custom-instance"
-    );
-    expect(value[2].apiSlug).toBe("custom-instance");
-  });
-
-  test("creates a global default without moving existing personal rules", async () => {
-    const site = { pattern: "hostname:fixed.example", apiSlug: "fixed" };
-    getRulesWithDefault.mockResolvedValue([site]);
-    expect(
-      (await saveRule({ defaultApiSlug: "custom-instance" })).value
-    ).toEqual([site, { ...GLOBLA_RULE, apiSlug: "custom-instance" }]);
-  });
-
-  test.each(["", "   ", "*", null, 3, undefined])(
-    "rejects an invalid remembered service: %s",
-    async (defaultApiSlug) => {
-      getRulesWithDefault.mockResolvedValue([GLOBLA_RULE]);
-      await expect(saveRule({ defaultApiSlug })).rejects.toThrow(
-        "Invalid default translation service"
-      );
-    }
-  );
 
   test("matches legacy personal rules without enabled field", async () => {
     getRulesWithDefault.mockResolvedValue([

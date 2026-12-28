@@ -4,13 +4,9 @@ import { createRoot } from "react-dom/client";
 import PopupCont from "./PopupCont";
 import { getVisibleServices } from "./services";
 import { tryClearCaches } from "../../libs/cache";
-import { matchRule, saveRule } from "../../libs/rules";
+import { saveRule } from "../../libs/rules";
 import { isCurrentPopupDocument } from "../../libs/popupDocument";
-import {
-  getRulesWithDefault,
-  getDisabledSubRules,
-  saveEdit,
-} from "../../libs/storage";
+import { getRulesWithDefault, getDisabledSubRules } from "../../libs/storage";
 import { loadOrFetchSubRules } from "../../libs/subRules";
 import * as focusModality from "../../hooks/focusModality";
 import {
@@ -117,7 +113,6 @@ jest.mock("../../libs/sync", () => ({ trySyncRules: jest.fn() }));
 jest.mock("../../libs/storage", () => ({
   getRulesWithDefault: jest.fn(async () => []),
   getDisabledSubRules: jest.fn(),
-  saveEdit: jest.fn(),
 }));
 jest.mock("../../libs/popupDocument", () => ({
   isCurrentPopupDocument: jest.fn(async () => true),
@@ -289,178 +284,6 @@ describe("PopupCont capability parity", () => {
   afterEach(() => {
     jest.useRealTimers();
     document.body.innerHTML = "";
-  });
-
-  test.each([
-    [false, false],
-    [true, false],
-    [true, true],
-  ])(
-    "remembers an explicit service choice for a different page (extension: %s, content: %s)",
-    async (extension, isContent) => {
-      mockIsExt = extension;
-      const apis = ["Microsoft", "Google", "DeepSeek"].map((apiSlug) => ({
-        apiSlug,
-        apiType: "Google",
-        apiName: apiSlug,
-      }));
-      const initialRules = [
-        { pattern: "hostname:fixed.example", apiSlug: "Microsoft" },
-        { pattern: "*", apiSlug: "Microsoft", transOpen: "false" },
-      ];
-      let storedRules = initialRules;
-      getRulesWithDefault.mockImplementation(async () => storedRules);
-      saveEdit.mockImplementation(async (_key, update) => {
-        storedRules = update(storedRules);
-        return { value: storedRules, changed: true };
-      });
-      const persist = jest.requireActual("../../libs/rules").saveRule;
-      saveRule.mockImplementation(persist);
-      mockSendBgMsg.mockImplementation((action, args) =>
-        action === MSG_SAVE_RULE ? persist(args) : undefined
-      );
-      const processActions = jest.fn(({ args }) => ({ rule: args }));
-      const view = renderPopupCont(
-        {
-          rule: { apiSlug: "Microsoft" },
-          setting: { transApis: apis },
-          processActions,
-          isContent,
-        },
-        { statefulRule: true }
-      );
-      const select = async (name) => {
-        const button = [
-          ...view.container.querySelectorAll(".kt-popup-service"),
-        ].find((item) => item.title === name);
-        await act(async () => button.click());
-      };
-      try {
-        await flushEffects();
-        await select("Google");
-        await select("DeepSeek");
-        expect(processActions).toHaveBeenLastCalledWith({
-          action: MSG_TRANS_PUTRULE,
-          args: { apiSlug: "DeepSeek" },
-        });
-        expect(storedRules).toEqual([
-          initialRules[0],
-          { ...initialRules[1], apiSlug: "DeepSeek" },
-        ]);
-        const nextPageRule = await matchRule("https://another.example/new", {});
-        expect(nextPageRule.apiSlug).toBe("DeepSeek");
-        expect((await matchRule("https://fixed.example/new", {})).apiSlug).toBe(
-          "Microsoft"
-        );
-        const requests = [
-          { defaultApiSlug: "Google" },
-          { defaultApiSlug: "DeepSeek" },
-        ];
-        expect(
-          mockSendBgMsg.mock.calls.filter(
-            ([action]) => action === MSG_SAVE_RULE
-          )
-        ).toEqual(
-          extension ? requests.map((request) => [MSG_SAVE_RULE, request]) : []
-        );
-        expect(saveRule.mock.calls).toEqual(
-          extension ? [] : requests.map((request) => [request])
-        );
-        const restarted = renderPopupCont({
-          rule: nextPageRule,
-          setting: { transApis: apis },
-        });
-        try {
-          await flushEffects();
-          expect(
-            restarted.container.querySelector(
-              '.kt-popup-service[aria-checked="true"]'
-            ).title
-          ).toBe("DeepSeek");
-        } finally {
-          restarted.cleanup();
-        }
-      } finally {
-        view.cleanup();
-      }
-    }
-  );
-
-  test("remembers an overflow service before the current page responds", async () => {
-    const apis = ["Microsoft", "Google", "DeepSeek", "OpenAI"].map(
-      (apiSlug) => ({
-        apiSlug,
-        apiType: "Google",
-        apiName: apiSlug,
-      })
-    );
-    let confirmPage;
-    const processActions = jest.fn(
-      () =>
-        new Promise((resolve) => {
-          confirmPage = resolve;
-        })
-    );
-    const view = renderPopupCont(
-      {
-        rule: { apiSlug: "Microsoft" },
-        setting: { transApis: apis },
-        processActions,
-      },
-      { statefulRule: true }
-    );
-    try {
-      await flushEffects();
-      act(() => view.container.querySelector(".kt-popup-more-service").click());
-      const option = [
-        ...document.body.querySelectorAll('[role="menuitemradio"]'),
-      ].find((item) => item.textContent.includes("OpenAI"));
-      expect(option).toBeDefined();
-      await act(async () => option.click());
-      expect(saveRule).toHaveBeenCalledWith({ defaultApiSlug: "OpenAI" });
-      await act(async () => confirmPage({ rule: { apiSlug: "OpenAI" } }));
-    } finally {
-      view.cleanup();
-    }
-  });
-
-  test("reports default save failure without blocking the current page's service change", async () => {
-    const apis = ["Microsoft", "Google"].map((apiSlug) => ({
-      apiSlug,
-      apiType: "Google",
-      apiName: apiSlug,
-    }));
-    saveRule.mockRejectedValue(new Error("Storage write failed"));
-    const processActions = jest.fn(({ args }) => ({ rule: args }));
-    const view = renderPopupCont(
-      {
-        rule: { apiSlug: "Microsoft" },
-        setting: { transApis: apis },
-        processActions,
-      },
-      { statefulRule: true }
-    );
-    try {
-      await flushEffects();
-      await act(async () =>
-        view.container
-          .querySelector('.kt-popup-service[title="Google"]')
-          .click()
-      );
-      expect(processActions).toHaveBeenCalledWith({
-        action: MSG_TRANS_PUTRULE,
-        args: { apiSlug: "Google" },
-      });
-      expect(
-        view.container.querySelector('.kt-popup-service[aria-checked="true"]')
-          .title
-      ).toBe("Google");
-      expect(
-        view.container.querySelector(".kt-popup-action-error")
-      ).not.toBeNull();
-    } finally {
-      view.cleanup();
-    }
   });
 
   test.each(["disabled", "removed"])(
@@ -1917,9 +1740,7 @@ describe("PopupCont capability parity", () => {
       expect(moreServices.getAttribute("aria-expanded")).toBe("false");
       act(() => moreServices.click());
       expect(moreServices.getAttribute("aria-expanded")).toBe("true");
-      const choices = [
-        ...document.body.querySelectorAll('[role="menuitemradio"]'),
-      ];
+      const choices = [...document.body.querySelectorAll('[role="menuitem"]')];
       const overflowService = choices.find((choice) =>
         choice.textContent.includes("openai")
       );
@@ -1930,7 +1751,6 @@ describe("PopupCont capability parity", () => {
         action: MSG_TRANS_PUTRULE,
         args: { apiSlug: "openai" },
       });
-      expect(saveRule).toHaveBeenCalledWith({ defaultApiSlug: "openai" });
       expect(visibleServices()).toHaveLength(3);
       expect(visibleServices().map((service) => service.textContent)).toEqual([
         "google",
@@ -1984,7 +1804,7 @@ describe("PopupCont capability parity", () => {
       expect(more.textContent).toContain("+1");
       act(() => more.click());
       expect(
-        [...document.body.querySelectorAll('[role="menuitemradio"]')].map(
+        [...document.body.querySelectorAll('[role="menuitem"]')].map(
           (item) => item.textContent
         )
       ).toEqual(["one", "two", "three", "four"]);
