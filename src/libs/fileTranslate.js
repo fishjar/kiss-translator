@@ -187,6 +187,21 @@ const TABLE_DELIMITER_RE =
   /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$/;
 
 /**
+ * 切分表格行。首尾竖线可以省略；`\|` 属于单元格内容，不是分隔符
+ */
+const splitTableRow = (row) => {
+  const cells = row
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.replace(/\\\|/g, "|").trim());
+  if (row.trim().startsWith("|")) cells.shift();
+  if (cells.length > 1 && !cells[cells.length - 1]) cells.pop();
+  return cells;
+};
+
+const joinTableRow = (cells) =>
+  `| ${cells.map((cell) => cell.replace(/\\?\|/g, "\\|")).join(" | ")} |`;
+
+/**
  * 解析并切分 Markdown 结构块（代码块、公式块、标题、列表项、表格、引用块、段落等）
  */
 export function splitMarkdownBlocks(content) {
@@ -675,16 +690,8 @@ export function renderMarkdownBlocksToHtml(
     if (block.type === "table") {
       const lines = block.tableLines || [];
       if (lines.length >= 2) {
-        const headerCells = lines[0]
-          .split("|")
-          .slice(1, -1)
-          .map((s) => s.trim());
-        const dataRows = lines.slice(2).map((rowLine) =>
-          rowLine
-            .split("|")
-            .slice(1, -1)
-            .map((s) => s.trim())
-        );
+        const headerCells = splitTableRow(lines[0]);
+        const dataRows = lines.slice(2).map(splitTableRow);
         const tgtHeaderCells = block.targetHeaderCells || headerCells;
         const tgtDataRows = block.targetDataRows || dataRows;
 
@@ -850,16 +857,8 @@ export async function translateMarkdown(
     if (!block.translatable) continue;
     if (block.type === "table") {
       const lines = block.tableLines || [];
-      const headerCells = lines[0]
-        .split("|")
-        .slice(1, -1)
-        .map((s) => s.trim());
-      const dataRows = lines.slice(2).map((r) =>
-        r
-          .split("|")
-          .slice(1, -1)
-          .map((s) => s.trim())
-      );
+      const headerCells = splitTableRow(lines[0]);
+      const dataRows = lines.slice(2).map(splitTableRow);
       totalUnits += headerCells.filter(Boolean).length;
       for (const row of dataRows) {
         totalUnits += row.filter(Boolean).length;
@@ -910,16 +909,8 @@ export async function translateMarkdown(
 
       if (block.type === "table") {
         const lines = block.tableLines || [];
-        const headerCells = lines[0]
-          .split("|")
-          .slice(1, -1)
-          .map((s) => s.trim());
-        const dataRows = lines.slice(2).map((r) =>
-          r
-            .split("|")
-            .slice(1, -1)
-            .map((s) => s.trim())
-        );
+        const headerCells = splitTableRow(lines[0]);
+        const dataRows = lines.slice(2).map(splitTableRow);
         block.targetHeaderCells = new Array(headerCells.length).fill(undefined);
         block.targetDataRows = dataRows.map((r) =>
           new Array(r.length).fill(undefined)
@@ -997,9 +988,9 @@ export async function translateMarkdown(
       const tgtRows = block.targetDataRows || [];
 
       const tgtTableMd = [
-        `| ${tgtHeaders.join(" | ")} |`,
+        joinTableRow(tgtHeaders),
         delimiter,
-        ...tgtRows.map((r) => `| ${r.join(" | ")} |`),
+        ...tgtRows.map(joinTableRow),
       ].join("\n");
 
       translatedMdParts.push(tgtTableMd);

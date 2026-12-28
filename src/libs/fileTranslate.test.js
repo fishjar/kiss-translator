@@ -484,6 +484,49 @@ describe("Markdown file translation", () => {
   });
 
   test.each([
+    [
+      "no outer pipes",
+      "Name | Age\n--- | ---\nAlice | 20\nBob |",
+      "| 译:Name | 译:Age |\n--- | ---\n| 译:Alice | 译:20 |\n| 译:Bob |",
+      ["Name", "Age", "Alice", "20", "Bob"],
+    ],
+    [
+      "no closing pipes",
+      "| Name | Age\n| --- | ---\n| Alice | 20",
+      "| 译:Name | 译:Age |\n| --- | ---\n| 译:Alice | 译:20 |",
+      ["Name", "Age", "Alice", "20"],
+    ],
+    [
+      "empty first and last cells",
+      "| | Age | |\n|---|---|---|\n| Alice | 20 | |",
+      "|  | 译:Age |  |\n|---|---|---|\n| 译:Alice | 译:20 |  |",
+      ["Age", "Alice", "20"],
+    ],
+    [
+      "escaped pipes",
+      "| Type | Meaning |\n|---|---|\n| `a \\| b` | one \\| other |",
+      "| 译:Type | 译:Meaning |\n|---|---|\n| 译:`a \\| b` | 译:one \\| other |",
+      ["Type", "Meaning", "`a | b`", "one | other"],
+    ],
+  ])("keeps every cell of a table with %s", async (_name, md, out, cells) => {
+    apiTranslate.mockImplementation(async ({ text }) => ({
+      trText: `译:${text}`,
+    }));
+    const { translateMarkdown } = require("./fileTranslate");
+    const result = await translateMarkdown(md, scene, setting);
+
+    expect(result.translatedMd).toBe(out);
+    expect(result.comparisons.map(({ source }) => source)).toEqual(cells);
+    const table = new DOMParser()
+      .parseFromString(result.translatedHtml, "text/html")
+      .querySelector("table");
+    const shown = [...table.querySelectorAll("th, td")]
+      .map((cell) => cell.textContent)
+      .filter(Boolean);
+    expect(shown).toEqual(cells.map((cell) => `译:${cell.replace(/`/g, "")}`));
+  });
+
+  test.each([
     ["a tear-off line", `${"- ".repeat(28)}cut here`, ["list_item"]],
     ["blanks to fill in", `Name:\n${"_ ".repeat(28)}(print)`, ["paragraph"]],
     [
