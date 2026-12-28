@@ -643,14 +643,24 @@ export class YouTubeCaptionProvider {
       });
   }
 
+  /**
+   * 判断当前是否允许在无原生字幕时自动推荐并打开 ASR 面板。
+   * Shorts 页面上下滑切换频繁，无字幕时自动弹出悬浮面板会遮挡视频，仅保留手动入口。
+   *
+   * @private
+   * @returns {boolean}
+   */
+  #canAutoRecommendAsr() {
+    return (
+      youtubeAsrSupported &&
+      !this.#asrDisabled &&
+      Boolean(this.#asr?.service()) &&
+      !window.location.pathname.startsWith("/shorts/")
+    );
+  }
+
   #suggestAsrTab() {
-    if (
-      !youtubeAsrSupported ||
-      this.#asrTabSuggested ||
-      this.#asrDisabled ||
-      !this.#asr?.service()
-    )
-      return;
+    if (this.#asrTabSuggested || !this.#canAutoRecommendAsr()) return;
     this.#ensureSubtitleList();
     if (!this.#subtitleListManager) return;
     this.#asrTabSuggested = true;
@@ -2682,11 +2692,9 @@ export class YouTubeCaptionProvider {
       )
     )
       return;
+    // 与 #suggestAsrTab 共用判定，避免轮询/DOM 变化触发的 #ensureSubtitleList 在 Shorts 无字幕时自动弹出悬浮面板。
     const canRecommendAsr =
-      this.#acquisitionState.phase === "empty" &&
-      youtubeAsrSupported &&
-      !this.#asrDisabled &&
-      !!this.#asr?.service();
+      this.#acquisitionState.phase === "empty" && this.#canAutoRecommendAsr();
     // Only explicit opens may show an empty list before captions or an ASR recommendation.
     if (
       this.#subtitleListOverride !== true &&

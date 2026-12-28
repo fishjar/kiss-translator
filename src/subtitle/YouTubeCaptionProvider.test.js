@@ -1466,6 +1466,141 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     }
   );
 
+  test.each(["on", "mobile_off"])(
+    "Shorts with configured ASR and showList=%s does not auto-open on NO_SUBTITLES across polling, DOM mutations, and swipes",
+    async (showList) => {
+      jest.useFakeTimers();
+      try {
+        const flushAsync = async () => {
+          for (let i = 0; i < 8; i++) await Promise.resolve();
+        };
+        let currentId = "short-1";
+        window.history.replaceState({}, "", `/shorts/${currentId}`);
+        const player = document.getElementById("movie_player");
+        player.id = "shorts-player";
+        player.className = "html5-video-player";
+        player.getVideoData = () => ({ video_id: currentId });
+        mockTrack = null;
+        mockAcquire.mockRejectedValue(
+          Object.assign(new Error("empty"), { code: "NO_SUBTITLES" })
+        );
+        create({ asrApiSlug: "asr", showList });
+        await flushAsync();
+        expect(mockAcquire).toHaveBeenLastCalledWith("short-1");
+        expect(props().acquisition).toMatchObject({
+          phase: "empty",
+          code: "NO_SUBTITLES",
+        });
+        expect(YouTubeSubtitleList).not.toHaveBeenCalled();
+        expect(props().subtitleListVisible).toBe(false);
+
+        // 1 秒轮询会再次调用 #checkPlayer -> #ensureSubtitleList，不能借 canRecommendAsr 自动弹窗。
+        jest.advanceTimersByTime(1000);
+        await flushAsync();
+        expect(YouTubeSubtitleList).not.toHaveBeenCalled();
+
+        // DOM 变更触发 MutationObserver -> #checkPlayer -> #ensureSubtitleList，仍不得自动弹窗。
+        document.body.appendChild(document.createElement("div"));
+        await flushAsync();
+        expect(YouTubeSubtitleList).not.toHaveBeenCalled();
+
+        // 上下滑切到下一个无字幕 Short 后依然保持不自动弹出。
+        currentId = "short-2";
+        window.dispatchEvent(new Event("yt-navigate-start"));
+        window.history.replaceState({}, "", `/shorts/${currentId}`);
+        window.dispatchEvent(new Event("yt-navigate-finish"));
+        await flushAsync();
+        jest.advanceTimersByTime(1000);
+        await flushAsync();
+        expect(mockAcquire).toHaveBeenLastCalledWith("short-2");
+        expect(props().acquisition).toMatchObject({
+          phase: "empty",
+          code: "NO_SUBTITLES",
+        });
+        expect(YouTubeSubtitleList).not.toHaveBeenCalled();
+        expect(props().subtitleListVisible).toBe(false);
+        expect(mockAsrControllers[0].start).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+  );
+
+  test("manual list toggle and manual ASR start still work on captionless Shorts", async () => {
+    let currentId = "short-1";
+    window.history.replaceState({}, "", `/shorts/${currentId}`);
+    const player = document.getElementById("movie_player");
+    player.id = "shorts-player";
+    player.className = "html5-video-player";
+    player.getVideoData = () => ({ video_id: currentId });
+    mockTrack = null;
+    mockAcquire.mockRejectedValue(
+      Object.assign(new Error("empty"), { code: "NO_SUBTITLES" })
+    );
+    create({ asrApiSlug: "asr", showList: "on" });
+    await flushPromises();
+    expect(YouTubeSubtitleList).not.toHaveBeenCalled();
+    expect(props().subtitleListVisible).toBe(false);
+
+    props().onSubtitleListToggle(true);
+    expect(YouTubeSubtitleList).toHaveBeenCalledTimes(1);
+    expect(props().subtitleListVisible).toBe(true);
+    const firstList = YouTubeSubtitleList.mock.results[0].value;
+    expect(firstList.selectAsrTab).not.toHaveBeenCalled();
+    expect(firstList.updateAsrState).toHaveBeenCalledWith(
+      expect.objectContaining({ available: true, active: false })
+    );
+
+    // 手动打开后在 Shorts 间切换仍应保持展开状态。
+    currentId = "short-2";
+    window.dispatchEvent(new Event("yt-navigate-start"));
+    window.history.replaceState({}, "", `/shorts/${currentId}`);
+    window.dispatchEvent(new Event("yt-navigate-finish"));
+    await flushPromises();
+    expect(YouTubeSubtitleList).toHaveBeenCalledTimes(2);
+    expect(props().subtitleListVisible).toBe(true);
+    const secondList = YouTubeSubtitleList.mock.results[1].value;
+    expect(secondList.selectAsrTab).not.toHaveBeenCalled();
+
+    // 手动点击开启音频识别后应正常工作并把识别结果同步到列表。
+    props().asrActions.start();
+    expect(mockAsrControllers[0].start).toHaveBeenCalledTimes(1);
+    expect(props().asr.active).toBe(true);
+    expect(secondList.setBilingualSubtitles).toHaveBeenCalledWith(
+      [expect.objectContaining({ text: "audio", translation: "语音" })],
+      100
+    );
+  });
+
+  test("regular watch still auto-suggests the ASR tab once on NO_SUBTITLES after a captionless Short", async () => {
+    const player = document.getElementById("movie_player");
+    player.id = "shorts-player";
+    player.className = "html5-video-player";
+    player.getVideoData = () => ({ video_id: "short-1" });
+    window.history.replaceState({}, "", "/shorts/short-1");
+    mockTrack = null;
+    mockAcquire.mockRejectedValue(
+      Object.assign(new Error("empty"), { code: "NO_SUBTITLES" })
+    );
+    create({ asrApiSlug: "asr", showList: "on" });
+    await flushPromises();
+    expect(YouTubeSubtitleList).not.toHaveBeenCalled();
+
+    // 切回普通 /watch 无字幕视频时仍应自动打开面板并推荐一次 ASR 标签页。
+    player.id = "movie_player";
+    player.getVideoData = () => ({ video_id: "video-2" });
+    window.dispatchEvent(new Event("yt-navigate-start"));
+    window.history.replaceState({}, "", "/watch?v=video-2");
+    window.dispatchEvent(new Event("yt-navigate-finish"));
+    await flushPromises();
+    expect(YouTubeSubtitleList).toHaveBeenCalledTimes(1);
+    const list = YouTubeSubtitleList.mock.results[0].value;
+    expect(list.selectAsrTab).toHaveBeenCalledTimes(1);
+    YouTubeSubtitleList.mock.calls[0][2].retryCaptions();
+    await flushPromises();
+    expect(list.selectAsrTab).toHaveBeenCalledTimes(1);
+  });
+
   test("an unavailable configured service does not suggest ASR", async () => {
     mockAcquire.mockReturnValue(new Promise(() => {}));
     create({ asrApiSlug: "asr", showList: "on" });
