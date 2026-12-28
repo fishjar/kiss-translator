@@ -1051,6 +1051,171 @@ describe("aiSegment recovery", () => {
     ]);
   });
 
+  test.each([
+    ["drops placeholder", "hello world"],
+    ["inserts extra placeholder", "hello [ __ ] [ __ ] world"],
+    ["moves placeholder", "hello world [ __ ]"],
+    ["replaces placeholder with plain underscore", "hello_world"],
+  ])(
+    "rejects AI output that %s and triggers fallback",
+    async (_label, badText) => {
+      const events = [
+        { start: 0, end: 700, text: "hello" },
+        { start: 700, end: 1400, text: "[ __ ]" },
+        { start: 1400, end: 2000, text: "world" },
+      ];
+      const apiSubtitle = jest.fn().mockResolvedValue([
+        {
+          start: 0,
+          end: 2000,
+          text: badText,
+          translation: "异常输出",
+        },
+      ]);
+      const formatSubtitles = jest.fn(() => [
+        { start: 0, end: 2000, text: "hello [ __ ] world", translation: "" },
+      ]);
+      const onFallback = jest.fn();
+
+      const result = await aiSegment({
+        videoId: "video-censored-validation-fail",
+        fromLang: "en",
+        toLang: "zh-CN",
+        chunkEvents: events,
+        segApiSetting: { apiSlug: "openai" },
+        apiSubtitle,
+        docInfo: {},
+        formatSubtitles,
+        clearSegmentTranslation: false,
+        onFallback,
+        setting: {},
+        retryDelayMs: 0,
+      });
+
+      expect(formatSubtitles).toHaveBeenCalledTimes(1);
+      expect(onFallback).toHaveBeenCalledWith({ reason: "failed" });
+      expect(result).toEqual([
+        { start: 0, end: 2000, text: "hello [ __ ] world", translation: "" },
+      ]);
+    }
+  );
+
+  test("rejects AI output that splits a censored placeholder across two cues and triggers fallback", async () => {
+    const events = [
+      { start: 0, end: 700, text: "hello" },
+      { start: 700, end: 1400, text: "[ __ ]" },
+      { start: 1400, end: 2000, text: "world" },
+    ];
+    const apiSubtitle = jest.fn().mockResolvedValue([
+      {
+        start: 0,
+        end: 1000,
+        text: "hello [",
+        translation: "你好 [",
+      },
+      {
+        start: 1000,
+        end: 2000,
+        text: "__ ] world",
+        translation: "__ ] 世界",
+      },
+    ]);
+    const formatSubtitles = jest.fn(() => [
+      { start: 0, end: 2000, text: "hello [ __ ] world", translation: "" },
+    ]);
+    const onFallback = jest.fn();
+
+    const result = await aiSegment({
+      videoId: "video-censored-split-across-cues",
+      fromLang: "en",
+      toLang: "zh-CN",
+      chunkEvents: events,
+      segApiSetting: { apiSlug: "openai" },
+      apiSubtitle,
+      docInfo: {},
+      formatSubtitles,
+      clearSegmentTranslation: false,
+      onFallback,
+      setting: {},
+      retryDelayMs: 0,
+    });
+
+    expect(formatSubtitles).toHaveBeenCalledTimes(1);
+    expect(onFallback).toHaveBeenCalledWith({ reason: "failed" });
+    expect(result).toEqual([
+      { start: 0, end: 2000, text: "hello [ __ ] world", translation: "" },
+    ]);
+  });
+
+  test("accepts AI output that preserves censored placeholder despite punctuation changes", async () => {
+    const events = [
+      { start: 0, end: 700, text: "hello" },
+      { start: 700, end: 1400, text: "[ __ ]" },
+      { start: 1400, end: 2000, text: "world" },
+    ];
+    const validCue = {
+      start: 0,
+      end: 2000,
+      text: "Hello, [ __ ] world!",
+      translation: "你好，[ __ ] 世界！",
+    };
+    const apiSubtitle = jest.fn().mockResolvedValue([validCue]);
+    const formatSubtitles = jest.fn(() => []);
+    const onFallback = jest.fn();
+
+    const result = await aiSegment({
+      videoId: "video-censored-validation-pass",
+      fromLang: "en",
+      toLang: "zh-CN",
+      chunkEvents: events,
+      segApiSetting: { apiSlug: "openai" },
+      apiSubtitle,
+      docInfo: {},
+      formatSubtitles,
+      clearSegmentTranslation: false,
+      onFallback,
+      setting: {},
+      retryDelayMs: 0,
+    });
+
+    expect(formatSubtitles).not.toHaveBeenCalled();
+    expect(onFallback).not.toHaveBeenCalled();
+    expect(result).toEqual([validCue]);
+  });
+
+  test("accepts identical Greek multi-cue text without final-sigma false fallback", async () => {
+    const events = [
+      { start: 0, end: 1000, text: "ΦΩΣ" },
+      { start: 1000, end: 2000, text: "ΚΑΙ" },
+    ];
+    const greekCues = [
+      { start: 0, end: 1000, text: "ΦΩΣ", translation: "光" },
+      { start: 1000, end: 2000, text: "ΚΑΙ", translation: "与" },
+    ];
+    const apiSubtitle = jest.fn().mockResolvedValue(greekCues);
+    const formatSubtitles = jest.fn(() => []);
+    const onFallback = jest.fn();
+
+    const result = await aiSegment({
+      videoId: "video-greek-final-sigma",
+      fromLang: "el",
+      toLang: "zh-CN",
+      chunkEvents: events,
+      segApiSetting: { apiSlug: "openai" },
+      apiSubtitle,
+      docInfo: {},
+      formatSubtitles,
+      clearSegmentTranslation: false,
+      onFallback,
+      setting: {},
+      retryDelayMs: 0,
+    });
+
+    expect(formatSubtitles).not.toHaveBeenCalled();
+    expect(onFallback).not.toHaveBeenCalled();
+    expect(result).toEqual(greekCues);
+  });
+
   test("suppresses duplicate onSubtitleChunk emissions on retry after partial stream failure", async () => {
     const events = [
       { start: 0, end: 1000, text: "hello" },

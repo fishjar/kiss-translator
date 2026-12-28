@@ -1,9 +1,12 @@
-import { isNonSpeechSegment } from "./subtitleTextClassification.js";
+import {
+  isNonSpeechSegment,
+  splitSubtitleWords,
+} from "./subtitleTextClassification.js";
 
 const NO_SPACE_LANGUAGES = ["zh", "ja", "ko", "th", "lo", "km", "my"];
 
 function expandCoarseWords(text, startMs, endMs) {
-  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  const tokens = splitSubtitleWords(text);
   if (tokens.length < 2 || !Number.isFinite(endMs) || endMs <= startMs) {
     return null;
   }
