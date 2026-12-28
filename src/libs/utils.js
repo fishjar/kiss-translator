@@ -419,6 +419,8 @@ export const withTimeout = (task, timeout, timeoutMsg = "Task timed out") => {
   ]);
 };
 
+const MAX_PARTIAL_WORD_LENGTH = 40;
+
 /**
  * 截短长句文本，并在末尾添加省略号 " …"
  * @param {string} str
@@ -428,8 +430,13 @@ export const withTimeout = (task, timeout, timeoutMsg = "Task timed out") => {
 export const truncateWords = (str, maxLength = 300) => {
   if (typeof str !== "string") return "";
   if (str.length <= maxLength) return str;
-  const truncated = str.slice(0, maxLength);
-  return truncated.slice(0, truncated.lastIndexOf(" ")) + " …";
+  // 避免截断处留下半个代理对。
+  const truncated = str.slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, "");
+  const lastSpace = truncated.lastIndexOf(" ");
+  // 中日文等通常不以空格分词，最后一个空格可能远在开头；仅当尾部像被截断的单词时才回退。
+  const endsInWord =
+    lastSpace > 0 && truncated.length - lastSpace <= MAX_PARTIAL_WORD_LENGTH;
+  return (endsInWord ? truncated.slice(0, lastSpace) : truncated) + " …";
 };
 
 /**
