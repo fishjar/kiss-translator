@@ -85,9 +85,10 @@ export class ImageTranslateManager {
       rule: this.#rule,
       isIframe: this.#isIframe,
       i18n: this.#i18n,
-      onActivateImage: (imageElement) => {
+      onActivateImage: (imageElement, { inline = false } = {}) => {
         if (
           this.#sourceType === "screenshot" ||
+          (inline && this.#boxProps.showBox) ||
           (this.#currentImageElement &&
             imageElement !== this.#currentImageElement)
         ) {

@@ -17,7 +17,7 @@ import {
 } from "../providers/imageResult";
 import { getInputPolicy, invokeImageProvider } from "./imageProvider";
 import { buildImageParseInput } from "./imageParsing";
-import { recognitionFeature } from "./recognition";
+import { hasCompleteCoordinates, recognitionFeature } from "./recognition";
 import { getSettingWithDefault } from "../libs/storage";
 
 async function cropRegionBlob(bitmap, [left, top, right, bottom]) {
@@ -61,6 +61,7 @@ export async function executeImageRecognition({
   layoutApiSlug,
   vlmPromptSlug,
   scene,
+  inline = false,
   selectedRegions = null,
   signal,
   onProgress,
@@ -264,18 +265,21 @@ export async function executeImageRecognition({
             imageInput.protocol === "image-json" ||
             cropResult.translation ||
             cropResult.layout;
-          const cropItems = extended
-            ? imageResultItems(cropResult, imageInput.targetLanguage)
-            : [
-                {
-                  text:
-                    cropResult.text?.trim() ||
-                    (cropResult.items || [])
-                      .map((i) => i.text || "")
-                      .filter(Boolean)
-                      .join("\n"),
-                },
-              ];
+          // 面板按选区合并段落；原位绘制必须保留每行 OCR 坐标，不能用整个
+          // 版面框覆盖插图，也不能把仅返回文本的服务当成有坐标的 OCR。
+          const cropItems =
+            extended || inline
+              ? imageResultItems(cropResult, imageInput.targetLanguage)
+              : [
+                  {
+                    text:
+                      cropResult.text?.trim() ||
+                      (cropResult.items || [])
+                        .map((i) => i.text || "")
+                        .filter(Boolean)
+                        .join("\n"),
+                  },
+                ];
           for (const item of cropItems) {
             if (!item.text?.trim() && !item.translation?.trim() && !item.error)
               continue;
@@ -286,9 +290,11 @@ export async function executeImageRecognition({
               ]);
             rawItems.push({
               ...item,
-              poly: extended
-                ? null
-                : region.polygon.map(([x, y]) => [x * sx, y * sy]),
+              poly: inline
+                ? offsetPoly(item.poly) || null
+                : extended
+                  ? null
+                  : region.polygon.map(([x, y]) => [x * sx, y * sy]),
               regionPoly: offsetPoly(item.regionPoly),
               type: item.type || region.type,
               order: region.order,
@@ -666,13 +672,14 @@ async function executeImagePipelineInternal({
     };
   }
 
-  // 3. 执行识别（action 为 "recognize" 或 "all"）
+  // 3. 执行识别（action 为 "recognize"、"inline" 或 "all"）
   const recognized = await executeImageRecognition({
     imageBlob,
     recognitionService: scene.recognitionService,
     layoutApiSlug: action === "recognize" ? null : scene.layoutApiSlug,
     vlmPromptSlug: scene.vlmPromptSlug,
     scene,
+    inline: action === "inline",
     selectedRegions,
     signal,
     onProgress,
@@ -688,7 +695,12 @@ async function executeImagePipelineInternal({
   }));
   const originalText = baseItems.map((item) => item.original).join("\n\n");
 
-  if (action === "recognize" || !baseItems.length) {
+  // 原位翻译无法绘制时不再调用文本翻译服务，避免无效请求。
+  if (
+    action === "recognize" ||
+    !baseItems.length ||
+    (action === "inline" && !hasCompleteCoordinates(baseItems))
+  ) {
     return {
       items: baseItems,
       originalText,

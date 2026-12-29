@@ -45,6 +45,8 @@ Invalid translation fields are discarded while usable source text is retained. I
 
 ## Image/screenshot scheduling
 
+The webpage hover toolbar uses the `inline` action. It paints translated text on a temporary copy of the prepared webpage image, using only OCR text polygons. Cropped OCR lines are mapped back to the source image before painting. Missing text coordinates skip fallback translation and leave the original visible. Click again to cancel or restore the image. The menu, context menu and screenshots keep the panel workflow, including text-only results.
+
 The selected text translation service is a fallback. Valid image translations bypass it; only source content without valid target translations is translated. Recognition-only retains parsed content without calling fallback. A fallback failure preserves other successful items. Translation-only results have no synthetic original. Language changes invalidate parsed image results; changing the fallback service preserves image-generated translations and reuses source content.
 
 Explicitly selecting an independent layout service always runs that service; adapter capability declarations do not override the selection. Existing user selections take priority and empty selections process nothing. With no independent service selected, returned layout and content can be used without cropping and parsing them again. Disabling the independent layout service does not prohibit layouts returned by image parsing. Explicit user-requested layout analysis still runs separately.

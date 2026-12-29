@@ -250,8 +250,14 @@ describe("ImageTranslateManager", () => {
       require("../../views/ImageTranslate").mock.calls.slice(-1)[0][0];
     const waitForRead = () =>
       act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    // 右键入口仍自动翻译并打开面板，悬停的翻译按钮走独立的原位流程。
+    const openPanel = (action) => {
+      if (action === "context")
+        manager.openImage(image, "all", { selectedRegions: regions });
+      else button(action).click();
+    };
     const open = async (action) => {
-      act(() => button(action).click());
+      act(() => openPanel(action));
       await waitForRead();
     };
 
@@ -299,7 +305,7 @@ describe("ImageTranslateManager", () => {
       frameSpy.mockRestore();
     });
 
-    test.each(["translate", "menu"])(
+    test.each(["context", "menu"])(
       "keeps outlines while %s waits for image data and hands off once",
       async (action) => {
         let resolveRead;
@@ -309,8 +315,8 @@ describe("ImageTranslateManager", () => {
           })
         );
         act(() => {
-          button(action).click();
-          button(action).click();
+          openPanel(action);
+          openPanel(action);
         });
         // 游离 polygon 常驻注入：模拟将来按钮内 Lucide 图标混入文档的形态，
         // 布局图形查询必须限定在布局 SVG 容器内，不受文档级污染影响。
@@ -332,7 +338,7 @@ describe("ImageTranslateManager", () => {
         expect(layoutPolygons()).toHaveLength(4);
         expect(boxProps().showBox).toBe(true);
         expect(boxProps().sourceBusy).toBe(false);
-        expect(boxProps().initialAutoTranslate).toBe(action === "translate");
+        expect(boxProps().initialAutoTranslate).toBe(action === "context");
       }
     );
 
@@ -345,7 +351,7 @@ describe("ImageTranslateManager", () => {
           new MouseEvent("click", { bubbles: true })
         )
       );
-      await open("translate");
+      await open("menu");
       expect(boxProps().selectedRegions[1].enabled).toBe(false);
       act(() => boxProps().onLayoutDetected(regions));
       // 区域 2 禁用后无衬底：其内核落到索引 2（区域 1 选中态占 0/1）。
@@ -406,12 +412,12 @@ describe("ImageTranslateManager", () => {
       );
       act(() => hover());
       expect(document.querySelectorAll("polygon")).toHaveLength(0);
-      await open("translate");
+      await open("menu");
       expect(boxProps().selectedRegions).toBeNull();
     });
 
     test("preserves layout on OCR changes and invalidates it on layout service changes", async () => {
-      await open("translate");
+      await open("menu");
       act(() =>
         manager.updateSetting({
           ...setting,
@@ -437,7 +443,7 @@ describe("ImageTranslateManager", () => {
       expect(mockSendBgMsg).toHaveBeenCalledTimes(1);
     });
 
-    test.each(["translate", "menu"])(
+    test.each(["context", "menu"])(
       "keeps the selection after a %s read failure and allows retry",
       async (action) => {
         mockReadImage.mockRejectedValueOnce(new Error("read failed"));
@@ -449,7 +455,7 @@ describe("ImageTranslateManager", () => {
         await waitForRead();
         expect(boxProps().sourceError).toBe("");
         expect(boxProps().showBox).toBe(true);
-        expect(boxProps().initialAutoTranslate).toBe(action === "translate");
+        expect(boxProps().initialAutoTranslate).toBe(action === "context");
       }
     );
 
@@ -460,7 +466,7 @@ describe("ImageTranslateManager", () => {
           resolveRead = resolve;
         })
       );
-      act(() => button("translate").click());
+      act(() => button("menu").click());
       await waitForRead();
       act(() => manager.closeBox());
       await act(async () => resolveRead({ blob: new Blob(["image"]) }));
@@ -469,7 +475,7 @@ describe("ImageTranslateManager", () => {
     });
 
     test("closing before the first paint skips image preparation", async () => {
-      act(() => button("translate").click());
+      act(() => button("menu").click());
       act(() => boxProps().onCancelSource());
       await waitForRead();
       expect(mockReadImage).toHaveBeenCalledTimes(1);
@@ -483,7 +489,7 @@ describe("ImageTranslateManager", () => {
           resolveRead = resolve;
         })
       );
-      await open("translate");
+      await open("context");
       const version = boxProps().requestVersion;
       act(() => button("menu").click());
       expect(boxProps().boxVisible).toBe(false);
@@ -497,7 +503,7 @@ describe("ImageTranslateManager", () => {
       expect(mockReadImage).toHaveBeenCalledTimes(2); // analysis plus a single preparation
     });
 
-    test.each(["menu", "translate", "layout", "hidden"])(
+    test.each(["menu", "context", "layout", "hidden"])(
       "clears %s UI before screenshot capture and retains only cached layout",
       async (state) => {
         if (state !== "layout") await open(state === "hidden" ? "menu" : state);
@@ -534,7 +540,7 @@ describe("ImageTranslateManager", () => {
     );
 
     test("switches to another image's layout and rejects the previous popup callbacks", async () => {
-      await open("translate");
+      await open("menu");
       const stale = boxProps();
       const other = image.cloneNode();
       Object.defineProperties(other, {
@@ -570,7 +576,7 @@ describe("ImageTranslateManager", () => {
           resolveRead = resolve;
         })
       );
-      await open("translate");
+      await open("menu");
       mockStart.mockImplementation(() => {});
       await act(async () => manager.startScreenshot());
       await act(async () => resolveRead({ blob: new Blob(["late image"]) }));

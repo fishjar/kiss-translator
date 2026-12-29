@@ -8,6 +8,7 @@ import { hexToHsl, hslToHex } from "../../styles/m3";
 import { useIconAccent } from "../../hooks/useIconAccent";
 import {
   TranslateRoundedIcon,
+  UndoRoundedIcon,
   TuneRoundedIcon,
   ViewQuiltRoundedIcon,
   CloseRoundedIcon,
@@ -22,6 +23,9 @@ export default function DualActionButton({
   onMenuClick,
   onLayoutClick,
   onTranslateClick,
+  translateState,
+  translateError,
+  onDismissError,
   onCancelClick,
   onDownloadClick,
   downloadDisabled = false,
@@ -120,6 +124,18 @@ export default function DualActionButton({
         : i18n("image_hover_btn_layout", "布局分析");
 
   const isLayoutActive = layoutState === "active" && showLayoutOverlay;
+  const translating = translateState === "loading";
+  const translated = translateState === "translated";
+  const translateTitle = translating
+    ? i18n("image_cancel", "取消")
+    : translated
+      ? i18n("image_inline_restore", "恢复原图")
+      : i18n("image_hover_btn_translate", "翻译");
+
+  const dismissError = () => {
+    if (downloadError) setDownloadError(false);
+    else onDismissError?.();
+  };
 
   return (
     <div
@@ -246,8 +262,9 @@ export default function DualActionButton({
       <button
         type="button"
         className="kt-image-dual-btn kt-image-dual-btn--translate"
-        title={i18n("image_hover_btn_translate", "翻译")}
-        aria-label={i18n("image_hover_btn_translate", "翻译")}
+        title={translateTitle}
+        aria-label={translateTitle}
+        aria-busy={translating}
         onClick={handleTranslate}
         style={{
           display: "inline-flex",
@@ -271,7 +288,13 @@ export default function DualActionButton({
           e.currentTarget.style.backgroundColor = accent.primary;
         }}
       >
-        <TranslateRoundedIcon style={{ fontSize: "16px" }} />
+        {translating ? (
+          <CircularProgress size={14} color="inherit" />
+        ) : translated ? (
+          <UndoRoundedIcon style={{ fontSize: "16px" }} />
+        ) : (
+          <TranslateRoundedIcon style={{ fontSize: "16px" }} />
+        )}
       </button>
 
       {onDownloadClick && (
@@ -328,19 +351,17 @@ export default function DualActionButton({
           sx={{ zIndex: 2147483647 }}
           onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
-          open={downloadError}
+          open={downloadError || Boolean(translateError)}
           autoHideDuration={5000}
           onClose={(_, reason) => {
-            if (reason !== "clickaway") setDownloadError(false);
+            if (reason !== "clickaway") dismissError();
           }}
           anchorOrigin={{ vertical: "top", horizontal: "center" }}
         >
-          <Alert
-            severity="error"
-            variant="filled"
-            onClose={() => setDownloadError(false)}
-          >
-            {i18n("image_download_failed", "图片下载失败，请重试")}
+          <Alert severity="error" variant="filled" onClose={dismissError}>
+            {downloadError
+              ? i18n("image_download_failed", "图片下载失败，请重试")
+              : translateError}
           </Alert>
         </Snackbar>
       </Portal>
