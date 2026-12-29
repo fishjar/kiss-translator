@@ -75,8 +75,8 @@ test.each([
     "第一段",
   ],
   [
-    "content after the array",
-    '[{"id":"a","text":"第一段"},{"id":"b","text":"第二段"}]} 以上是译文',
+    "extra closing brackets",
+    '[{"id":"a","text":"第一段"},{"id":"b","text":"第二段"}]]}',
     "第一段",
   ],
   [
@@ -99,6 +99,18 @@ test.each([
   [
     "a truncated item with quoted braces",
     '[{"id":"a","text":"一"},{"id":"b","text":"见 {"x":"y"} 之后',
+  ],
+  [
+    "a last item truncated after quoted array brackets",
+    '[{"id":"a","text":"一"},{"id":"b","text":"See {"x":"y"}] before continuing',
+  ],
+  [
+    "a last item truncated right after quoted array brackets",
+    '[{"id":"a","text":"一"},{"id":"b","text":"See {"x":"y"}]',
+  ],
+  [
+    "text after the array",
+    '[{"id":"a","text":"一"},{"id":"b","text":"二"}]} 以上是译文',
   ],
   [
     "an ambiguous extra field",

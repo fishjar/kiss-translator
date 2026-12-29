@@ -43,12 +43,14 @@ function recoverTranslationItems(raw) {
   for (const [index, header] of headers.entries()) {
     const next = headers[index + 1];
     const chunk = raw.slice(header.index + header[0].length, next?.index);
-    // 非末项之后只能是分隔符；末项须紧跟数组结尾或文本结尾，避免把截断的译文当作完整结果。
+    // 非末项之后只能是分隔符，末项之后只能是多余的右括号；出现其他内容时，匹配到的可能是译文里的 "}]。
     const body = chunk.match(
-      next ? /^([\s\S]*)"\s*\}[\s,[\]]*$/ : /^([\s\S]*)"\s*\}\s*(?:\]|$)/
+      next ? /^([\s\S]*)"\s*\}[\s,[\]]*$/ : /^([\s\S]*)"\s*\}[\s\]}]*$/
     )?.[1];
     // text 之后还有其他字段时，无法区分字段边界与译文中的引号。
     if (body === undefined || /"\s*,\s*"[^"]*"\s*:/.test(body)) return null;
+    // 末项译文里还有未闭合的 {，说明响应可能恰好在译文内的 "} 或 "}] 处被截断。
+    if (!next && body.split("{").length > body.split("}").length) return null;
     items.push({
       id: decodeLooseString(header[1]),
       text: decodeLooseString(body),
