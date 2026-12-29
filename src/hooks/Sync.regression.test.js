@@ -95,6 +95,7 @@ function makeRemote(packets) {
     putFileContents: jest.fn(async (_path, content) => {
       const value = JSON.parse(content);
       packets[value.key] = value;
+      return true;
     }),
   };
 }

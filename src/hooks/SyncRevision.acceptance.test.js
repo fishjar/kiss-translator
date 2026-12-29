@@ -186,6 +186,7 @@ describe("F10 acceptance with real sync metadata and WebDAV comparison", () => {
       putFileContents: jest.fn(async (_path, content) => {
         const packet = JSON.parse(content);
         remotePackets[packet.key] = packet;
+        return true;
       }),
     };
     createClient.mockReturnValue(remoteClient);

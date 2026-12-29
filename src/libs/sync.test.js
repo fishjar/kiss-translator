@@ -176,6 +176,33 @@ describe("WebDAV sync", () => {
     );
   });
 
+  test.each([false, undefined])(
+    "does not advance syncAt when WebDAV returns %s for a PUT",
+    async (result) => {
+      getSyncWithDefault.mockResolvedValue({
+        syncType: "WebDAV",
+        syncUrl: "https://dav.example.invalid",
+        syncUser: "user",
+        syncKey: "password",
+        syncEncryptKey: SYNC_ENCRYPT_KEY,
+        syncMeta: { [SETTING_KEY]: { updateAt: 42, syncAt: 40 } },
+      });
+      const client = {
+        exists: jest.fn().mockResolvedValue(false),
+        createDirectory: jest.fn(),
+        putFileContents: jest.fn().mockResolvedValue(result),
+      };
+      createClient.mockReturnValue(client);
+
+      await expect(syncData(SETTING_KEY, { local: true })).rejects.toThrow(
+        "WebDAV upload was not confirmed"
+      );
+      expect(client.createDirectory).toHaveBeenCalledWith("/kiss-translator");
+      expect(client.putFileContents).toHaveBeenCalledTimes(1);
+      expect(putSync).not.toHaveBeenCalled();
+    }
+  );
+
   test("applies different remote data with an equal initial timestamp", async () => {
     getSyncWithDefault.mockResolvedValue({
       syncType: "WebDAV",

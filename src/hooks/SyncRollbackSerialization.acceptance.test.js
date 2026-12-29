@@ -153,6 +153,7 @@ describe("manual sync compensation serialization", () => {
       getFileContents: jest.fn(async () => JSON.stringify(remote)),
       putFileContents: jest.fn(async (_path, content) => {
         remote = JSON.parse(content);
+        return true;
       }),
     });
 
