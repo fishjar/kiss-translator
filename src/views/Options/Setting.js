@@ -246,6 +246,41 @@ export function AutoTranslateClipboardSetting({ value, onChange }) {
 /**
  * 基本查词/运行设置中心页面 (Settings)
  */
+function LanguageMultiSelect({ name, value, label, helperText, onChange }) {
+  return (
+    <TextField
+      select
+      size="small"
+      label={label}
+      helperText={helperText}
+      name={name}
+      value={value}
+      onChange={onChange}
+      SelectProps={{
+        multiple: true,
+        // 多选关闭态 trigger 显示纯文本 join；勾选字形只留在菜单行内。
+        renderValue: (selected) =>
+          selected
+            .map(
+              (langKey) =>
+                OPT_LANGS_TO.find(([k]) => k === langKey)?.[1] ?? langKey
+            )
+            .join(", "),
+      }}
+    >
+      {OPT_LANGS_TO.map(([langKey, langName]) => (
+        <MenuItem key={langKey} value={langKey}>
+          <MenuCheckGlyph
+            checked={Array.isArray(value) && value.includes(langKey)}
+            style={{ marginRight: 10 }}
+          />
+          {langName}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+
 export default function Settings() {
   const i18n = useI18n();
   // 设置 Hook
@@ -301,6 +336,7 @@ export default function Settings() {
     logLevel = 1,
     preInit = true,
     skipLangs = [],
+    autoTranslateLangs = [],
     translateVariants = true,
     parseLatex = false,
     autoTranslateClipboard = false,
@@ -649,38 +685,22 @@ export default function Settings() {
         </Box>
 
         {/* 翻译跳过语言：遇到选中的目标语言时跳过自动网页翻译 */}
-        <TextField
-          select
-          size="small"
-          label={i18n("skip_langs")}
-          helperText={i18n("skip_langs_helper")}
+        <LanguageMultiSelect
           name="skipLangs"
           value={skipLangs}
+          label={i18n("skip_langs")}
+          helperText={i18n("skip_langs_helper")}
           onChange={handleChange}
-          SelectProps={{
-            multiple: true,
-            // 多选关闭态 trigger 显示纯文本 join；勾选字形只留在菜单行内。
-            renderValue: (selected) =>
-              selected
-                .map(
-                  (langKey) =>
-                    OPT_LANGS_TO.find(([k]) => k === langKey)?.[1] ?? langKey
-                )
-                .join(", "),
-          }}
-        >
-          {OPT_LANGS_TO.map(([langKey, langName]) => (
-            <MenuItem key={langKey} value={langKey}>
-              <MenuCheckGlyph
-                checked={
-                  Array.isArray(skipLangs) && skipLangs.includes(langKey)
-                }
-                style={{ marginRight: 10 }}
-              />
-              {langName}
-            </MenuItem>
-          ))}
-        </TextField>
+        />
+
+        {/* 自动翻译语言：全局未开启自动翻译且无站点规则禁用时，检测到对应语言自动开启翻译 */}
+        <LanguageMultiSelect
+          name="autoTranslateLangs"
+          value={autoTranslateLangs}
+          label={i18n("auto_translate_langs")}
+          helperText={i18n("auto_translate_langs_helper")}
+          onChange={handleChange}
+        />
 
         {/* 是否全局隐藏内容页面右侧的悬浮查词小图标 FAB */}
         <TextField

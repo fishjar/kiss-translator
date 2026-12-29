@@ -1301,4 +1301,32 @@ describe("Settings check update", () => {
     expect(input.value).toBe("false");
     act(() => root.unmount());
   });
+
+  test("renders autoTranslateLangs multi-select and updates selected languages", async () => {
+    useSetting.mockReturnValue({
+      setting: { ...setting, autoTranslateLangs: ["zh-CN"] },
+      updateSetting,
+    });
+    const { container, root } = await renderSettings();
+    const input = container.querySelector('input[name="autoTranslateLangs"]');
+    expect(input).not.toBeNull();
+    expect(input.value).toBe("zh-CN");
+
+    const select = input
+      .closest(".MuiInputBase-root")
+      .querySelector('[role="combobox"]');
+    act(() => {
+      select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    act(() => {
+      document.body
+        .querySelector('[role="option"][data-value="ja"]')
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(updateSetting).toHaveBeenCalledWith({
+      autoTranslateLangs: ["zh-CN", "ja"],
+    });
+    act(() => root.unmount());
+  });
 });

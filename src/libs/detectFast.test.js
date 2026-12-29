@@ -1,8 +1,18 @@
-import {
+jest.mock("./browser", () => ({
+  browser: {
+    i18n: {
+      detectLanguage: jest.fn(),
+    },
+  },
+}));
+
+const { browser } = require("./browser");
+const {
   detectLangFast,
+  detectPageLangFast,
   isPureNumberText,
   normalizeZhLang,
-} from "./detectFast";
+} = require("./detectFast");
 
 describe("isPureNumberText", () => {
   test("accepts plain numbers of any length", () => {
@@ -82,5 +92,112 @@ describe("detectLangFast", () => {
     expect(await detectLangFast("")).toBe("");
     expect(await detectLangFast("   ")).toBe("");
     expect(await detectLangFast(null)).toBe("");
+  });
+});
+
+describe("detectPageLangFast", () => {
+  beforeEach(() => {
+    browser.i18n.detectLanguage.mockReset();
+    browser.i18n.detectLanguage.mockResolvedValue({
+      isReliable: false,
+      languages: [],
+    });
+  });
+
+  test("fast-paths unambiguous non-Latin scripts without calling browser.i18n", async () => {
+    expect(
+      await detectPageLangFast(
+        "京东商城官方旗舰店 苹果笔记本电脑 现货顺丰包邮 全国联保"
+      )
+    ).toBe("zh-CN");
+    expect(
+      await detectPageLangFast(
+        "這是一個用於測試繁體中文網頁自動翻譯功能的範例頁面"
+      )
+    ).toBe("zh-TW");
+    expect(
+      await detectPageLangFast(
+        "これはウェブページの自動翻訳機能をテストするための日本語テキストです。"
+      )
+    ).toBe("ja");
+    expect(
+      await detectPageLangFast(
+        "이것은 웹 페이지 자동 번역 기능을 테스트하기 위한 한국어 문장입니다."
+      )
+    ).toBe("ko");
+    expect(browser.i18n.detectLanguage).not.toHaveBeenCalled();
+  });
+
+  test("prefers browser.i18n.detectLanguage for Latin and Cyrillic so pt/it/vi/uk/bg are not misclassified", async () => {
+    browser.i18n.detectLanguage
+      .mockResolvedValueOnce({
+        isReliable: true,
+        languages: [{ language: "pt", percentage: 99 }],
+      })
+      .mockResolvedValueOnce({
+        isReliable: true,
+        languages: [{ language: "uk", percentage: 99 }],
+      })
+      .mockResolvedValueOnce({
+        isReliable: true,
+        languages: [{ language: "vi", percentage: 99 }],
+      });
+
+    expect(
+      await detectPageLangFast(
+        "Este guia mostra como configurar a extensão de tradução no navegador."
+      )
+    ).toBe("pt");
+    expect(
+      await detectPageLangFast(
+        "Це українська сторінка для перевірки автоматичного перекладу тексту."
+      )
+    ).toBe("uk");
+    expect(
+      await detectPageLangFast(
+        "Hướng dẫn cài đặt tiện ích dịch tự động trên trình duyệt hiện đại."
+      )
+    ).toBe("vi");
+    expect(browser.i18n.detectLanguage).toHaveBeenCalledTimes(3);
+  });
+
+  test("resists navbar language-switcher noise and mixed e-commerce brand names", async () => {
+    expect(
+      await detectPageLangFast(
+        "中文 GitHub Documentation: The complete guide for developers building browser extensions and testing them in Chromium."
+      )
+    ).toBe("en");
+    expect(
+      await detectPageLangFast(
+        "优衣库の官方旗舰店 2026新款纯棉短袖T恤男装女装宽松百搭休闲上衣现货顺丰包邮"
+      )
+    ).toBe("zh-CN");
+    expect(
+      await detectPageLangFast(
+        "Apple MacBook Pro M4 Max 36GB 1TB 苹果笔记本电脑官方旗舰店现货顺丰包邮"
+      )
+    ).toBe("zh-CN");
+  });
+
+  test("falls back cleanly to Latin/Cyrillic heuristics and docLang when browser.i18n is unavailable", async () => {
+    expect(
+      await detectPageLangFast(
+        "La guía rápida para entender cómo funciona el sistema de traducción automática en el navegador."
+      )
+    ).toBe("es");
+    expect(
+      await detectPageLangFast(
+        "Це українська сторінка для перевірки автоматичного перекладу тексту.",
+        { docLang: "uk" }
+      )
+    ).toBe("uk");
+    // 简繁中性汉字借助 docLang 消歧
+    expect(
+      await detectPageLangFast("日本東京大阪旅行指南", { docLang: "zh-Hant" })
+    ).toBe("zh-TW");
+    // 油猴环境下非启发式文字借助 docLang 兜底
+    expect(
+      await detectPageLangFast("مرحبا بكم في صفحة الاختبار", { docLang: "ar" })
+    ).toBe("ar");
   });
 });

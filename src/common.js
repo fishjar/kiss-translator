@@ -8,6 +8,10 @@ import { isIframe } from "./libs/iframe";
 import { genEventName } from "./libs/utils";
 import { handlePing, injectScript } from "./libs/gm";
 import { matchRule } from "./libs/rules";
+import {
+  canAutoTranslatePage,
+  shouldAutoTranslatePage,
+} from "./libs/autoTranslateLangs";
 import { trySyncAllSubRules } from "./libs/subRules";
 import { isInBlacklist } from "./libs/blacklist";
 import { isFabHiddenOnPage } from "./libs/fabVisibility";
@@ -311,6 +315,15 @@ export async function run(isUserscript = false) {
 
     // 7. 匹配当前网页专用的规则 (三级规则合并：个人 > 订阅 > 内置全局)
     const rule = await matchRule(href, setting);
+    const hasAutoTranslateLangs =
+      Array.isArray(setting.autoTranslateLangs) &&
+      setting.autoTranslateLangs.length > 0;
+    if (!isPdfDocument && canAutoTranslatePage(rule, setting)) {
+      await waitForDocumentReady();
+      if (await shouldAutoTranslatePage({ rule, setting })) {
+        rule.transOpen = "true";
+      }
+    }
     const favWords = await getFavWords(rule);
     const fabConfig = { ...(await getFabWithDefault()) };
     // Resolve the same page preference used by the FAB visibility action.
@@ -323,9 +336,14 @@ export async function run(isUserscript = false) {
     const latestApiSetting = isUserscript
       ? setting
       : await getSettingWithDefault();
-    const runtimeSetting = Array.isArray(latestApiSetting?.transApis)
+    let runtimeSetting = Array.isArray(latestApiSetting?.transApis)
       ? { ...setting, transApis: latestApiSetting.transApis }
       : setting;
+    if (hasAutoTranslateLangs && rule.transOpen !== "true") {
+      // 启用按语言自动翻译且本页未开启翻译（未命中语言或站点显式禁用）时跳过 Translator 预初始化，
+      // 确保对非目标语言页面零 Translator 内容监听、零正文扫描、零翻译 API 调用
+      runtimeSetting = { ...runtimeSetting, preInit: false };
+    }
 
     // 8. 创建翻译调度器管理器并启动
     const translatorManager = new TranslatorManager({

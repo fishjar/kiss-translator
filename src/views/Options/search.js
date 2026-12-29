@@ -26,6 +26,7 @@ export const SETTINGS_SEARCH_KEYS = {
     "log_level",
     "check_update",
     "skip_langs",
+    "auto_translate_langs",
     "hide_fab_button",
     "fab_half_hide",
     "fab_exception_list",

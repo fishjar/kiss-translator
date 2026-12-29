@@ -384,6 +384,26 @@ describe("rules enabled state", () => {
     }
   );
 
+  test("preserves an explicit site transOpen: false saved from popup even when global transOpen is false", async () => {
+    getRulesWithDefault.mockResolvedValue([
+      { ...GLOBLA_RULE, transOpen: "false" },
+    ]);
+
+    await saveRule({ pattern: "item.jd.com", transOpen: "false" });
+
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules[0]).toMatchObject({
+      pattern: "item.jd.com",
+      transOpen: "false",
+    });
+
+    const { effective } = deriveRuleContext("https://item.jd.com/1001.html", {
+      personalRules: savedRules,
+    });
+    expect(effective.transOpen).toBe("false");
+    expect(effective.transOpenExplicit).toBe(true);
+  });
+
   test("normalizes enabled field when checking imported rules", () => {
     const rules = checkRules([
       {

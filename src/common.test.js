@@ -571,4 +571,109 @@ describe("common iframe startup", () => {
       delete globalThis.GM;
     }
   });
+
+  describe("autoTranslateLangs startup", () => {
+    test("enables page translation automatically on matching language when disabled only globally", async () => {
+      document.title = "京东商城";
+      document.body.innerHTML =
+        "<main><p>苹果笔记本电脑官方旗舰店现货顺丰包邮，支持七天无理由退货。</p></main>";
+      getSettingWithDefault.mockResolvedValue({
+        blacklist: "",
+        preInit: true,
+        autoTranslateLangs: ["zh-CN"],
+        skipLangs: [],
+        tranboxSetting: { blacklist: "", transOpen: true },
+        inputRule: { blacklist: "", transOpen: true },
+        mouseHoverSetting: { blacklist: "", useMouseHover: true },
+        logLevel: 1,
+      });
+      matchRule.mockResolvedValue({
+        transOpen: "false",
+        transOpenExplicit: false,
+        toLang: "en",
+        highlightWords: "-",
+      });
+
+      await run();
+
+      expect(TranslatorManager).toHaveBeenCalledTimes(1);
+      expect(TranslatorManager.mock.calls[0][0].rule.transOpen).toBe("true");
+      expect(TranslatorManager.mock.calls[0][0].setting.preInit).toBe(true);
+    });
+
+    test("keeps transOpen false and disables preInit on non-matching English pages (0 DOM mutations / 0 pre-scan)", async () => {
+      document.title = "English Docs";
+      document.body.innerHTML =
+        "<main><p>The complete documentation for configuring browser extensions and rules.</p></main>";
+      const beforeHtml = document.body.innerHTML;
+      getSettingWithDefault.mockResolvedValue({
+        blacklist: "",
+        preInit: true,
+        autoTranslateLangs: ["zh-CN"],
+        skipLangs: [],
+        tranboxSetting: { blacklist: "", transOpen: true },
+        inputRule: { blacklist: "", transOpen: true },
+        mouseHoverSetting: { blacklist: "", useMouseHover: true },
+        logLevel: 1,
+      });
+      matchRule.mockResolvedValue({
+        transOpen: "false",
+        transOpenExplicit: false,
+        toLang: "en",
+        highlightWords: "-",
+      });
+
+      await run();
+
+      expect(document.body.innerHTML).toBe(beforeHtml);
+      expect(TranslatorManager).toHaveBeenCalledTimes(1);
+      expect(TranslatorManager.mock.calls[0][0].rule.transOpen).toBe("false");
+      expect(TranslatorManager.mock.calls[0][0].setting.preInit).toBe(false);
+    });
+
+    test("does not override an explicit domain rule with transOpen: false", async () => {
+      document.title = "京东商城";
+      document.body.innerHTML =
+        "<main><p>苹果笔记本电脑官方旗舰店现货顺丰包邮。</p></main>";
+      getSettingWithDefault.mockResolvedValue({
+        blacklist: "",
+        preInit: true,
+        autoTranslateLangs: ["zh-CN"],
+        skipLangs: [],
+        tranboxSetting: { blacklist: "", transOpen: true },
+        inputRule: { blacklist: "", transOpen: true },
+        mouseHoverSetting: { blacklist: "", useMouseHover: true },
+        logLevel: 1,
+      });
+      matchRule.mockResolvedValue({
+        transOpen: "false",
+        transOpenExplicit: true,
+        toLang: "en",
+        highlightWords: "-",
+      });
+
+      await run();
+
+      expect(TranslatorManager).toHaveBeenCalledTimes(1);
+      expect(TranslatorManager.mock.calls[0][0].rule.transOpen).toBe("false");
+      expect(TranslatorManager.mock.calls[0][0].setting.preInit).toBe(false);
+    });
+
+    test("never auto-translates a blacklisted site even when autoTranslateLangs matches", async () => {
+      document.title = "京东商城";
+      document.body.innerHTML =
+        "<main><p>苹果笔记本电脑官方旗舰店现货顺丰包邮。</p></main>";
+      isInBlacklist.mockReturnValue(true);
+      getSettingWithDefault.mockResolvedValue({
+        blacklist: "jd.com",
+        autoTranslateLangs: ["zh-CN"],
+        logLevel: 1,
+      });
+
+      await run();
+
+      expect(matchRule).not.toHaveBeenCalled();
+      expect(TranslatorManager).not.toHaveBeenCalled();
+    });
+  });
 });

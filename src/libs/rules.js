@@ -258,6 +258,13 @@ export const deriveRuleContext = (
   // Apply global, subscribed and personal rules in increasing priority.
   const inherited = mergeRules(globalRule, matchedSubRule);
   const finalRule = mergeRules(inherited, matchedPersonalRule);
+  // 启动期只读元数据（类似 terminologySources）：标记 transOpen 是否由站点级规则显式覆盖，
+  // 供按语言自动翻译判定优先级（不持久化到存储）
+  finalRule.transOpenExplicit = Boolean(
+    (matchedPersonalRule?.transOpen &&
+      matchedPersonalRule.transOpen !== GLOBAL_KEY) ||
+      (matchedSubRule?.transOpen && matchedSubRule.transOpen !== GLOBAL_KEY)
+  );
   finalRule.terminologySources = [
     matchedPersonalRule,
     matchedSubRule,
@@ -358,6 +365,11 @@ const applySavedRule = (rules, curRule) => {
             ? "false"
             : DEFAULT_RULE[key];
       newRule[key] = value === globalRule[key] ? DEFAULT_RULE[key] : value;
+      return;
+    }
+    if (key === "transOpen" && curRule[key] === "false") {
+      // 显式保存的站点级关闭状态不能压缩为 "*"，否则按语言自动翻译会在刷新后重新开启
+      newRule[key] = "false";
       return;
     }
     newRule[key] =
