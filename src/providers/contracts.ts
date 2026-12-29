@@ -69,8 +69,11 @@ export interface TranslationInput {
     url?: string;
   };
 }
+export interface TranslatedTextItem extends TextItem {
+  sourceLanguage?: string;
+}
 export interface TranslationResult {
-  items: TextItem[];
+  items: TranslatedTextItem[];
   sourceLanguage?: string;
 }
 export type MessageContent =

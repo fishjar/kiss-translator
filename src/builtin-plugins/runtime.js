@@ -35,6 +35,20 @@ import {
   handleNativeSubtitle as handleSubtitle,
 } from "../apis/trans";
 
+/**
+ * Return a batch-level sourceLanguage only when every item reports the same
+ * non-empty detected language; otherwise omit it so mixed-language or partially
+ * detected batches never fall back to another item's language.
+ */
+function resolveBatchSourceLanguage(items) {
+  if (!items.length) return undefined;
+  const first = items[0].sourceLanguage;
+  if (!first) return undefined;
+  return items.every((item) => item.sourceLanguage === first)
+    ? first
+    : undefined;
+}
+
 function languageOptions(input, api, nativeOptions = {}) {
   const fromLang = input.sourceLanguage || "auto";
   const toLang = input.targetLanguage || input.language || "zh-CN";
@@ -78,7 +92,6 @@ const handlers = {
     if (api.apiType === OPT_TRANS_BUILTINAI) {
       const { apiTranslate } = await import("../apis");
       const result = [];
-      let sourceLanguage;
       for (const item of input.items) {
         const { trText, srCode } = await apiTranslate({
           text: item.text,
@@ -89,15 +102,18 @@ const handlers = {
           signal: ctx.signal,
           useCache: false,
         });
-        result.push({ id: item.id, text: trText });
-        sourceLanguage ||= srCode;
+        result.push({
+          id: item.id,
+          text: trText,
+          ...(srCode && { sourceLanguage: srCode }),
+        });
       }
+      const sourceLanguage = resolveBatchSourceLanguage(result);
       return { items: result, ...(sourceLanguage && { sourceLanguage }) };
     }
     const completed = new Map();
     const partials = new Map();
     const texts = input.items.map((item) => item.text);
-    let sourceLanguage;
     for await (const item of handleTranslate(texts, {
       ...ctx.nativeOptions,
       apiSetting: {
@@ -139,8 +155,17 @@ const handlers = {
           "Native translation returned an unknown ID."
         );
       if (item.result) {
-        completed.set(id, { id, text: item.result[0] });
-        sourceLanguage ||= item.result[1];
+        // Keep each segment's detected language so mixed-language batches do
+        // not overwrite subsequent items with the first item's sourceLanguage.
+        const itemSourceLanguage =
+          typeof item.result[1] === "string" && item.result[1]
+            ? item.result[1]
+            : undefined;
+        completed.set(id, {
+          id,
+          text: item.result[0],
+          ...(itemSourceLanguage && { sourceLanguage: itemSourceLanguage }),
+        });
         if (ctx.options.streaming)
           await ctx.emit({ type: "item.complete", id, text: item.result[0] });
       } else if (typeof item.partialText === "string") {
@@ -159,8 +184,12 @@ const handlers = {
         partials.set(id, item.partialText);
       }
     }
+    const items = input.items
+      .map((item) => completed.get(item.id))
+      .filter(Boolean);
+    const sourceLanguage = resolveBatchSourceLanguage(items);
     return {
-      items: input.items.map((item) => completed.get(item.id)).filter(Boolean),
+      items,
       ...(sourceLanguage && { sourceLanguage }),
     };
   },
