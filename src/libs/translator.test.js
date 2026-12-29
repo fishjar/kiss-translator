@@ -2968,9 +2968,11 @@ describe("Translator rule styles", () => {
         expect(
           document.querySelectorAll(".kiss-translator-wrapper svg")
         ).toHaveLength(0);
-        expect(document.getElementById("root").textContent).not.toContain(
-          "Original"
+        const hiddenOriginals = document.querySelectorAll(
+          '.kiss-translator-original[data-kiss-hidden="true"]'
         );
+        expect(hiddenOriginals).toHaveLength(30);
+        expect(getComputedStyle(hiddenOriginals[0]).display).toBe("none");
         translator.disable();
         expect(document.elementFromPoint).toHaveBeenCalledTimes(3);
         expect(window.scrollBy).toHaveBeenLastCalledWith(0, -300);
@@ -3138,7 +3140,7 @@ describe("Translator rule styles", () => {
         await runFrame();
         expect(
           document.querySelectorAll("template.kiss-translator-backup")
-        ).toHaveLength(transOnly === "true" ? 0 : 30);
+        ).toHaveLength(0);
         const originalVisible = document
           .getElementById("root")
           .textContent.includes("Original");
@@ -3231,7 +3233,7 @@ describe("Translator rule styles", () => {
       reading.getBoundingClientRect = jest.fn(() => ({
         width: 100,
         height: 20,
-        top: reading.querySelector("template") ? 130 : 100,
+        top: reading.querySelector('[data-kiss-hidden="true"]') ? 130 : 100,
       }));
       original.getBoundingClientRect = jest.fn(() => ({
         width: 100,
@@ -3246,7 +3248,10 @@ describe("Translator rule styles", () => {
       await flushAsync();
       await runFrame();
       await runFrame();
-      expect(original.isConnected).toBe(false);
+      expect(original.isConnected).toBe(true);
+      expect(
+        reading.querySelector("span").getAttribute("data-kiss-hidden")
+      ).toBe("true");
       expect(reading.getBoundingClientRect).toHaveBeenCalledTimes(2);
       expect(window.scrollBy).toHaveBeenLastCalledWith(0, 30);
     });
@@ -4511,9 +4516,11 @@ describe("Translator rule styles", () => {
         const formula = target.querySelector(".MathJax");
         translator.updateRule({ transOnly: "true" });
         await flushMutations();
-        expect(target.contains(formula)).toBe(false);
+        expect(target.contains(formula)).toBe(true);
+        expect(formula.getAttribute("data-kiss-hidden")).toBe("true");
         translator.updateRule({ transOnly: "false" });
         await flushMutations();
+        expect(formula.hasAttribute("data-kiss-hidden")).toBe(false);
         expect(target.querySelector(".MathJax")).toBe(formula);
         translator.disable();
         expect(target.querySelector(".MathJax")).toBe(formula);
@@ -4599,7 +4606,14 @@ describe("Translator rule styles", () => {
 
         translator.updateRule({ transOnly: "true" });
         await flushAsync();
-        expect(originals.every((node) => !target.contains(node))).toBe(true);
+        expect(originals.every((node) => target.contains(node))).toBe(true);
+        expect(
+          originals.every((node) =>
+            node.nodeType === Node.TEXT_NODE
+              ? node.nodeValue === ""
+              : node.getAttribute("data-kiss-hidden") === "true"
+          )
+        ).toBe(true);
         translator.updateRule({ transOnly: "false" });
         await flushAsync();
         translator.disable();
@@ -4887,15 +4901,16 @@ describe("Translator rule styles", () => {
         await flushAsync();
 
         const translatedLink = host.querySelector(translatedLinkSelector);
-        const backup = host.querySelector(
-          `template.${Translator.KISS_CLASS.backup}`
-        );
-        expect(backup.content.contains(label)).toBe(true);
-        expect(source.isConnected).toBe(false);
+        expect(
+          host.querySelector(`template.${Translator.KISS_CLASS.backup}`)
+        ).toBeNull();
+        expect(source.isConnected).toBe(true);
+        expect(host.contains(label)).toBe(true);
+        expect(source.closest('[data-kiss-hidden="true"]')).not.toBeNull();
         translatedLink.click();
         expect(events).toEqual([[source, true, translatedLink.href]]);
-        expect(backup.content.contains(label)).toBe(true);
-        expect(source.isConnected).toBe(false);
+        expect(source.isConnected).toBe(true);
+        expect(source.closest('[data-kiss-hidden="true"]')).not.toBeNull();
         await flushMutations();
         expect(apiTranslate).toHaveBeenCalledTimes(1);
         expect(host.querySelector(translatedLinkSelector)).toBe(translatedLink);
@@ -4927,7 +4942,8 @@ describe("Translator rule styles", () => {
 
       expect(hostClicks).toEqual([[source, true]]);
       expect(click.defaultPrevented).toBe(false);
-      expect(source.isConnected).toBe(false);
+      expect(source.isConnected).toBe(true);
+      expect(source.getAttribute("data-kiss-hidden")).toBe("true");
     });
 
     test("syncs href updated by a site click handler before native navigation in translation-only mode", async () => {
@@ -4954,7 +4970,8 @@ describe("Translator rule styles", () => {
 
       expect(click.defaultPrevented).toBe(false);
       expect(translatedLink.getAttribute("href")).toBe("#updated");
-      expect(source.isConnected).toBe(false);
+      expect(source.isConnected).toBe(true);
+      expect(source.getAttribute("data-kiss-hidden")).toBe("true");
     });
 
     test("allows native download when a site click handler sets download dynamically in translation-only mode", async () => {
@@ -4981,10 +4998,11 @@ describe("Translator rule styles", () => {
 
       expect(click.defaultPrevented).toBe(false);
       expect(translatedLink.getAttribute("download")).toBe("report.pdf");
-      expect(source.isConnected).toBe(false);
+      expect(source.isConnected).toBe(true);
+      expect(source.getAttribute("data-kiss-hidden")).toBe("true");
     });
 
-    test("defers detaching source link when a site handler stops propagation without preventing default", async () => {
+    test("keeps source link connected when a site handler stops propagation without preventing default", async () => {
       document.body.innerHTML =
         '<main id="root"><p>Read <a href="#details">the details</a> before continuing.</p></main>';
       const host = document.querySelector("p");
@@ -5009,7 +5027,8 @@ describe("Translator rule styles", () => {
       expect(click.defaultPrevented).toBe(true);
       expect(source.isConnected).toBe(true);
       jest.advanceTimersByTime(0);
-      expect(source.isConnected).toBe(false);
+      expect(source.isConnected).toBe(true);
+      expect(source.getAttribute("data-kiss-hidden")).toBe("true");
     });
 
     test("observes source changes made by a link handler in translation-only mode", async () => {
@@ -5125,7 +5144,8 @@ describe("Translator rule styles", () => {
       expect(component.isConnected).toBe(true);
       const inner = original.querySelector(innerSelector);
       expect(inner.textContent).toBe("译文 Read the details");
-      expect(label.isConnected).toBe(false);
+      expect(label.isConnected).toBe(true);
+      expect(label.parentElement.getAttribute("data-kiss-hidden")).toBe("true");
       expect(observed.mock.calls).not.toContainEqual([component]);
       const click = new MouseEvent("click", {
         bubbles: true,
@@ -5151,7 +5171,8 @@ describe("Translator rule styles", () => {
       expect(label.parentElement.closest("a")).toBe(original);
       translator.updateRule({ transOnly: "true" });
       await flushMutations();
-      expect(label.isConnected).toBe(false);
+      expect(label.isConnected).toBe(true);
+      expect(label.parentElement.getAttribute("data-kiss-hidden")).toBe("true");
       inner.click();
       expect(siteClick).toHaveBeenCalledTimes(2);
 
@@ -6219,14 +6240,22 @@ describe("Translator rule styles", () => {
         ["native"]
       );
       await flushAsync();
-      const { highlight, inner, backup, warpper } = Translator.KISS_CLASS;
+      const { highlight, inner, warpper } = Translator.KISS_CLASS;
       const target = document.getElementById("target");
       const translation = target.querySelector(`.${inner}`);
       const favorite = translation.querySelector(`.${highlight}`);
-      const savedOriginal = target.querySelector(`template.${backup}`).content;
-      expect(savedOriginal.querySelector(`.${highlight}`).textContent).toBe(
-        "native"
-      );
+      const sourceHighlights = () =>
+        [...target.querySelectorAll(`.${highlight}`)].filter(
+          (node) => !translation.contains(node)
+        );
+      expect(sourceHighlights().map((node) => node.textContent)).toEqual([
+        "native",
+      ]);
+      expect(
+        sourceHighlights().every((node) =>
+          Boolean(node.closest('[data-kiss-hidden="true"]'))
+        )
+      ).toBe(true);
       expect(favorite?.textContent ?? null).toBe(both ? "原生" : null);
 
       [
@@ -6239,9 +6268,14 @@ describe("Translator rule styles", () => {
           })
         );
       });
-      expect(savedOriginal.querySelector(`.${highlight}`).textContent).toBe(
-        "interface"
-      );
+      expect(sourceHighlights().map((node) => node.textContent)).toEqual([
+        "interface",
+      ]);
+      expect(
+        sourceHighlights().every((node) =>
+          Boolean(node.closest('[data-kiss-hidden="true"]'))
+        )
+      ).toBe(true);
       translator.updateRule({ transOnly: "false" });
       await flushMutations();
       const originalNodes = [...target.childNodes].filter(
@@ -6447,7 +6481,7 @@ describe("Translator rule styles", () => {
       OPT_HIGHLIGHT_WORDS_AFTERTRANS,
       OPT_HIGHLIGHT_WORDS_BOTH,
     ])(
-      "only updates backups of remaining translation-only hosts (%s)",
+      "only updates hidden originals of remaining translation-only hosts (%s)",
       async (mode) => {
         document.body.innerHTML =
           '<main id="root"><p>Old library</p><p>Current library</p></main>';
@@ -6462,16 +6496,14 @@ describe("Translator rule styles", () => {
         );
         await flushMutations();
         const [old, current] = document.querySelectorAll("p");
-        const backup = `template.${Translator.KISS_CLASS.backup}`;
-        const oldSource = old.querySelector(backup).content;
-        const currentSource = current.querySelector(backup).content;
         old.remove();
         await flushMutations();
         changeFavorite("library", true);
-        expect(oldSource.querySelector(highlight)).toBeNull();
-        expect(currentSource.querySelector(highlight).textContent).toBe(
-          "library"
-        );
+        expect(old.querySelector(highlight)).toBeNull();
+        expect(current.querySelector(highlight).textContent).toBe("library");
+        expect(
+          current.querySelector(highlight).getAttribute("data-kiss-hidden")
+        ).toBe("true");
 
         translator.updateRule({ transOnly: "false" });
         await flushMutations();
@@ -6851,10 +6883,23 @@ describe("Translator rule styles", () => {
     await flushAsync();
     translator.updateRule({ transOnly: "true" });
     await flushAsync();
-    expect(host.querySelector("b, i")).toBeNull();
-    expect(host.textContent).toMatch(/First translation\s+Second translation/);
+    expect(
+      [...host.querySelectorAll("b, i")].every(
+        (el) => el.getAttribute("data-kiss-hidden") === "true"
+      )
+    ).toBe(true);
+    expect(
+      [...host.querySelectorAll(`.${Translator.KISS_CLASS.warpper}`)].map(
+        (el) => el.textContent.trim()
+      )
+    ).toEqual(["First translation", "Second translation"]);
     translator.updateRule({ transOnly: "false" });
     await flushAsync();
+    expect(
+      [...host.querySelectorAll("b, i")].every(
+        (el) => !el.hasAttribute("data-kiss-hidden")
+      )
+    ).toBe(true);
     expect([...host.children]).toEqual(originals);
     expect(apiTranslate).not.toHaveBeenCalled();
   });
@@ -6884,7 +6929,9 @@ describe("Translator rule styles", () => {
     translator.updateRule({ transOnly: "true" });
     await flushAsync();
 
-    expect(document.querySelector("h3 a")).toBeNull();
+    expect(
+      document.querySelector("h3 a")?.getAttribute("data-kiss-hidden")
+    ).toBe("true");
     expect(document.querySelector("h3").textContent).toContain(
       "Existing translation"
     );
@@ -6892,6 +6939,9 @@ describe("Translator rule styles", () => {
     translator.updateRule({ transOnly: "false" });
     await flushAsync();
 
+    expect(
+      document.querySelector("h3 a")?.hasAttribute("data-kiss-hidden")
+    ).toBe(false);
     expect(document.querySelector("h3 a")?.textContent).toBe(
       "How to fix playback buttons?"
     );
@@ -6977,14 +7027,17 @@ describe("Translator rule styles", () => {
     });
     shadowRoot.innerHTML = "<p>Shadow content</p>";
     const observe = jest.spyOn(MutationObserver.prototype, "observe");
+    try {
+      createTranslator({ scanAll: "true" });
+      await flushAsync();
 
-    createTranslator({ scanAll: "true" });
-    await flushAsync();
-
-    expect(observe).toHaveBeenCalledWith(
-      shadowRoot,
-      expect.objectContaining({ subtree: true })
-    );
+      expect(observe).toHaveBeenCalledWith(
+        shadowRoot,
+        expect.objectContaining({ subtree: true })
+      );
+    } finally {
+      observe.mockRestore();
+    }
   });
 
   test("does not pass SVG elements to the Chrome closed shadow root API", async () => {
@@ -7616,10 +7669,20 @@ describe("Translator rule styles", () => {
         `.${Translator.KISS_CLASS.warpper}`
       );
       const inner = wrapper.querySelector(`.${Translator.KISS_CLASS.inner}`);
-      expect(target.textContent).not.toContain("Hello inline original");
+      const isOriginalHidden = () => {
+        if (wrapOriginal === "true") {
+          const orig = target.querySelector(
+            `.${Translator.KISS_CLASS.original}`
+          );
+          return orig?.getAttribute("data-kiss-hidden") === "true";
+        }
+        return !target.textContent.includes("Hello inline original");
+      };
+      expect(isOriginalHidden()).toBe(true);
 
       inner.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
       jest.advanceTimersByTime(300);
+      expect(isOriginalHidden()).toBe(false);
       expect(target.textContent).toContain("Hello inline original");
 
       // The translation is now hidden, so the browser reports the pointer moving
@@ -7633,6 +7696,7 @@ describe("Translator rule styles", () => {
         new MouseEvent("mouseout", { bubbles: true, relatedTarget: restored })
       );
       restored.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      expect(isOriginalHidden()).toBe(false);
       expect(target.textContent).toContain("Hello inline original");
 
       restored.dispatchEvent(
@@ -7641,7 +7705,7 @@ describe("Translator rule styles", () => {
           relatedTarget: document.body,
         })
       );
-      expect(target.textContent).not.toContain("Hello inline original");
+      expect(isOriginalHidden()).toBe(true);
     }
   );
 
@@ -8142,7 +8206,7 @@ describe("Translator rule styles", () => {
     expect(apiTranslate).toHaveBeenCalledTimes(requestCount);
   });
 
-  test("moves a wrapped original through translation-only mode and cleans it up", async () => {
+  test("toggles a wrapped original in place through translation-only mode and cleans it up", async () => {
     document.body.innerHTML =
       '<main id="root"><p id="target">Hidden original</p></main>';
     const target = document.getElementById("target");
@@ -8157,22 +8221,22 @@ describe("Translator rule styles", () => {
     const translation = target.querySelector(
       `.${Translator.KISS_CLASS.warpper}`
     );
-    const backup = translation.querySelector(
-      `template.${Translator.KISS_CLASS.backup}`
-    );
     expect(
-      backup.content.querySelector(`.${Translator.KISS_CLASS.original}`)
-    ).not.toBeNull();
-    expect(
-      target.querySelector(`.${Translator.KISS_CLASS.original}`)
+      translation.querySelector(`template.${Translator.KISS_CLASS.backup}`)
     ).toBeNull();
+    const wrappedOriginal = target.querySelector(
+      `.${Translator.KISS_CLASS.original}`
+    );
+    expect(wrappedOriginal).not.toBeNull();
+    expect(wrappedOriginal.getAttribute("data-kiss-hidden")).toBe("true");
 
     const requestCount = apiTranslate.mock.calls.length;
     translator.updateRule({ wrapOriginal: "false" });
     await flushAsync();
     expect(
-      backup.content.querySelector(`.${Translator.KISS_CLASS.original}`)
+      target.querySelector(`.${Translator.KISS_CLASS.original}`)
     ).toBeNull();
+    expect(target.textContent).not.toContain("Hidden original");
     expect(apiTranslate).toHaveBeenCalledTimes(requestCount);
 
     translator.updateRule({
@@ -8181,8 +8245,10 @@ describe("Translator rule styles", () => {
     });
     await flushAsync();
     expect(
-      backup.content.querySelector(`.${Translator.KISS_CLASS.original}`)
-    ).not.toBeNull();
+      target
+        .querySelector(`.${Translator.KISS_CLASS.original}`)
+        ?.getAttribute("data-kiss-hidden")
+    ).toBe("true");
     expect(apiTranslate).toHaveBeenCalledTimes(requestCount);
 
     translator.updateRule({ transOnly: "false" });
@@ -8190,12 +8256,17 @@ describe("Translator rule styles", () => {
     expect(target.lastElementChild.classList).toContain(
       Translator.KISS_CLASS.original
     );
+    expect(target.lastElementChild.hasAttribute("data-kiss-hidden")).toBe(
+      false
+    );
 
     translator.updateRule({ transOnly: "true" });
     await flushAsync();
     expect(
-      backup.content.querySelector(`.${Translator.KISS_CLASS.original}`)
-    ).not.toBeNull();
+      target
+        .querySelector(`.${Translator.KISS_CLASS.original}`)
+        ?.getAttribute("data-kiss-hidden")
+    ).toBe("true");
 
     translator.disable();
     expect(target.textContent).toBe("Hidden original");
@@ -13405,5 +13476,324 @@ describe("Translator rule styles", () => {
     } finally {
       getComputedStyleSpy.mockRestore();
     }
+  });
+
+  describe("in-place zero-reparenting hide in translation-only mode", () => {
+    test("keeps Text and Element parentNode intact so React/Vue removeChild and insertBefore never throw NotFoundError", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="p">Original <strong>bold</strong> text</p></main>';
+      const p = document.getElementById("p");
+      const firstText = p.firstChild;
+      const strong = p.querySelector("strong");
+      const lastText = p.lastChild;
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `译文:${text}`,
+      }));
+
+      createTranslator({ transOnly: "true" });
+      await flushMutations();
+
+      expect(firstText.parentNode).toBe(p);
+      expect(firstText.nodeValue).toBe("");
+      expect(strong.parentNode).toBe(p);
+      expect(strong.getAttribute("data-kiss-hidden")).toBe("true");
+      expect(getComputedStyle(strong).display).toBe("none");
+      expect(lastText.parentNode).toBe(p);
+      expect(lastText.nodeValue).toBe("");
+
+      // 模拟 React reconciler 的 insertBefore / removeChild，不应抛出 NotFoundError
+      const inserted = document.createElement("em");
+      inserted.textContent = "tag";
+      expect(() => p.insertBefore(inserted, firstText)).not.toThrow();
+      expect(() =>
+        p.insertBefore(document.createTextNode(" "), strong)
+      ).not.toThrow();
+      expect(() => p.removeChild(firstText)).not.toThrow();
+      expect(() => p.removeChild(strong)).not.toThrow();
+      expect(() => p.removeChild(lastText)).not.toThrow();
+    });
+
+    test("detects dynamic Text node updates from React while hidden and retranslates without restoring stale text", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="price">Original price is cheap</p></main>';
+      const p = document.getElementById("price");
+      const textNode = p.firstChild;
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `ZH:${text}`,
+      }));
+
+      const translator = createTranslator({ transOnly: "true" });
+      await flushMutations();
+
+      expect(textNode.parentNode).toBe(p);
+      expect(textNode.nodeValue).toBe("");
+      expect(
+        p.querySelector(`.${Translator.KISS_CLASS.inner}`).textContent
+      ).toBe("ZH:Original price is cheap");
+
+      apiTranslate.mockClear();
+      textNode.nodeValue = "Updated price is expensive";
+      await flushMutations();
+
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].text).toBe(
+        "Updated price is expensive"
+      );
+      expect(textNode.nodeValue).toBe("");
+      expect(
+        p.querySelector(`.${Translator.KISS_CLASS.inner}`).textContent
+      ).toBe("ZH:Updated price is expensive");
+
+      // 切回双语并关闭后，恢复的必须是更新后的新文本而非旧原文
+      translator.updateRule({ transOnly: "false" });
+      await flushMutations();
+      expect(textNode.nodeValue).toBe("Updated price is expensive");
+
+      translator.disable();
+      expect(p.textContent).toBe("Updated price is expensive");
+    });
+
+    test("clears stale translation when a hidden Text node is updated to a skipped numeric price", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="sku">In stock now</p></main>';
+      const p = document.getElementById("sku");
+      const textNode = p.firstChild;
+      apiTranslate.mockResolvedValue({ trText: "现货供应" });
+
+      createTranslator({ transOnly: "true" });
+      await flushMutations();
+      expect(textNode.nodeValue).toBe("");
+      expect(
+        p.querySelector(`.${Translator.KISS_CLASS.inner}`).textContent
+      ).toBe("现货供应");
+
+      apiTranslate.mockClear();
+      textNode.nodeValue = "¥199.00";
+      await flushMutations();
+
+      expect(apiTranslate).not.toHaveBeenCalled();
+      expect(p.querySelector(`.${Translator.KISS_CLASS.warpper}`)).toBeNull();
+      expect(textNode.nodeValue).toBe("¥199.00");
+    });
+
+    test("shows cached original text in hover bubble and survives bilingual round-trip with both transOrder modes", async () => {
+      for (const transOrder of ["original-first", "translation-first"]) {
+        document.body.innerHTML =
+          '<main id="root"><p id="item">Hello <strong>world</strong> today</p></main>';
+        const p = document.getElementById("item");
+        const firstText = p.firstChild;
+        const strong = p.querySelector("strong");
+        apiTranslate.mockResolvedValue({ trText: "你好 世界 今天" });
+
+        const translator = createTranslator(
+          { transOnly: "true", transOrder },
+          {
+            mouseHoverSetting: {
+              useMouseHover: true,
+              displayMode: "bubble",
+              mouseHoverKey: [],
+              mouseHoverKey2: [],
+            },
+          }
+        );
+        await flushMutations();
+
+        const wrapper = p.querySelector(`.${Translator.KISS_CLASS.warpper}`);
+        await hoverNode(wrapper);
+        jest.advanceTimersByTime(600);
+        await flushAsync();
+
+        expect(
+          document.querySelector(`.${Translator.KISS_CLASS.hoverBubble}`)
+            ?.textContent
+        ).toBe("Hello world today");
+
+        translator.updateRule({ transOnly: "false" });
+        await flushMutations();
+        expect(firstText.nodeValue).toBe("Hello ");
+        expect(strong.hasAttribute("data-kiss-hidden")).toBe(false);
+        expect(p.textContent).toContain("Hello world today");
+
+        translator.updateRule({ transOnly: "true" });
+        await flushMutations();
+        expect(firstText.nodeValue).toBe("");
+        expect(strong.getAttribute("data-kiss-hidden")).toBe("true");
+
+        translator.disable();
+        expect(p.textContent).toBe("Hello world today");
+        expect(strong.hasAttribute("data-kiss-hidden")).toBe(false);
+        translator.stop();
+      }
+    });
+
+    test("defers automatic startup while document is interactive to avoid mutating DOM during initial hydration", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="ssr">Server rendered paragraph</p></main>';
+      const readyState = jest
+        .spyOn(document, "readyState", "get")
+        .mockReturnValue("interactive");
+      try {
+        const translator = createTranslator({ transOpen: "true" });
+        // 尚在 interactive 阶段，window load 与兜底超时均未触发前不篡改 DOM
+        expect(
+          document.querySelector(`.${Translator.KISS_CLASS.warpper}`)
+        ).toBeNull();
+        expect(apiTranslate).not.toHaveBeenCalled();
+
+        window.dispatchEvent(new Event("load"));
+        await flushAsync();
+        await flushAsync();
+        expect(apiTranslate).toHaveBeenCalledTimes(1);
+        expect(
+          document.querySelector(`.${Translator.KISS_CLASS.warpper}`)
+        ).not.toBeNull();
+        translator.stop();
+      } finally {
+        readyState.mockRestore();
+      }
+    });
+
+    test("cancels deferred hydration auto-start if disabled or toggled before load", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="ssr">Server rendered paragraph</p></main>';
+      const readyState = jest
+        .spyOn(document, "readyState", "get")
+        .mockReturnValue("interactive");
+      try {
+        const translator = createTranslator({ transOpen: "true" });
+        translator.toggle();
+        window.dispatchEvent(new Event("load"));
+        jest.advanceTimersByTime(2000);
+        await flushAsync();
+        expect(apiTranslate).not.toHaveBeenCalled();
+        expect(translator.rule.transOpen).toBe("false");
+        translator.stop();
+      } finally {
+        readyState.mockRestore();
+      }
+    });
+
+    test("does not resurrect text when a host framework clears a hidden Text node to empty string", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="err">Invalid input message</p></main>';
+      const p = document.getElementById("err");
+      const textNode = p.firstChild;
+      apiTranslate.mockResolvedValue({ trText: "无效输入提示" });
+
+      const translator = createTranslator({ transOnly: "true" });
+      await flushMutations();
+      expect(textNode.nodeValue).toBe("");
+      expect(
+        p.querySelector(`.${Translator.KISS_CLASS.inner}`).textContent
+      ).toBe("无效输入提示");
+
+      // 模拟 React 清空错误提示 {errorMsg = ""}，外部对空文本节点再次写 ""
+      textNode.nodeValue = "";
+      await flushMutations();
+
+      expect(p.querySelector(`.${Translator.KISS_CLASS.warpper}`)).toBeNull();
+      translator.disable();
+      expect(textNode.nodeValue).toBe("");
+      expect(p.textContent).toBe("");
+    });
+
+    test("keeps inline hover-reverted original visible across favorite highlight updates, wrapOriginal toggles, and wrapper removal", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="target">Hello native world</p></main>';
+      const target = document.getElementById("target");
+      apiTranslate.mockResolvedValue({ trText: "你好原生世界" });
+
+      const translator = createTranslator(
+        {
+          transOnly: "true",
+          transOnlyRevert: "true",
+          transOnlyRevertDelay: "0.3",
+          highlightWords: OPT_HIGHLIGHT_WORDS_BEFORETRANS,
+        },
+        { minLength: 0 },
+        []
+      );
+      await flushMutations();
+
+      const wrapper = target.querySelector(`.${Translator.KISS_CLASS.warpper}`);
+      const inner = wrapper.querySelector(`.${Translator.KISS_CLASS.inner}`);
+
+      // 悬浮临时还原原文（此时 inner 被隐藏，原文可见）
+      inner.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      jest.advanceTimersByTime(300);
+      expect(inner.style.display).toBe("none");
+      expect(target.textContent).toContain("Hello native world");
+
+      // 悬浮态中变更收藏词：不应将原文再次隐藏导致原文与译文同时不可见
+      document.dispatchEvent(
+        new CustomEvent(EVENT_FAVORITE_WORD_CHANGE, {
+          detail: { word: "native", isFavorite: true },
+        })
+      );
+      expect(inner.style.display).toBe("none");
+      expect(
+        target
+          .querySelector(`.${Translator.KISS_CLASS.highlight}`)
+          ?.hasAttribute("data-kiss-hidden")
+      ).toBe(false);
+
+      // 悬浮态中切换 wrapOriginal：原文应继续保持可见
+      translator.updateRule({ wrapOriginal: "true" });
+      await flushAsync();
+      const origWrapper = target.querySelector(
+        `.${Translator.KISS_CLASS.original}`
+      );
+      expect(origWrapper).not.toBeNull();
+      expect(origWrapper.hasAttribute("data-kiss-hidden")).toBe(false);
+
+      // 悬浮态中关闭/重建译文后，mouseout 不应死锁后续悬浮还原
+      translator.disable();
+      expect(target.textContent).toBe("Hello native world");
+      document.body.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        })
+      );
+
+      translator.enable();
+      await flushMutations();
+      const nextInner = target.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      nextInner.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      jest.advanceTimersByTime(300);
+      expect(nextInner.style.display).toBe("none");
+      expect(
+        target
+          .querySelector(`.${Translator.KISS_CLASS.original}`)
+          ?.hasAttribute("data-kiss-hidden")
+      ).toBe(false);
+    });
+
+    test("injects hidden-original CSS into shadow roots and avoids head style injection when idle", async () => {
+      document.body.innerHTML = '<main id="root"><div id="host"></div></main>';
+      const idle = createTranslator({ transOpen: "false" }, { preInit: false });
+      expect(
+        document.head.querySelector('style[data-emotion="kiss-text"]')
+      ).toBeNull();
+      idle.stop();
+
+      const host = document.getElementById("host");
+      const shadow = host.attachShadow({ mode: "open" });
+      shadow.innerHTML = "<p>Shadow <strong>original</strong> text</p>";
+      apiTranslate.mockResolvedValue({ trText: "影子译文" });
+      // 触发 <style> 回退路径以便直接断言注入的 CSS 文本
+      global.CSSStyleSheet = undefined;
+
+      createTranslator({ hasShadowroot: "true", transOnly: "true" });
+      await flushMutations();
+
+      const shadowStyle = shadow.querySelector("style");
+      expect(shadowStyle?.textContent).toContain(
+        '[data-kiss-hidden="true"] { display: none !important; }'
+      );
+      expect(
+        shadow.querySelector("strong")?.getAttribute("data-kiss-hidden")
+      ).toBe("true");
+    });
   });
 });

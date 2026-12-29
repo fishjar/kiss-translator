@@ -62,6 +62,11 @@ const previewKeyframes = registerBuiltinKeyframes(keyframes);
 let textEmotion;
 let textKeyframes;
 
+// 仅译文模式下就地隐藏原元素的属性标记（避免 React/Vue 覆盖 className 或 style）
+export const HIDDEN_ORIGINAL_ATTR = "data-kiss-hidden";
+export const HIDDEN_ORIGINAL_SELECTOR = `[${HIDDEN_ORIGINAL_ATTR}="true"]`;
+const HIDDEN_ORIGINAL_CSS = `${HIDDEN_ORIGINAL_SELECTOR} { display: none !important; }`;
+
 const getTextEmotion = () => {
   if (
     !textEmotion ||
@@ -72,6 +77,7 @@ const getTextEmotion = () => {
     textEmotion?.flush();
     textEmotion = createEmotion({ key: "kiss-text", container: document.head });
     textKeyframes = registerBuiltinKeyframes(textEmotion.keyframes);
+    textEmotion.injectGlobal(HIDDEN_ORIGINAL_CSS);
   }
   return textEmotion;
 };
@@ -220,7 +226,7 @@ export const genTextClass = (customStyles = []) => {
   });
 
   const textClass = {};
-  let textStyles = "";
+  let textStyles = `${HIDDEN_ORIGINAL_CSS}\n`;
   Object.entries(styles).forEach(([k, v]) => {
     textClass[k] = css`
       ${v}
