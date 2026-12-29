@@ -263,6 +263,13 @@ export function validateResult(capability, result, input, descriptor = {}) {
     );
     const actual = items(result.items, code);
     requireValue(
+      result.items.every(
+        (item) => item.sourceLanguage === undefined || text(item.sourceLanguage)
+      ),
+      code,
+      "Invalid item source language."
+    );
+    requireValue(
       actual.size === expected.size &&
         [...actual].every((id) => expected.has(id)),
       code,

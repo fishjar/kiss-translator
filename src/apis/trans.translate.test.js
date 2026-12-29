@@ -29,6 +29,7 @@ jest.mock("../libs/docInfo", () => ({
 }));
 
 import { handleTranslate } from "./trans";
+import { withBuiltinProvider } from "../builtin-plugins";
 import {
   DEFAULT_API_LIST,
   normalizeApiThinkingSetting,
@@ -1543,6 +1544,41 @@ describe("handleTranslate", () => {
     expect(result).toEqual([
       { id: 0, result: ["你好世界", "en"] },
       { id: 1, result: ["早上好", "en"] },
+    ]);
+  });
+
+  test("preserves per-item detected sourceLanguage for mixed-language native provider batches", async () => {
+    fetchData.mockResolvedValueOnce([
+      ["17.7K次查看", "纯简体中文推文", "你好"],
+      ["en", "zh-CN", "fr"],
+    ]);
+
+    const result = await collectAsyncGenerator(
+      handleTranslate(["17.7KViews", "纯简体中文推文", "Bonjour"], {
+        from: "auto",
+        to: "zh-CN",
+        fromLang: "auto",
+        toLang: "zh-CN",
+        langMap: new Map([
+          ["auto", "auto"],
+          ["zh-CN", "zh-CN"],
+          ["en", "en"],
+          ["fr", "fr"],
+        ]),
+        glossary: "",
+        apiSetting: withBuiltinProvider({
+          ...getApiSetting(OPT_TRANS_GOOGLE_2),
+          useStream: false,
+          useBatchFetch: true,
+        }),
+        usePool: false,
+      })
+    );
+
+    expect(result).toEqual([
+      { id: 0, result: ["17.7K次查看", "en"] },
+      { id: 1, result: ["纯简体中文推文", "zh-CN"] },
+      { id: 2, result: ["你好", "fr"] },
     ]);
   });
 
