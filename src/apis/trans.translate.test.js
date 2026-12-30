@@ -2277,4 +2277,144 @@ describe("gemini thinking effort clamp (#1048)", () => {
     const body = JSON.parse(fetchData.mock.calls[0][1].body);
     expect(body.generationConfig.thinkingConfig.thinkingLevel).toBe("minimal");
   });
+
+  test("keeps xhigh and clamps minimal to low for Gemini 4 Hydrogen on interactions and generateContent", async () => {
+    fetchData.mockResolvedValueOnce({
+      status: "completed",
+      steps: [
+        {
+          type: "model_output",
+          content: [{ type: "text", text: "你好" }],
+        },
+      ],
+    });
+
+    await collectAsyncGenerator(
+      handleTranslate(["hello"], {
+        from: "en",
+        to: "zh-CN",
+        fromLang: "English",
+        toLang: "Chinese",
+        langMap: () => "",
+        glossary: "",
+        apiSetting: {
+          ...getApiSetting(OPT_TRANS_GEMINI),
+          url: GEMINI_INTERACTIONS_URL,
+          model: "gemini-4-hydrogen",
+          useStream: false,
+          thinkingMode: "enabled",
+          thinkingEffort: "xhigh",
+        },
+        usePool: false,
+      })
+    );
+
+    expect(
+      JSON.parse(fetchData.mock.calls[0][1].body).generation_config
+        .thinking_level
+    ).toBe("xhigh");
+
+    fetchData.mockClear();
+    fetchData.mockResolvedValueOnce({
+      candidates: [{ content: { parts: [{ text: "你好" }] } }],
+    });
+
+    await collectAsyncGenerator(
+      handleTranslate(["hello"], {
+        from: "en",
+        to: "zh-CN",
+        fromLang: "English",
+        toLang: "Chinese",
+        langMap: () => "",
+        glossary: "",
+        apiSetting: {
+          ...getApiSetting(OPT_TRANS_GEMINI),
+          url: GEMINI_GENERATE_CONTENT_URL,
+          model: "gemini-4-hydrogen",
+          useStream: false,
+          thinkingMode: "enabled",
+          thinkingEffort: "minimal",
+        },
+        usePool: false,
+      })
+    );
+
+    expect(
+      JSON.parse(fetchData.mock.calls[0][1].body).generationConfig
+        .thinkingConfig.thinkingLevel
+    ).toBe("low");
+  });
+
+  test("clamps xhigh to high and minimal to low for Gemini 4 Carbon", async () => {
+    fetchData.mockResolvedValueOnce({
+      status: "completed",
+      steps: [
+        {
+          type: "model_output",
+          content: [{ type: "text", text: "你好" }],
+        },
+      ],
+    });
+
+    await collectAsyncGenerator(
+      handleTranslate(["hello"], {
+        from: "en",
+        to: "zh-CN",
+        fromLang: "English",
+        toLang: "Chinese",
+        langMap: () => "",
+        glossary: "",
+        apiSetting: {
+          ...getApiSetting(OPT_TRANS_GEMINI),
+          url: GEMINI_INTERACTIONS_URL,
+          model: "gemini-4-carbon",
+          useStream: false,
+          thinkingMode: "enabled",
+          thinkingEffort: "xhigh",
+        },
+        usePool: false,
+      })
+    );
+
+    expect(
+      JSON.parse(fetchData.mock.calls[0][1].body).generation_config
+        .thinking_level
+    ).toBe("high");
+
+    fetchData.mockClear();
+    fetchData.mockResolvedValueOnce({
+      status: "completed",
+      steps: [
+        {
+          type: "model_output",
+          content: [{ type: "text", text: "你好" }],
+        },
+      ],
+    });
+
+    await collectAsyncGenerator(
+      handleTranslate(["hello"], {
+        from: "en",
+        to: "zh-CN",
+        fromLang: "English",
+        toLang: "Chinese",
+        langMap: () => "",
+        glossary: "",
+        apiSetting: {
+          ...getApiSetting(OPT_TRANS_GEMINI),
+          url: GEMINI_INTERACTIONS_URL,
+          model: "gemini-4-carbon",
+          useStream: false,
+          thinkingMode: "enabled",
+          thinkingEffort: "minimal",
+        },
+        usePool: false,
+      })
+    );
+
+    expect(
+      JSON.parse(fetchData.mock.calls[0][1].body).generation_config
+        .thinking_level
+    ).toBe("low");
+  });
 });

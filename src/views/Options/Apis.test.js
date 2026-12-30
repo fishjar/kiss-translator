@@ -2877,6 +2877,92 @@ describe("Apis unknown model thinking warning", () => {
     view.unmount();
   });
 
+  test("supports Gemini 4 Hydrogen thinking mode, minimum fallback, and xhigh effort", async () => {
+    const update = jest.fn(async () => {});
+    const view = await renderApis(
+      createApi({
+        apiSlug: OPT_TRANS_GEMINI,
+        apiType: OPT_TRANS_GEMINI,
+        url: GEMINI_INTERACTIONS_URL,
+        model: "gemini-4-hydrogen",
+        thinkingMode: "disabled",
+        thinkingEffort: "_default",
+      }),
+      update
+    );
+
+    const modeInput = getInput(view.container, "thinkingMode");
+    expect(modeInput.getAttribute("aria-invalid")).toBe("false");
+    expect(view.container.textContent).not.toContain(
+      "thinking_unknown_model_helper"
+    );
+    expect(view.container.textContent).toContain(
+      "gemini_thinking_minimum_helper"
+    );
+
+    await act(async () => {
+      Simulate.change(getInput(view.container, "thinkingMode"), {
+        target: { name: "thinkingMode", value: "enabled" },
+      });
+      await Promise.resolve();
+    });
+    await flushEffects();
+
+    expect(getInput(view.container, "thinkingEffort").value).toBe("high");
+
+    await act(async () => {
+      Simulate.change(getInput(view.container, "thinkingMode"), {
+        target: { name: "thinkingMode", value: "disabled" },
+      });
+      await Promise.resolve();
+    });
+    await flushEffects();
+
+    await act(async () => {
+      Simulate.click(getSaveButton(view.container));
+    });
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        model: "gemini-4-hydrogen",
+        thinkingMode: "disabled",
+        thinkingEffort: "low",
+      })
+    );
+
+    await act(async () => {
+      Simulate.change(getInput(view.container, "thinkingMode"), {
+        target: { name: "thinkingMode", value: "enabled" },
+      });
+      await Promise.resolve();
+    });
+    await flushEffects();
+
+    expect(getInput(view.container, "thinkingEffort").value).toBe("high");
+
+    await act(async () => {
+      Simulate.change(getInput(view.container, "thinkingEffort"), {
+        target: { name: "thinkingEffort", value: "xhigh" },
+      });
+      await Promise.resolve();
+    });
+    await flushEffects();
+
+    expect(getInput(view.container, "thinkingEffort").value).toBe("xhigh");
+
+    await act(async () => {
+      Simulate.click(getSaveButton(view.container));
+    });
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        model: "gemini-4-hydrogen",
+        thinkingMode: "enabled",
+        thinkingEffort: "xhigh",
+      })
+    );
+
+    view.unmount();
+  });
+
   test("renders all introductory alerts including the small model recommendation", async () => {
     const view = await renderApis(createApi());
     const infoAlert = view.container.querySelector(".MuiAlert-standardInfo");
