@@ -209,30 +209,42 @@ const joinTableRow = (cells) =>
   `| ${cells.map((cell) => cell.replace(/\\?\|/g, "\\|")).join(" | ")} |`;
 
 /**
+ * 匹配文首的 YAML `---` 或 TOML `+++` front matter。
+ * 第二行须紧接着像键值对或注释，避免把分割线之间的正文当成元数据
+ */
+const matchFrontMatter = (content) => {
+  const match = content.match(
+    /^(---|\+\+\+)[ \t]*\r?\n([\s\S]*?\n)??\1[ \t]*(?=\r?\n|$)/
+  );
+  if (!match) return null;
+  const yaml = match[1] === "---";
+  const startsLikeData = yaml
+    ? /^(#|[\p{L}\p{N}_."'-]+:([ \t]*\r?\n|[ \t]))/u
+    : /^(#|\[|[\w."'-]+[ \t]*=)/;
+  if (!startsLikeData.test(match[2] || "")) return null;
+  return { raw: match[0], lang: yaml ? "yaml" : "toml" };
+};
+
+/**
  * 解析并切分 Markdown 结构块（代码块、公式块、标题、列表项、表格、引用块、段落等）
  */
-export function splitMarkdownBlocks(content) {
+export function splitMarkdownBlocks(content, frontMatter = true) {
   if (!content) return [];
   const lines = content.split(/\r?\n/);
   const blocks = [];
   let i = 0;
 
-  // 0. 文首的 front matter（YAML `---` 或 TOML `+++`）是元数据，整段原样保留。
-  // 首行内容须像键值对，避免把以分割线开头的正文当成元数据
-  const fence = lines[0].trimEnd();
-  if (fence === "---" || fence === "+++") {
-    const end = lines.findIndex((l, n) => n > 0 && l.trimEnd() === fence);
-    const first = lines.slice(1, end).find((l) => l.trim() && l[0] !== "#");
-    if (end > 0 && /^(\[|[^\s:=][^:=]*(:(\s|$)|=))/.test(first || "")) {
-      i = end + 1;
-      blocks.push({
-        type: "code",
-        raw: lines.slice(0, i).join("\n"),
-        codeLang: fence === "---" ? "yaml" : "toml",
-        quoteDepth: 0,
-        translatable: false,
-      });
-    }
+  // 0. 文首的 front matter 是元数据，整段原样保留
+  const meta = frontMatter && matchFrontMatter(content);
+  if (meta) {
+    i = meta.raw.split(/\r?\n/).length;
+    blocks.push({
+      type: "code",
+      raw: lines.slice(0, i).join("\n"),
+      codeLang: meta.lang,
+      quoteDepth: 0,
+      translatable: false,
+    });
   }
 
   while (i < lines.length) {
@@ -880,7 +892,8 @@ export async function translateMarkdown(
   onProgress,
   localContext
 ) {
-  const blocks = splitMarkdownBlocks(content);
+  // 大文件的后续分段不是文首
+  const blocks = splitMarkdownBlocks(content, !localContext?.continuation);
   const comparisons = [];
 
   // 统计总共待翻译的单元数量
@@ -1080,6 +1093,11 @@ export async function translateMarkdown(
 export function maskCodeAndMathBlocks(content) {
   if (!content) return { masked: "", masks: [] };
   const masks = [];
+  const meta = matchFrontMatter(content);
+  if (meta) {
+    masks.push({ key: "__KTFRONTMATTER_0__", original: meta.raw });
+    content = masks[0].key + content.slice(meta.raw.length);
+  }
   // 保护多行代码块 ```...``` 或 ~~~...~~~
   let masked = content.replace(
     /(^|\n)(\s*(?:`{3,}|~{3,})[\s\S]*?\n\s*(?:`{3,}|~{3,})\s*)/g,

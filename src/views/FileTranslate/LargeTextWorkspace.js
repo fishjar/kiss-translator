@@ -197,6 +197,7 @@ const LargeTextWorkspace = forwardRef(function LargeTextWorkspace(
             const context = {
               kind: markdown ? "markdown" : "txt",
               cacheMode: refresh ? "refresh" : undefined,
+              continuation: index > 0,
             };
             const translated =
               source.raw || !source.text.trim()

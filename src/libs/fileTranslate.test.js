@@ -5,6 +5,9 @@ import {
   generateStandaloneHtml,
   escapeHtmlText,
   splitMarkdownBlocks,
+  translateMarkdown,
+  maskCodeAndMathBlocks,
+  unmaskCodeAndMathBlocks,
   renderInlineHtml,
   synthesizeTranslatedImage,
   layoutImageText,
@@ -1139,10 +1142,34 @@ describe("Markdown front matter", () => {
   });
 
   test.each([
-    "---\n\nSome prose.\n\n---",
+    "---\n\nNote: this is important.\n\n---",
+    "---\n[Home](/) | [Docs](/d)\n---",
     "---\ntitle: never closed",
     "Intro\n\n---\nnote: text\n---",
   ])("does not treat %j as front matter", (md) => {
     expect(splitMarkdownBlocks(md).some((b) => b.type === "code")).toBe(false);
+  });
+
+  const post = "---\ntitle: My Post\n---\n\nHello";
+
+  test("keeps it verbatim when the entire document is translated", () => {
+    const { masked, masks } = maskCodeAndMathBlocks(post);
+    expect(masked).not.toContain("title");
+    expect(unmaskCodeAndMathBlocks(masked, masks)).toBe(post);
+  });
+
+  test("skips detection for later sections of a large file", async () => {
+    apiTranslate.mockImplementation(async ({ text }) => ({
+      trText: `T:${text}`,
+    }));
+    const result = await translateMarkdown(
+      "---\nWarning: back up first.\n---",
+      scene,
+      setting,
+      undefined,
+      undefined,
+      { continuation: true }
+    );
+    expect(result.translatedMd).toContain("T:Warning");
   });
 });
