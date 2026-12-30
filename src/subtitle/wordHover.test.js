@@ -353,3 +353,245 @@ test("repositions tooltip after dictionary lookup expands height", async () => {
     appendSpy.mockRestore();
   }
 });
+
+test("includes the subtitle sentence as the first example and source on word hover", async () => {
+  apiMicrosoftDict.mockResolvedValueOnce({
+    aus: [{ key: "美", phonetic: "/həˈloʊ/" }],
+    trs: [{ pos: "int.", def: "你好" }],
+    sentences: [{ eng: "Hello from dictionary.", chs: "词典例句。" }],
+  });
+  const addWordHandler = jest.fn();
+  document.addEventListener("kiss-add-word", addWordHandler);
+  const { controller, words } = setup({
+    getTimestamp: () => 12000,
+    getSubtitleContext: () => ({
+      text: "Hello world from subtitle.",
+      translation: "来自字幕的你好世界。",
+      start: 12000,
+      url: "https://www.youtube.com/watch?v=abc&t=12s",
+    }),
+  });
+
+  await open(words[0]);
+
+  expect(addWordHandler).toHaveBeenCalledWith(
+    expect.objectContaining({
+      detail: expect.objectContaining({
+        word: "hello",
+        timestamp: 12000,
+        examples: [
+          { eng: "Hello world from subtitle.", chs: "来自字幕的你好世界。" },
+          { eng: "Hello from dictionary.", chs: "词典例句。" },
+        ],
+        source: {
+          sentence: "Hello world from subtitle.",
+          url: "https://www.youtube.com/watch?v=abc&t=12s",
+        },
+      }),
+    })
+  );
+  expect(controller.tooltipEl.textContent).toContain("字幕例句");
+  expect(controller.tooltipEl.textContent).toContain(
+    "Hello world from subtitle."
+  );
+  expect(controller.tooltipEl.textContent).toContain("来自字幕的你好世界。");
+
+  document.removeEventListener("kiss-add-word", addWordHandler);
+});
+
+test("includes subtitle sentence example and source for non-Chinese target language lookups", async () => {
+  const apiSetting = { apiSlug: "google", apiType: "Google" };
+  const addWordHandler = jest.fn();
+  document.addEventListener("kiss-add-word", addWordHandler);
+  const { controller, words } = setup({
+    getTranslationConfig: () => ({
+      apiSetting,
+      fromLang: "en",
+      toLang: "es",
+      translateVariants: true,
+    }),
+    getTimestamp: () => 18000,
+    getSubtitleContext: () => ({
+      text: "Hello world from subtitle.",
+      translation: "Hola mundo desde los subtítulos.",
+      start: 18000,
+      url: "https://www.youtube.com/watch?v=abc&t=18s",
+    }),
+  });
+  apiTranslate.mockResolvedValueOnce({ trText: "hola" });
+
+  await open(words[0]);
+
+  expect(addWordHandler).toHaveBeenCalledWith(
+    expect.objectContaining({
+      detail: expect.objectContaining({
+        word: "hello",
+        definition: "hola",
+        examples: [
+          {
+            eng: "Hello world from subtitle.",
+            chs: "Hola mundo desde los subtítulos.",
+          },
+        ],
+        source: {
+          sentence: "Hello world from subtitle.",
+          url: "https://www.youtube.com/watch?v=abc&t=18s",
+        },
+      }),
+    })
+  );
+  expect(controller.tooltipEl.textContent).toContain("字幕例句");
+  expect(controller.tooltipEl.textContent).toContain(
+    "Hello world from subtitle."
+  );
+  expect(controller.tooltipEl.textContent).toContain(
+    "Hola mundo desde los subtítulos."
+  );
+
+  document.removeEventListener("kiss-add-word", addWordHandler);
+});
+
+test("looks up a drag-selected phrase with translation fallback and subtitle example", async () => {
+  const { saveFavoriteWordIfMissing } = require("./favoriteWords.js");
+  saveFavoriteWordIfMissing.mockClear();
+  apiMicrosoftDict.mockResolvedValueOnce(null);
+  const translatePhrase = jest.fn().mockResolvedValue("你好世界");
+  const addWordHandler = jest.fn();
+  document.addEventListener("kiss-add-word", addWordHandler);
+
+  const { controller, words } = setup({
+    autoFavWord: true,
+    translatePhrase,
+    getTimestamp: () => 5000,
+    getSubtitleContext: () => ({
+      text: "hello world today",
+      translation: "今天的你好世界",
+      start: 5000,
+      url: "https://www.youtube.com/watch?v=abc&t=5s",
+    }),
+  });
+
+  // Primary mouse button held down during drag should not schedule single-word hover.
+  words[0].dispatchEvent(new MouseEvent("pointerenter", { buttons: 1 }));
+  await advance(400);
+  expect(apiMicrosoftDict).not.toHaveBeenCalled();
+
+  const root = document.querySelector("#words");
+  const range = document.createRange();
+  range.setStartBefore(words[0]);
+  range.setEndAfter(words[1]);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  await flush();
+
+  expect(apiMicrosoftDict).toHaveBeenCalledWith("hello world");
+  expect(translatePhrase).toHaveBeenCalledWith(
+    "hello world",
+    expect.objectContaining({ text: "hello world today" })
+  );
+  expect(addWordHandler).toHaveBeenCalledWith(
+    expect.objectContaining({
+      detail: expect.objectContaining({
+        word: "hello world",
+        definition: "你好世界",
+        examples: [{ eng: "hello world today", chs: "今天的你好世界" }],
+      }),
+    })
+  );
+  expect(saveFavoriteWordIfMissing).toHaveBeenCalledWith(
+    "hello world",
+    expect.objectContaining({
+      definition: "你好世界",
+      examples: [{ eng: "hello world today", chs: "今天的你好世界" }],
+    })
+  );
+  expect(controller.tooltipEl.textContent).toContain("hello world");
+  expect(controller.tooltipEl.textContent).toContain("你好世界");
+  expect(controller.tooltipEl.textContent).toContain("hello world today");
+
+  selection.removeAllRanges();
+  document.removeEventListener("kiss-add-word", addWordHandler);
+});
+
+test("does not fall back to translatePhrase when non-Chinese apiTranslate fails for a phrase", async () => {
+  const translatePhrase = jest.fn().mockResolvedValue("should not be used");
+  const { controller } = setup({
+    translatePhrase,
+    getTranslationConfig: () => ({
+      apiSetting: { apiSlug: "google", apiType: "Google" },
+      fromLang: "en",
+      toLang: "es",
+      translateVariants: true,
+    }),
+  });
+  apiTranslate.mockRejectedValueOnce(new Error("network down"));
+
+  controller.lookupPhrase("buenos dias", {
+    timestamp: 9000,
+    lineRole: "translation",
+    subtitleContext: {
+      text: "Good morning everyone.",
+      translation: "Buenos dias a todos.",
+      start: 9000,
+    },
+  });
+  await flush();
+
+  expect(apiTranslate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: "buenos dias",
+      fromLang: "es",
+      toLang: "en",
+    })
+  );
+  expect(translatePhrase).not.toHaveBeenCalled();
+  expect(controller.tooltipEl.textContent).toContain(
+    "Failed to load definition"
+  );
+  expect(controller.tooltipEl.textContent).toContain("Good morning everyone.");
+});
+
+test("derives lineRole from selected span rather than multi-line container root on phrase selection", async () => {
+  document.body.innerHTML =
+    '<div id="multi"><p data-kiss-line="origin"><span class="kiss-subtitle-word" data-word="good">good</span> <span class="kiss-subtitle-word" data-word="morning">morning</span></p><p data-kiss-line="translation"><span class="kiss-subtitle-word" data-word="buenos">buenos</span> <span class="kiss-subtitle-word" data-word="dias">dias</span></p></div>';
+  const controller = new WordTooltipController({
+    getTranslationConfig: () => ({
+      apiSetting: { apiSlug: "google", apiType: "Google" },
+      fromLang: "en",
+      toLang: "es",
+      translateVariants: true,
+    }),
+  });
+  controllers.push(controller);
+  const root = document.querySelector("#multi");
+  controller.attachSpanListeners(root);
+  apiTranslate.mockResolvedValueOnce({ trText: "good morning" });
+
+  const translatedWords = Array.from(
+    root.querySelectorAll('[data-kiss-line="translation"] .kiss-subtitle-word')
+  );
+  const range = document.createRange();
+  range.setStartBefore(translatedWords[0]);
+  range.setEndAfter(translatedWords[1]);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  await flush();
+
+  expect(apiTranslate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      text: "buenos dias",
+      fromLang: "es",
+      toLang: "en",
+    })
+  );
+  expect(controller.tooltipEl.textContent).toContain("es → en");
+  expect(controller.tooltipEl.textContent).toContain("good morning");
+
+  selection.removeAllRanges();
+});

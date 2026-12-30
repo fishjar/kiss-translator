@@ -229,3 +229,57 @@ test("shows saved source details, keeps unsafe URLs unlinked, and supports old e
   act(() => root.unmount());
   container.remove();
 });
+
+test("displays saved examples and supports importing phrases", async () => {
+  const mergeWords = jest.fn().mockResolvedValue(undefined);
+  useFavWords.mockReturnValue({
+    favList: [
+      [
+        "give up",
+        {
+          definition: "v. 放弃",
+          examples: [
+            {
+              eng: "Never give up on your dreams.",
+              chs: "永远不要放弃你的梦想。",
+            },
+          ],
+          source: {
+            sentence: "Never give up on your dreams.",
+            url: "https://www.youtube.com/watch?v=abc&t=15s",
+          },
+        },
+      ],
+    ],
+    wordList: ["give up"],
+    mergeWords,
+    clearWords: jest.fn(),
+  });
+  useSetting.mockReturnValue({
+    setting: {
+      transApis: [],
+      prompts: [],
+      subtitleSetting: {},
+      tranboxSetting: { enDict: "Bing", enSug: "-", aiDictApiSlug: "-" },
+    },
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => root.render(<FavWords />));
+
+  act(() => container.querySelector(".MuiAccordionSummary-root").click());
+
+  expect(container.textContent).toContain("give up");
+  expect(container.textContent).toContain("Never give up on your dreams.");
+  expect(container.textContent).toContain("永远不要放弃你的梦想。");
+  expect(container.textContent).toContain("dictionary");
+
+  await act(async () => {
+    await mockImport('"look up",def\ngive up\ninvalid123');
+  });
+  expect(mergeWords).toHaveBeenCalledWith(["look up", "give up"]);
+
+  act(() => root.unmount());
+  container.remove();
+});

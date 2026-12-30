@@ -28,7 +28,11 @@ import UploadButton from "./UploadButton";
 import Button from "@mui/material/Button";
 import Link from "@mui/material/Link";
 import Alert from "@mui/material/Alert";
-import { isSingleChineseChar, isValidWord } from "../../libs/utils";
+import {
+  isSingleChineseChar,
+  isValidWordOrPhrase,
+  normalizePhrase,
+} from "../../libs/utils";
 import { logger } from "../../libs/log";
 import { useConfirm } from "../../hooks/Confirm";
 import { useSetting } from "../../hooks/Setting";
@@ -64,6 +68,7 @@ function FavAccordion({
   createdAt,
   phonetic,
   definition,
+  examples,
   source,
   tranboxSetting,
   transApis,
@@ -81,10 +86,10 @@ function FavAccordion({
   const defaultDictionaryPanelId = `${dictionaryTabsId}-default-panel`;
   const aiDictionaryTabId = `${dictionaryTabsId}-ai-tab`;
   const aiDictionaryPanelId = `${dictionaryTabsId}-ai-panel`;
-  const isWord = useMemo(() => isValidWord(word), [word]);
+  const isWordOrPhrase = useMemo(() => isValidWordOrPhrase(word), [word]);
   const isChineseChar = useMemo(() => isSingleChineseChar(word), [word]);
   const defaultDictAvailable =
-    (isWord && OPT_DICT_MAP.has(enDict)) || isChineseChar;
+    (isWordOrPhrase && OPT_DICT_MAP.has(enDict)) || isChineseChar;
   const aiDictApiSetting = useMemo(
     () =>
       resolveAiDictApiSetting({
@@ -100,6 +105,16 @@ function FavAccordion({
   const partOfSpeech = definitionPreview.match(
     /^(?:adj|adv|art|aux|conj|det|interj|num|prep|pron|n|v)(?:\.|(?=\s|$))/i
   )?.[0];
+  const savedExamples = useMemo(
+    () =>
+      (Array.isArray(examples) ? examples : [])
+        .map((item) => ({
+          eng: typeof item?.eng === "string" ? item.eng.trim() : "",
+          chs: typeof item?.chs === "string" ? item.chs.trim() : "",
+        }))
+        .filter((item) => item.eng),
+    [examples]
+  );
   const sourceSentence =
     typeof source?.sentence === "string" ? source.sentence.trim() : "";
   const sourceUrl = typeof source?.url === "string" ? source.url.trim() : "";
@@ -174,6 +189,30 @@ function FavAccordion({
                 </Box>
               </Box>
             )}
+            {savedExamples.length > 0 && (
+              <Box className="kt-word-card__examples">
+                <Typography className="kt-word-card__source-title">
+                  {i18n("favorite_word_examples", "例句")}
+                </Typography>
+                <Box className="kt-word-card__source-content">
+                  {savedExamples.map((example, exIdx) => (
+                    <Box
+                      key={`${example.eng}-${exIdx}`}
+                      className="kt-word-card__example-item"
+                    >
+                      <Typography className="kt-word-card__source-item">
+                        {example.eng}
+                      </Typography>
+                      {example.chs && (
+                        <Typography className="kt-word-card__example-translation">
+                          {example.chs}
+                        </Typography>
+                      )}
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+            )}
             {(defaultDictAvailable || aiDictAvailable) && (
               <Box>
                 {aiDictAvailable ? (
@@ -215,7 +254,7 @@ function FavAccordion({
                     >
                       {defaultDictAvailable && dictTab === "default" && (
                         <>
-                          {isWord && OPT_DICT_MAP.has(enDict) && (
+                          {isWordOrPhrase && OPT_DICT_MAP.has(enDict) && (
                             <DictCont
                               text={word}
                               enDict={enDict}
@@ -240,14 +279,14 @@ function FavAccordion({
                           toLang={toLang}
                           apiSetting={aiDictApiSetting}
                           source={source}
-                          canFavorite={isWord}
+                          canFavorite={isWordOrPhrase}
                         />
                       )}
                     </Box>
                   </>
                 ) : (
                   <>
-                    {isWord && OPT_DICT_MAP.has(enDict) && (
+                    {isWordOrPhrase && OPT_DICT_MAP.has(enDict) && (
                       <DictCont text={word} enDict={enDict} source={source} />
                     )}
                     {isChineseChar && <Zdic text={word} />}
@@ -305,8 +344,10 @@ export default function FavWords() {
     persistWords(async () => {
       const newWords = data
         .split("\n")
-        .map((line) => line.split(",")[0].trim())
-        .filter(isValidWord);
+        .map((line) =>
+          normalizePhrase(line.split(",")[0].replace(/^"|"$/g, ""))
+        )
+        .filter(isValidWordOrPhrase);
       await mergeWords(newWords);
     });
 
@@ -354,10 +395,10 @@ export default function FavWords() {
         lines.push(`   释义: ${item.definition}`);
       }
 
-      // 如果有保存的例句，最多导出 2 条
+      // 如果有保存的例句，最多导出 3 条（字幕例句 + 词典例句）
       if (item.examples && item.examples.length > 0) {
         lines.push("   例句:");
-        item.examples.slice(0, 2).forEach((example, exIndex) => {
+        item.examples.slice(0, 3).forEach((example, exIndex) => {
           lines.push(`   ${exIndex + 1}. ${example.eng}`);
           if (example.chs) {
             lines.push(`      ${example.chs}`);
@@ -475,7 +516,7 @@ export default function FavWords() {
 
       if (item.examples && item.examples.length > 0) {
         lines.push("   *例句 Examples:*");
-        item.examples.slice(0, 2).forEach((example, exIndex) => {
+        item.examples.slice(0, 3).forEach((example, exIndex) => {
           lines.push(`   ${exIndex + 1}. ${example.eng}`);
           if (example.chs) {
             lines.push(`      ${example.chs}`);
@@ -614,6 +655,7 @@ export default function FavWords() {
                 createdAt={entry?.createdAt}
                 phonetic={entry?.phonetic}
                 definition={entry?.definition}
+                examples={entry?.examples}
                 source={entry?.source}
                 tranboxSetting={tranboxSetting}
                 transApis={resolvedTransApis}

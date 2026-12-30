@@ -2640,6 +2640,7 @@ export class YouTubeCaptionProvider {
         fromLang: this.#fromLang,
         getTranslationConfig: () => this.#getHoverTranslationConfig(),
         docInfo: this.#docInfo,
+        i18n: this.#i18n,
         beforeTranslate: () => this.#ensureCaptionContext(processingVersion),
         onTranslationComplete: (cue) => {
           if (this.#asr?.active || this.#isStaleProcessing(processingVersion))
@@ -2718,6 +2719,8 @@ export class YouTubeCaptionProvider {
       autoFavWord: this.#setting.autoFavWord === true,
       hoverLookupCloseDelay: this.#setting.hoverLookupCloseDelay,
       getTranslationConfig: () => this.#getHoverTranslationConfig(),
+      translatePhrase: (phrase) =>
+        this.#managerInstance?.translatePhrase?.(phrase) || "",
       getSummaryConfig: () => ({
         summaryApiSlug: this.#setting.summaryApiSlug,
         summaryPromptSlug: this.#setting.summaryPromptSlug,

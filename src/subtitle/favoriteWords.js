@@ -1,12 +1,32 @@
 import { EVENT_FAVORITE_WORD_CHANGE, STOKEY_WORDS } from "../config";
 import { getWordsWithDefault, saveEdit } from "../libs/storage";
+import { mergeVocabularyExamples } from "./vocabularyUtils.js";
 
-function createWordData({ phonetic, definition, examples }) {
+function normalizeSource(source) {
+  if (!source || typeof source !== "object") return undefined;
+
+  const sentence =
+    typeof source.sentence === "string"
+      ? source.sentence.trim().slice(0, 1000)
+      : "";
+  const url = typeof source.url === "string" ? source.url.trim() : "";
+  if (!sentence && !url) return undefined;
+
+  return {
+    ...(sentence ? { sentence } : {}),
+    ...(url ? { url } : {}),
+  };
+}
+
+function createWordData({ phonetic, definition, examples, source }) {
+  const normalizedExamples = mergeVocabularyExamples(examples);
+  const normalizedSource = normalizeSource(source);
   const wordData = {
     createdAt: Date.now(),
     phonetic,
     definition,
-    examples,
+    examples: normalizedExamples,
+    ...(normalizedSource ? { source: normalizedSource } : {}),
   };
 
   Object.keys(wordData).forEach((key) => {

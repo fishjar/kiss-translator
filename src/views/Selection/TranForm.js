@@ -32,7 +32,7 @@ import TranCont from "./TranCont";
 import { BrowserTtsBtn } from "./AudioBtn";
 import CopyBtn from "./CopyBtn";
 import DictionaryPanels from "../../components/TranslationPanel/DictionaryPanels";
-import { isValidWord } from "../../libs/utils";
+import { isValidPhrase, isValidWord, normalizePhrase } from "../../libs/utils";
 import { logger } from "../../libs/log";
 import { tryDetectLang } from "../../libs/detect";
 import { isSameTranslationLanguage } from "../../libs/language";
@@ -369,15 +369,21 @@ export default function TranForm({
     input.setSelectionRange(len, len);
   }, [autoFocusInput, simpleStyle]);
 
-  // Notify listeners, such as the vocabulary list, when selected or entered text is a valid English word.
+  // Notify listeners, such as the vocabulary list, when selected or entered text is a valid English word or phrase.
   useEffect(() => {
-    if (isValidWord(text)) {
+    const normalized = normalizePhrase(text);
+    if (isValidWord(normalized) || isValidPhrase(normalized)) {
+      const sentence = String(favoriteSource?.sentence || "").trim();
       const event = new CustomEvent("kiss-add-word", {
-        detail: { word: text },
+        detail: {
+          word: normalized,
+          ...(sentence ? { examples: [{ eng: sentence, chs: "" }] } : {}),
+          ...(favoriteSource ? { source: favoriteSource } : {}),
+        },
       });
       document.dispatchEvent(event);
     }
-  }, [text]);
+  }, [favoriteSource, text]);
 
   // Synchronize the selected APIs from the outer state.
   useEffect(() => {

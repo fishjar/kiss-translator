@@ -428,7 +428,14 @@ describe("YouTubeSubtitleList", () => {
     });
 
     manager.initialize(
-      [{ ...subtitle, start: 33000, text: "ready to go" }],
+      [
+        {
+          ...subtitle,
+          start: 33000,
+          text: "ready to go now",
+          translation: "现在准备出发",
+        },
+      ],
       [],
       100
     );
@@ -444,13 +451,109 @@ describe("YouTubeSubtitleList", () => {
       ready: expect.objectContaining({
         phonetic: "/redi/",
         definition: "adj. 准备好的",
-        examples: [{ eng: "ready to go", chs: "准备出发" }],
+        examples: [
+          { eng: "ready to go now", chs: "现在准备出发" },
+          { eng: "ready to go", chs: "准备出发" },
+        ],
+        source: expect.objectContaining({
+          sentence: "ready to go now",
+        }),
       }),
     });
     expect(favoriteWords.ready.timestamp).toBeUndefined();
 
     manager.destroy();
     jest.useRealTimers();
+  });
+
+  test("adds drag-selected subtitle phrases with the subtitle sentence as an example", async () => {
+    apiMicrosoftDict.mockResolvedValue({
+      trs: [{ pos: "v.", def: "放弃" }],
+      sentences: [{ eng: "Never give up.", chs: "永不放弃。" }],
+    });
+    const videoEl = createVideoElement();
+    const manager = new YouTubeSubtitleList(videoEl, () => "", {
+      enableHoverLookup: true,
+    });
+
+    manager.initialize(
+      [
+        {
+          ...subtitle,
+          start: 15000,
+          text: "Do not give up on your dream.",
+          translation: "不要放弃你的梦想。",
+        },
+      ],
+      [],
+      100
+    );
+    renderVisibleSubtitleItems(manager);
+
+    const originalEl = document.querySelector(".kiss-youtube-original");
+    const wordSpans = Array.from(
+      originalEl.querySelectorAll(".kiss-subtitle-word")
+    );
+    const giveSpan = wordSpans.find((el) => el.dataset.word === "give");
+    const upSpan = wordSpans.find((el) => el.dataset.word === "up");
+    const range = document.createRange();
+    range.setStartBefore(giveSpan);
+    range.setEndAfter(upSpan);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    originalEl.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await apiMicrosoftDict.mock.results[0].value;
+    await flushPromises();
+
+    expect(apiMicrosoftDict).toHaveBeenCalledWith("give up");
+    expect(manager.vocabulary).toEqual([
+      expect.objectContaining({
+        word: "give up",
+        definition: "v. 放弃",
+        timestamp: 15000,
+        examples: [
+          { eng: "Do not give up on your dream.", chs: "不要放弃你的梦想。" },
+          { eng: "Never give up.", chs: "永不放弃。" },
+        ],
+      }),
+    ]);
+
+    selection.removeAllRanges();
+    manager.destroy();
+  });
+
+  test("merges subtitle examples without duplicates when adding an existing word again", () => {
+    const videoEl = createVideoElement();
+    const manager = new YouTubeSubtitleList(videoEl);
+    manager.initialize([subtitle], [], 100);
+
+    manager.addWord(
+      "look up",
+      "",
+      "查阅",
+      [{ eng: "Look up the word in the dictionary.", chs: "查字典。" }],
+      10000
+    );
+    manager.addWord(
+      "look up",
+      "",
+      "查阅",
+      [
+        { eng: "Let me look up the schedule.", chs: "我查一下日程。" },
+        { eng: "Look up the word in the dictionary.", chs: "查字典。" },
+      ],
+      25000
+    );
+
+    expect(manager.vocabulary).toHaveLength(1);
+    expect(manager.vocabulary[0].examples).toEqual([
+      { eng: "Let me look up the schedule.", chs: "我查一下日程。" },
+      { eng: "Look up the word in the dictionary.", chs: "查字典。" },
+    ]);
+
+    manager.destroy();
   });
 
   test("toggles a vocabulary item's global favorite state", async () => {

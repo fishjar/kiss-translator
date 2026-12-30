@@ -174,7 +174,9 @@ describe("BilingualSubtitleManager", () => {
         (node) => node.textContent
       )
     ).toEqual(["hello", "world"]);
-    const lines = Array.from(document.querySelectorAll(".kiss-caption-window p"));
+    const lines = Array.from(
+      document.querySelectorAll(".kiss-caption-window p")
+    );
     expect(lines[0].dataset.kissLine).toBe("origin");
     expect(lines[0].dir).toBe("auto");
     expect(lines[0].style.unicodeBidi).toBe("plaintext");
@@ -1281,5 +1283,72 @@ describe("lookup panel playback ownership", () => {
     manager = null;
     await tick(10000);
     expect(video.play).not.toHaveBeenCalled();
+  });
+
+  test("hovering a floating subtitle word attaches the current subtitle sentence as example", async () => {
+    const addWordHandler = jest.fn();
+    document.addEventListener("kiss-add-word", addWordHandler);
+    setup();
+    await open();
+
+    expect(addWordHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail: expect.objectContaining({
+          word: "hello",
+          examples: [{ eng: "hello world", chs: "你好" }],
+          source: expect.objectContaining({
+            sentence: "hello world",
+          }),
+        }),
+      })
+    );
+    document.removeEventListener("kiss-add-word", addWordHandler);
+  });
+
+  test("horizontally dragging across floating subtitle words selects a phrase without moving captions", async () => {
+    const addWordHandler = jest.fn();
+    document.addEventListener("kiss-add-word", addWordHandler);
+    apiMicrosoftDict.mockResolvedValue({
+      trs: [{ pos: "int.", def: "你好世界" }],
+    });
+    setup(true);
+    const words = Array.from(caption.querySelectorAll(".kiss-subtitle-word"));
+    const initialBottom = getCaptionBottom();
+
+    words[0].dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        button: 0,
+        clientX: 10,
+        clientY: 100,
+      })
+    );
+    words[1].dispatchEvent(
+      new MouseEvent("mousemove", {
+        bubbles: true,
+        clientX: 60,
+        clientY: 100,
+      })
+    );
+    expect(words[0].classList.contains("kiss-word-phrase-select")).toBe(true);
+    expect(words[1].classList.contains("kiss-word-phrase-select")).toBe(true);
+
+    document.dispatchEvent(
+      new MouseEvent("mouseup", { clientX: 60, clientY: 100 })
+    );
+    await tick(0);
+
+    expect(getCaptionBottom()).toBe(initialBottom);
+    expect(apiMicrosoftDict).toHaveBeenCalledWith("hello world");
+    expect(addWordHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail: expect.objectContaining({
+          word: "hello world",
+          definition: "int. 你好世界",
+          examples: [{ eng: "hello world", chs: "你好" }],
+        }),
+      })
+    );
+    document.removeEventListener("kiss-add-word", addWordHandler);
   });
 });

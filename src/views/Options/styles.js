@@ -401,6 +401,9 @@ button.kt-options-nav__link { width: 100%; border: none; background: transparent
 .kt-word-card__source-item { margin: 4px 0 0 !important; font-size: 12px !important; line-height: 1.5 !important; overflow-wrap: anywhere; }
 .kt-word-card__source-item strong { color: var(--kt-on); font-weight: 650; }
 .kt-word-card__source-item a { overflow-wrap: anywhere; }
+.kt-word-card__examples { color: var(--kt-onv); }
+.kt-word-card__example-item + .kt-word-card__example-item { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--kt-linev); }
+.kt-word-card__example-translation { margin: 2px 0 0 !important; color: var(--kt-onv); font-size: 12px !important; font-style: italic; line-height: 1.5 !important; overflow-wrap: anywhere; }
 .kt-word-empty { min-height: 220px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 28px; border: 1px dashed var(--kt-linev); border-radius: 16px; background: var(--kt-sf1); color: var(--kt-onv); text-align: center; }
 .kt-word-empty svg { width: 34px; height: 34px; color: var(--kt-pri); }
 .kt-word-empty strong { color: var(--kt-on); font-size: 14px; }

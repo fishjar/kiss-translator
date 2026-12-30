@@ -21,6 +21,7 @@ import {
   wrapWordsWithSpans,
 } from "./wordHover.js";
 import { createFavoriteButton } from "./favoriteWords.js";
+import { mergeVocabularyExamples } from "./vocabularyUtils.js";
 
 /**
  * YouTube 字幕列表管理器
@@ -167,6 +168,7 @@ export class YouTubeSubtitleList {
       autoFavWord = false,
       hoverLookupCloseDelay = 2,
       getTranslationConfig = null,
+      translatePhrase = null,
       getSummaryConfig = null,
       getVideoMetadata = null,
       asrActions = null,
@@ -179,6 +181,7 @@ export class YouTubeSubtitleList {
     this.enableHoverLookup = enableHoverLookup;
     this.autoFavWord = autoFavWord;
     this.getTranslationConfig = getTranslationConfig;
+    this.translatePhrase = translatePhrase;
     this.getSummaryConfig = getSummaryConfig;
     this.getVideoMetadata = getVideoMetadata;
     this.asrActions = asrActions;
@@ -283,6 +286,7 @@ export class YouTubeSubtitleList {
         getVideoContainer: () => this._getPlayerElement(),
         getTimestamp: () => this.videoEl.currentTime * 1000,
         getTranslationConfig: this.getTranslationConfig,
+        translatePhrase: this.translatePhrase,
         autoFavWord: this.autoFavWord,
         closeDelay: hoverLookupCloseDelay,
         i18n: this.i18n,
@@ -767,9 +771,19 @@ export class YouTubeSubtitleList {
         event.detail.phonetic || "",
         event.detail.definition || "",
         event.detail.examples || [],
-        event.detail.timestamp || null
+        event.detail.timestamp || null,
+        event.detail.source || null
       );
     }
+  }
+
+  _buildVideoUrl(timestamp = 0) {
+    const videoId = this._getYouTubeVideoId();
+    if (!videoId) return window.location?.href || "";
+    const seconds = Math.floor((timestamp || 0) / 1000);
+    return seconds > 0
+      ? `https://www.youtube.com/watch?v=${videoId}&t=${seconds}s`
+      : `https://www.youtube.com/watch?v=${videoId}`;
   }
 
   /**
@@ -780,9 +794,12 @@ export class YouTubeSubtitleList {
     phonetic = "",
     definition = "",
     examples = [],
-    timestamp = null
+    timestamp = null,
+    source = null
   ) {
     if (!word) return;
+
+    const normalizedExamples = mergeVocabularyExamples(examples);
 
     // 根据拼写检索该词汇是否已经收录过
     const existingIndex = this.vocabulary.findIndex(
@@ -794,11 +811,24 @@ export class YouTubeSubtitleList {
       const currentItem = this.vocabulary[existingIndex];
       if (phonetic) currentItem.phonetic = phonetic;
       if (definition) currentItem.definition = definition;
-      if (examples.length > 0) currentItem.examples = examples;
+      if (normalizedExamples.length > 0) {
+        currentItem.examples = mergeVocabularyExamples(
+          normalizedExamples,
+          currentItem.examples
+        );
+      }
       if (timestamp) currentItem.timestamp = timestamp;
+      if (source) currentItem.source = source;
     } else {
       // 否则，新添一条生词本数据记录
-      this.vocabulary.push({ word, phonetic, definition, examples, timestamp });
+      this.vocabulary.push({
+        word,
+        phonetic,
+        definition,
+        examples: normalizedExamples,
+        timestamp,
+        ...(source ? { source } : {}),
+      });
     }
 
     // 惰性重绘优化：
@@ -1738,7 +1768,13 @@ export class YouTubeSubtitleList {
       );
       this._wordTooltipController?.attachSpanListeners(
         textSpan,
-        () => sub.start
+        () => sub.start,
+        () => ({
+          text: sub.text || "",
+          translation: sub.translation || "",
+          start: sub.start,
+          url: this._buildVideoUrl(sub.start),
+        })
       );
     } else {
       textSpan.textContent = sub.text || "";
@@ -1979,7 +2015,10 @@ export class YouTubeSubtitleList {
     } else {
       // 提示暂无生词
       const emptyTip = document.createElement("span");
-      emptyTip.textContent = "暂无生词，在字幕中添加";
+      emptyTip.textContent = this._t(
+        "vocabulary_empty_tip",
+        "暂无生词，悬停单词或划选短语即可添加"
+      );
       emptyTip.style.color = "var(--kt-subtext)";
       emptyTip.style.fontSize = "12px";
       exportContainer.appendChild(emptyTip);
@@ -2028,6 +2067,7 @@ export class YouTubeSubtitleList {
         phonetic: item.phonetic,
         definition: item.definition,
         examples: item.examples,
+        ...(item.source ? { source: item.source } : {}),
       },
       i18n: this.i18n,
     });
@@ -2192,7 +2232,7 @@ export class YouTubeSubtitleList {
 
       if (item.examples && item.examples.length > 0) {
         lines.push("   例句:");
-        item.examples.slice(0, 2).forEach((ex, i) => {
+        item.examples.slice(0, 3).forEach((ex, i) => {
           lines.push(`   ${i + 1}. ${ex.eng}`);
           if (ex.chs) lines.push(`      ${ex.chs}`);
         });
@@ -2232,7 +2272,7 @@ export class YouTubeSubtitleList {
 
       if (item.examples && item.examples.length > 0) {
         lines.push("   *例句 Examples:*");
-        item.examples.slice(0, 2).forEach((ex, i) => {
+        item.examples.slice(0, 3).forEach((ex, i) => {
           lines.push(`   ${i + 1}. ${ex.eng}`);
           if (ex.chs) lines.push(`      ${ex.chs}`);
         });
