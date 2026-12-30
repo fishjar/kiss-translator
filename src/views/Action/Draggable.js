@@ -202,6 +202,8 @@ export default function Draggable({
       setHover(false);
       setFocusWithin(false);
       setOrigin(null);
+      // An interrupted drag still leaves the control where the user moved it.
+      if (draggedRef.current) hasPendingDragSaveRef.current = true;
       draggedRef.current = false;
       const activeElement = container.getRootNode().activeElement;
       if (container.contains(activeElement)) activeElement.blur?.();
@@ -363,26 +365,25 @@ export default function Draggable({
 
     applyTransform(edgePosition.x, edgePosition.y);
 
-    const percentageEdge = {
-      x: edgePosition.x / windowWidth,
-      y: edgePosition.y / windowHeight,
-    };
-    // Persist only when normalization actually changed the position or the
-    // edge. Re-writing identical values on every mount sends a redundant
-    // storage update for each new tab; skipping them also avoids a no-op
-    // re-render. Legacy positions (no valid stored edge) and clamped or
-    // non-finite coordinates always differ here and keep being persisted.
-    const unchanged =
-      activeEdge === edge &&
-      percentageEdge.x === position.x &&
-      percentageEdge.y === position.y;
-    if (!unchanged) {
-      setPosition(percentageEdge);
-    }
-    // A completed drag may already be normalized by the pointer handlers.
-    if (!unchanged || hasPendingDragSaveRef.current) {
+    // A page can start without a layout size. Nothing can be derived from it.
+    if (!windowWidth || !windowHeight) return;
+
+    // Only a drag changes the chosen position. What was merely fitted to this
+    // window is neither kept nor saved, so a larger window can restore it.
+    if (hasPendingDragSaveRef.current) {
       hasPendingDragSaveRef.current = false;
-      setFabPosition({ ...edgePosition, edge: activeEdge });
+      setPosition({
+        x: edgePosition.x / windowWidth,
+        y: edgePosition.y / windowHeight,
+      });
+      // Keep the viewport with the coordinates, so that a window of another
+      // size can restore the same relative position.
+      setFabPosition({
+        ...edgePosition,
+        edge: activeEdge,
+        viewportWidth: windowWidth,
+        viewportHeight: windowHeight,
+      });
     }
   }, [
     edge,
@@ -487,6 +488,7 @@ export default function Draggable({
   const handlePointerUp = (e) => {
     e.stopPropagation();
     if (snapEdge && draggedRef.current) {
+      draggedRef.current = false;
       hasPendingDragSaveRef.current = true;
       const currentPosition = {
         x: latestPosition.current.x * windowWidth,

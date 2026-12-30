@@ -115,6 +115,8 @@ export function ContentFabContent({
     x: fabX,
     y: fabY,
     edge: fabEdge,
+    viewportWidth: fabViewportWidth,
+    viewportHeight: fabViewportHeight,
     fabClickAction = FAB_CLICK_ACTION_MENU,
   } = fabConfig || {};
   const {
@@ -131,6 +133,10 @@ export function ContentFabContent({
   const opensMenu =
     fabClickAction !== FAB_CLICK_ACTION_TRANSLATE && !opensPopup;
   const windowSize = useWindowSize();
+  // A page restored in the background can start without a layout size. Wait for
+  // it: a saved position fitted to an empty viewport would end up in a corner.
+  const hadViewportRef = useRef(false);
+  if (windowSize.w > 0 && windowSize.h > 0) hadViewportRef.current = true;
   const [moved, setMoved] = useState(false); // Track whether a drag occurred.
   const [showFab, setShowFab] = useState(true);
   const [open, setOpen] = useState(false); // Action menu visibility.
@@ -333,11 +339,27 @@ export function ContentFabContent({
       windowSize,
       width: fabSize,
       height: fabSize,
-      left: fabX ?? -fabSize,
-      top: fabY ?? windowSize.h / 2,
+      // Scale from the viewport the position was saved in. Positions saved by
+      // older versions have no viewport and are used as they are.
+      left:
+        fabX == null
+          ? -fabSize
+          : fabX * (fabViewportWidth ? windowSize.w / fabViewportWidth : 1),
+      top:
+        fabY == null
+          ? windowSize.h / 2
+          : fabY * (fabViewportHeight ? windowSize.h / fabViewportHeight : 1),
       edge: fabEdge,
     }),
-    [windowSize, fabSize, fabX, fabY, fabEdge]
+    [
+      windowSize,
+      fabSize,
+      fabX,
+      fabY,
+      fabEdge,
+      fabViewportWidth,
+      fabViewportHeight,
+    ]
   );
 
   const items = [
@@ -378,6 +400,8 @@ export function ContentFabContent({
       action: openSettings,
     },
   ].filter((item) => !item.hidden);
+
+  if (!hadViewportRef.current) return null;
 
   return (
     <Draggable

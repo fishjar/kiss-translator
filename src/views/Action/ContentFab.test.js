@@ -36,6 +36,7 @@ import { newI18n } from "../../config/i18n";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 let mockIsVideoFullscreen = false;
+let mockWindowSize = { w: 800, h: 600 };
 let draggableProps = null;
 
 jest.mock("../../hooks/Fab", () => ({ useFab: jest.fn() }));
@@ -55,7 +56,7 @@ jest.mock("../../hooks/I18n", () => ({
 }));
 jest.mock("../../hooks/WindowSize", () => ({
   __esModule: true,
-  default: () => ({ w: 800, h: 600 }),
+  default: () => mockWindowSize,
 }));
 jest.mock("../../hooks/useFullscreenDetect", () => ({
   useFullscreenDetect: () => ({ isVideoFullscreen: mockIsVideoFullscreen }),
@@ -98,6 +99,7 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
       value: 2,
     });
     mockIsVideoFullscreen = false;
+    mockWindowSize = { w: 800, h: 600 };
     draggableProps = null;
     processActions = jest.fn();
     selectionEnabled = true;
@@ -164,6 +166,38 @@ describe.each(["document", "shadow root"])("ContentFab in %s", (context) => {
         fitContent: true,
       })
     );
+  });
+
+  test("scales a saved position from the viewport it was saved in", () => {
+    render({
+      x: 1580,
+      y: 450,
+      edge: "right",
+      viewportWidth: 1600,
+      viewportHeight: 900,
+    });
+
+    expect(draggableProps).toEqual(
+      expect.objectContaining({ left: 790, top: 300, edge: "right" })
+    );
+  });
+
+  test("uses a saved position without a viewport as it is", () => {
+    render({ x: 780, y: 450, edge: "right" });
+
+    expect(draggableProps).toEqual(
+      expect.objectContaining({ left: 780, top: 450, edge: "right" })
+    );
+  });
+
+  test("waits for the page to have a size before placing the FAB", () => {
+    mockWindowSize = { w: 0, h: 0 };
+    render({ x: 780, y: 450, edge: "right" });
+    expect(draggableProps).toBeNull();
+
+    mockWindowSize = { w: 800, h: 600 };
+    render({ x: 780, y: 450, edge: "right" });
+    expect(draggableProps).toEqual(expect.objectContaining({ top: 450 }));
   });
 
   test("hides visibility controls on touch devices even when temporarily shown", () => {
