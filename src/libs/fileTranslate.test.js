@@ -23,10 +23,15 @@ test("image synthesis restores excluded polygons after drawing neighboring trans
   const operations = [];
   const context = {
     drawImage: jest.fn((source) => operations.push(["draw", source])),
-    fillRect: jest.fn(() => operations.push(["mask"])),
+    canvas: image,
+    putImageData: jest.fn(() => operations.push(["mask"])),
     fillText: jest.fn(() => operations.push(["text"])),
     clearRect: jest.fn(),
-    getImageData: () => ({ data: [255, 255, 255, 255] }),
+    getImageData: (x, y, width, height) => ({
+      width,
+      height,
+      data: new Uint8ClampedArray(width * height * 4).fill(255),
+    }),
     measureText: () => ({ width: 10 }),
     save: jest.fn(),
     beginPath: jest.fn(),

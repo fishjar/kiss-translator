@@ -1,3 +1,4 @@
+import { repairBackground } from "./repairBackground";
 import { logger } from "../log";
 
 export const IMAGE_FONT_OPTIONS = [
@@ -204,7 +205,7 @@ export async function synthesizeTranslatedImage(imageBlob, rows, options = {}) {
     canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return null;
 
     // 绘制原图底层
@@ -213,9 +214,16 @@ export async function synthesizeTranslatedImage(imageBlob, rows, options = {}) {
     // 取消的区域优先保留原图，避免邻近文字的背景遮罩或重叠框覆盖它们。
     const preservePolygons = options.preservePolygons || [];
 
-    // 逐个替换文字位置
+    const labels = [];
+    let lastYield = performance.now();
     for (const row of rows) {
-      if (!row.target || !row.poly || row.poly.length < 3) continue;
+      const text = String(row.target ?? "").trim();
+      if (!text || !row.poly || row.poly.length < 3) continue;
+      // 密集文字图片分批交还主线程，避免修补期间阻塞页面交互。
+      if (performance.now() - lastYield > 20) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        lastYield = performance.now();
+      }
 
       const xs = row.poly.map((p) => p[0]);
       const ys = row.poly.map((p) => p[1]);
@@ -227,56 +235,43 @@ export async function synthesizeTranslatedImage(imageBlob, rows, options = {}) {
       const boxH = maxY - minY;
       if (boxW <= 2 || boxH <= 2) continue;
 
-      // 采样文字区域边缘背景色
-      let avgR = 255;
-      let avgG = 255;
-      let avgB = 255;
-      try {
-        const samplePoints = [
-          [minX, minY],
-          [maxX, minY],
-          [minX, maxY],
-          [maxX, maxY],
-          [minX, (minY + maxY) / 2],
-          [maxX, (minY + maxY) / 2],
-        ];
-        let totalR = 0;
-        let totalG = 0;
-        let totalB = 0;
-        for (const [sx, sy] of samplePoints) {
-          const px = Math.floor(Math.max(0, Math.min(width - 1, sx)));
-          const py = Math.floor(Math.max(0, Math.min(height - 1, sy)));
-          const pixel = ctx.getImageData(px, py, 1, 1).data;
-          totalR += pixel[0];
-          totalG += pixel[1];
-          totalB += pixel[2];
-        }
-        avgR = Math.round(totalR / samplePoints.length);
-        avgG = Math.round(totalG / samplePoints.length);
-        avgB = Math.round(totalB / samplePoints.length);
-      } catch {
-        avgR = 250;
-        avgG = 250;
-        avgB = 250;
-      }
+      const { brightness, outline } = repairBackground(ctx, row.poly, {
+        minX,
+        minY,
+        maxX,
+        maxY,
+      });
+      labels.push({
+        minX,
+        minY,
+        boxW,
+        boxH,
+        brightness,
+        outline,
+        text,
+      });
+    }
 
-      // 绘制背景遮罩覆盖原文字
-      const padX = Math.max(2, Math.round(boxW * 0.02));
-      const padY = Math.max(2, Math.round(boxH * 0.04));
-      ctx.fillStyle = `rgb(${avgR}, ${avgG}, ${avgB})`;
-      ctx.fillRect(
-        Math.max(0, minX - padX),
-        Math.max(0, minY - padY),
-        Math.min(width - minX + padX, boxW + padX * 2),
-        Math.min(height - minY + padY, boxH + padY * 2)
-      );
-
-      // 根据底色亮度选择文字颜色（高对比度）
-      const brightness = (avgR * 299 + avgG * 587 + avgB * 114) / 1000;
+    for (const {
+      minX,
+      minY,
+      boxW,
+      boxH,
+      brightness,
+      outline,
+      text,
+    } of labels) {
       const textColor = brightness > 128 ? "#111827" : "#F9FAFB";
+      const drawLine = (line, x, y, size) => {
+        if (outline) {
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = brightness > 128 ? "#F9FAFB" : "#111827";
+          ctx.lineWidth = Math.max(1.5, size * 0.1);
+          ctx.strokeText(line, x, y, boxW);
+        }
+        ctx.fillText(line, x, y, boxW);
+      };
 
-      // 自适应字号并绘制译文；放得下时自动换行，否则回退为单行压缩
-      const text = String(row.target).trim();
       const layout = layoutImageText(text, boxW, boxH, (s, size) => {
         ctx.font = `bold ${size}px ${fontCss}`;
         return ctx.measureText(s).width;
@@ -290,7 +285,7 @@ export async function synthesizeTranslatedImage(imageBlob, rows, options = {}) {
         ctx.textBaseline = "middle";
         ctx.textAlign = "left";
         layout.lines.forEach((line, i) => {
-          ctx.fillText(line, minX, minY + lineHeight * (i + 0.5), boxW);
+          drawLine(line, minX, minY + lineHeight * (i + 0.5), layout.fontSize);
         });
         continue;
       }
@@ -299,11 +294,11 @@ export async function synthesizeTranslatedImage(imageBlob, rows, options = {}) {
       ctx.font = `bold ${fontSize}px ${fontCss}`;
       ctx.textBaseline = "middle";
       ctx.textAlign = "center";
-      ctx.fillText(
+      drawLine(
         layout?.lines[0] ?? text,
         minX + boxW / 2,
         minY + boxH / 2,
-        boxW
+        fontSize
       );
     }
 
