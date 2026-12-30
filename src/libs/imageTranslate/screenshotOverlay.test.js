@@ -254,6 +254,33 @@ describe("ScreenshotOverlay", () => {
     document.body.removeAttribute("style");
   });
 
+  test("restores the original crop without translating again and releases replaced previews", () => {
+    const create = URL.createObjectURL,
+      revoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => "blob:preview");
+    URL.revokeObjectURL = jest.fn();
+    const paint = () => act(() => overlay.setPreview(new Blob(["translated"])));
+    const selected = () =>
+      root().querySelector(".kt-screenshot-selection").style.backgroundImage;
+    try {
+      paint();
+      expect(selected()).toContain("blob:preview");
+      expect(button("translate").title).toBe("恢复原图");
+      act(() => button("translate").click());
+      expect(selected()).toBe("");
+      expect(callbacks.onComplete).not.toHaveBeenCalled();
+      paint();
+      drag(120, 135, 200, 250);
+      expect(selected()).toBe("");
+      paint();
+      act(() => overlay.destroy());
+      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
+    } finally {
+      URL.createObjectURL = create;
+      URL.revokeObjectURL = revoke;
+    }
+  });
+
   test("uses one screenshot layer so page image styles cannot shift the selected pixels", () => {
     const background = root().querySelector(".kt-screenshot-background");
     expect(root().querySelector("img")).toBeNull();

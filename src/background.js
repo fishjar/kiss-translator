@@ -830,6 +830,7 @@ const messageHandlers = {
         imageBlob,
         scene: args?.scene,
         action: args?.action,
+        keepLineCoordinates: args?.keepLineCoordinates === true,
         items: args?.items,
         selectedRegions: args?.selectedRegions,
         signal: controller.signal,

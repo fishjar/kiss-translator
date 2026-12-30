@@ -284,6 +284,22 @@ describe("pipelineCore", () => {
     expect(executeFileTranslation).not.toHaveBeenCalled();
   });
 
+  test("screenshots keep text-only translations in the panel without inventing line coordinates", async () => {
+    const result = await executeImagePipeline({
+      imageBlob: new Blob(["source"]),
+      setting: mockSetting,
+      scene: {
+        recognitionService: { apiSlug: "mock-vlm", capability: "parseImage" },
+        layoutApiSlug: "mock-layout",
+        toLang: "zh-CN",
+      },
+      action: "all",
+      keepLineCoordinates: true,
+    });
+    expect(result.items[0].poly).toBeNull();
+    expect(result.items[0].translation).toContain("译:");
+  });
+
   test("executeItemsTranslation translates items sequentially", async () => {
     const items = [{ text: "Item 1" }, { text: "Item 2" }];
     const progress = [];

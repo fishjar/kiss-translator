@@ -20,9 +20,14 @@ import {
 import { sendBgMsg } from "../../libs/msg";
 import { blobToDataUrl } from "../../libs/imageTranslate/imageReader";
 import { browser } from "../../libs/browser";
-import { recognitionFeature } from "../../fileTranslation/recognition";
+import {
+  hasCompleteCoordinates,
+  recognitionFeature,
+} from "../../fileTranslation/recognition";
+import { synthesizeTranslatedImage } from "../../libs/imageTranslate/synthesize";
 import {
   automaticLayoutRegions,
+  imageDrawingRows,
   isStaleAutomaticLayout,
 } from "../../libs/imageTranslate/layoutSelection";
 
@@ -39,6 +44,7 @@ export default function ImageTranslateBox({
   onLayoutDetected,
   onSettingResetLayout,
   onTaskStateChange,
+  onScreenshotPreview,
   sourceBusy = false,
   sourceError = "",
   onCancelSource,
@@ -195,6 +201,45 @@ export default function ImageTranslateBox({
     .join(";");
   const lastRegionsKeyRef = useRef(currentRegionsKey);
 
+  // 截图沿用面板已完成的识别和翻译。选区变化、重试或退出后，过期的异步绘制不能回填。
+  useEffect(() => {
+    if (!onScreenshotPreview || !showBox) return;
+    onScreenshotPreview(null, requestVersion);
+    if (
+      busy ||
+      sourceBusy ||
+      !imageBlob ||
+      !hasCompleteCoordinates(items, "original")
+    )
+      return;
+    const { rows, preservePolygons } = imageDrawingRows(items, selectedRegions);
+    if (!rows.length) return;
+    let active = true;
+    synthesizeTranslatedImage(imageBlob, rows, { preservePolygons }).then(
+      (blob) => {
+        if (!active || !blob) return;
+        // 有缺失项时面板继续显示错误和重试按钮。
+        const partial =
+          recognitionErrors.length > 0 || rows.length < items.length;
+        onScreenshotPreview(blob, requestVersion, partial);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [
+    onScreenshotPreview,
+    requestVersion,
+    showBox,
+    busy,
+    sourceBusy,
+    imageBlob,
+    items,
+    recognitionErrors,
+    selectedRegions,
+    currentRegionsKey,
+  ]);
+
   useEffect(() => {
     layoutRegionsRef.current = selectedRegions;
   }, [selectedRegions, requestVersion, currentRegionsKey]);
@@ -305,6 +350,7 @@ export default function ImageTranslateBox({
         const response = await sendBgMsg(MSG_IMAGE_TRANSLATE_EXECUTE, {
           taskId,
           action: finalAction,
+          ...(onScreenshotPreview && { keepLineCoordinates: true }),
           dataUrl: isTranslateOnly ? undefined : dataUrl,
           items: isTranslateOnly ? items : undefined,
           selectedRegions:
@@ -380,6 +426,7 @@ export default function ImageTranslateBox({
       items,
       imageDataUrl,
       imageBlob,
+      onScreenshotPreview,
       onLayoutDetected,
       rememberLayout,
       recognitionIncludesLayout,

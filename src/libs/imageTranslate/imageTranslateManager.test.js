@@ -63,6 +63,7 @@ const mockStart = jest.fn(({ onComplete }) => {
 const mockDestroy = jest.fn();
 const mockSetScreenshotLayout = jest.fn();
 const mockSetScreenshotTask = jest.fn();
+const mockSetPreview = jest.fn();
 
 jest.mock("./screenshotOverlay", () => {
   return {
@@ -76,6 +77,7 @@ jest.mock("./screenshotOverlay", () => {
       this.destroy = mockDestroy;
       this.setLayoutState = mockSetScreenshotLayout;
       this.setTaskState = mockSetScreenshotTask;
+      this.setPreview = mockSetPreview;
     },
   };
 });
@@ -109,6 +111,30 @@ describe("ImageTranslateManager", () => {
     mockStart.mockImplementation(({ onComplete }) => {
       onComplete?.({ blob: new Blob(["dummy"]), action: "all" });
     });
+  });
+
+  test("only the first current screenshot preview collapses the auto-opened text panel", async () => {
+    const manager = new ImageTranslateManager({ setting: {}, isIframe: false });
+    await act(async () => manager.startScreenshot());
+    const props = () =>
+      require("../../views/ImageTranslate").mock.calls.slice(-1)[0][0];
+    const callbacks = mockStart.mock.calls.slice(-1)[0][0];
+    const { onScreenshotPreview, requestVersion } = props();
+    const preview = new Blob(["preview"]);
+    act(() => onScreenshotPreview(null, requestVersion));
+    expect(props().boxVisible).toBe(true);
+    act(() => onScreenshotPreview(preview, requestVersion));
+    expect(props().boxVisible).toBe(false);
+    act(() => {
+      callbacks.onToggleBox();
+    });
+    act(() => onScreenshotPreview(preview, requestVersion));
+    expect(props().boxVisible).toBe(true);
+    act(() => callbacks.onSelectionChange());
+    mockSetPreview.mockClear();
+    act(() => onScreenshotPreview(preview, requestVersion));
+    expect(mockSetPreview).not.toHaveBeenCalled();
+    act(() => manager.destroy());
   });
 
   test("synchronizes screenshot layout, selection, busy state and exit with the popup", async () => {

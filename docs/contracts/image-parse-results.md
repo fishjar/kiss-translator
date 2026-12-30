@@ -45,7 +45,11 @@ Invalid translation fields are discarded while usable source text is retained. I
 
 ## Image/screenshot scheduling
 
-The webpage hover toolbar uses the `inline` action. It paints translated text on a temporary copy of the prepared webpage image, using only OCR text polygons. Cropped OCR lines are mapped back to the source image before painting. Missing text coordinates skip fallback translation and leave the original visible. Click again to cancel or restore the image. The menu, context menu and screenshots keep the panel workflow, including text-only results.
+The webpage hover toolbar uses the `inline` action. It paints translated text on a temporary copy of the prepared webpage image, using only OCR text polygons. Cropped OCR lines are mapped back to the source image before painting. Missing text coordinates skip fallback translation and leave the original visible. Click again to cancel or restore the image. The menu and context menu keep the panel workflow, including text-only results.
+
+Screenshot requests use the panel pipeline with `keepLineCoordinates` enabled. When OCR supplies text polygons, the selection displays a preview built from the same translations. The menu toggles the text panel. Text-only results and partial failures keep the panel available. Restoring the screenshot, moving its selection or closing the session releases the preview. Download and recognition use the original capture.
+
+The shared Canvas renderer estimates a stroke mask per OCR polygon and interpolates nearby colors across the mask before drawing any translations. Excluded regions are restored from the source. Background repair runs locally without another provider request. Very dense text, complex textures and inaccurate OCR boundaries can leave artifacts.
 
 The selected text translation service is a fallback. Valid image translations bypass it; only source content without valid target translations is translated. Recognition-only retains parsed content without calling fallback. A fallback failure preserves other successful items. Translation-only results have no synthetic original. Language changes invalidate parsed image results; changing the fallback service preserves image-generated translations and reuses source content.
 

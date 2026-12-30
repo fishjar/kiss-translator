@@ -135,11 +135,30 @@ export class ImageTranslateManager {
     return this.#prepareImage(imageElement, action);
   }
 
+  #showScreenshotPreview = (preview, version, partial = false) => {
+    if (
+      this.#sourceType !== "screenshot" ||
+      version !== this.#boxProps.requestVersion
+    )
+      return;
+    this.#screenshotOverlay?.setPreview(preview);
+    // 工具栏直译成功时只收起一次。纯文本服务保留面板，手动打开菜单也不再自动收起。
+    if (preview && !partial && this.#boxProps.initialAutoTranslate) {
+      this.#boxProps = {
+        ...this.#boxProps,
+        initialAutoTranslate: false,
+        boxVisible: false,
+      };
+      this.#render();
+    }
+  };
+
   #toggleBox() {
     if (!this.#boxProps.showBox) return false;
     this.#boxProps = {
       ...this.#boxProps,
       boxVisible: this.#boxProps.boxVisible === false,
+      initialAutoTranslate: false,
     };
     this.#render();
     return true;
@@ -525,6 +544,8 @@ export class ImageTranslateManager {
     this.#boxProps = {
       showBox: true,
       boxVisible: true,
+      onScreenshotPreview:
+        sourceType === "screenshot" ? this.#showScreenshotPreview : undefined,
       imageBlob: blob,
       imageDataUrl: dataUrl,
       selectedRegions,
@@ -546,6 +567,7 @@ export class ImageTranslateManager {
     this.#boxProps = {
       ...this.#boxProps,
       showBox: false,
+      onScreenshotPreview: undefined,
       imageBlob: null,
       imageDataUrl: null,
       selectedRegions: null,

@@ -6,7 +6,7 @@ import { DEFAULT_IMAGE_TRANSLATE_SETTING } from "../../config/setting";
 import { hasCompleteCoordinates } from "../../fileTranslation/recognition";
 import { sendBgMsg } from "../msg";
 import { blobToDataUrl, readImageAsBlob } from "./imageReader";
-import { automaticLayoutRegions } from "./layoutSelection";
+import { automaticLayoutRegions, imageDrawingRows } from "./layoutSelection";
 import { synthesizeTranslatedImage } from "./synthesize";
 
 // 用 CSS 替换显示内容，保留 src、srcset、picture、链接及原图的读取路径。
@@ -39,23 +39,6 @@ function displayImage(image, url, width) {
   )
     set("opacity", "1");
   return () => undo.forEach((restore) => restore());
-}
-
-function excludedPolygons(regions) {
-  return (regions || [])
-    .filter((r) => r.enabled === false)
-    .map((r) => {
-      if (r.polygon || r.poly) return r.polygon || r.poly;
-      if (!r.bbox) return null;
-      const [l, t, right, b] = r.bbox;
-      return [
-        [l, t],
-        [right, t],
-        [right, b],
-        [l, b],
-      ];
-    })
-    .filter((poly) => poly?.length >= 3);
 }
 
 // 每张图独立持有任务与译图。鼠标移走不丢结果，节点复用或移除时释放资源。
@@ -164,13 +147,7 @@ export class InlineImages {
             "原位翻译需要带文字坐标的 OCR，请在菜单中切换识别服务。"
           )
         );
-      const rows = [];
-      const preservePolygons = excludedPolygons(regions);
-      for (const { original, translation, poly, error } of items) {
-        if (!original?.trim()) continue;
-        if (error || !translation?.trim()) preservePolygons.push(poly);
-        else rows.push({ source: original, target: translation, poly });
-      }
+      const { rows, preservePolygons } = imageDrawingRows(items, regions);
       if (!rows.length)
         throw new Error(items.find((item) => item.error)?.error || failed);
       const translated = await synthesizeTranslatedImage(blob, rows, {

@@ -32,6 +32,7 @@ export class ScreenshotOverlay {
   #selectionElement = null;
   #selectionFrame = null;
   #imgElement = null;
+  #previewUrl = null;
   #dpr = 1;
 
   #onComplete = null;
@@ -79,6 +80,22 @@ export class ScreenshotOverlay {
   setTaskState(busy) {
     this.#taskBusy = busy;
     this.#render();
+  }
+
+  // 预览层不写回截屏底图，重新框选、识别与下载始终使用原始像素。
+  setPreview(blob) {
+    if (!this.#previewUrl && !blob) return;
+    this.#clearPreview();
+    if (blob && this.#selection) {
+      this.#previewUrl = URL.createObjectURL(blob);
+      this.#showLayoutOverlay = false;
+    }
+    this.#render();
+  }
+
+  #clearPreview() {
+    if (this.#previewUrl) URL.revokeObjectURL(this.#previewUrl);
+    this.#previewUrl = null;
   }
 
   setLayoutState(regions, visible = true) {
@@ -347,6 +364,7 @@ export class ScreenshotOverlay {
   }
 
   #invalidateSelection() {
+    this.#clearPreview();
     this.setLayoutState(null);
     this.#cropSize = null;
     this.#onSelectionChange?.();
@@ -789,6 +807,10 @@ export class ScreenshotOverlay {
   async #confirmSelection(action) {
     if (action === "menu" && this.#onToggleBox?.()) return;
     if (this.#busy) return;
+    if (action === "all" && this.#previewUrl) {
+      this.setPreview(null);
+      return;
+    }
     if (!this.#selection || !this.#imgElement) {
       this.destroy();
       this.#onCancel?.();
@@ -1013,6 +1035,11 @@ export class ScreenshotOverlay {
               top: "var(--kt-selection-y)",
               width: "var(--kt-selection-width)",
               height: "var(--kt-selection-height)",
+              ...(this.#previewUrl && {
+                backgroundImage: `url("${this.#previewUrl}")`,
+                backgroundSize: "100% 100%",
+                backgroundOrigin: "border-box",
+              }),
               // semantic-green-exempt: 高亮元素挂宿主页面 document.body，kt 令牌作用域不可达；语义绿保留字面量。
               border: "2px solid #00c853",
               cursor: this.#busy ? "default" : "move",
@@ -1085,6 +1112,7 @@ export class ScreenshotOverlay {
             layoutState={this.#layoutState}
             showLayoutOverlay={this.#showLayoutOverlay}
             hasLayoutService={hasLayoutService}
+            translateState={this.#previewUrl ? "translated" : "idle"}
             onMenuClick={() => this.#confirmSelection("menu")}
             onLayoutClick={(action) => this.#handleLayoutClick(action)}
             onTranslateClick={() => this.#confirmSelection("all")}
@@ -1102,6 +1130,7 @@ export class ScreenshotOverlay {
 
   destroy(clearHighlight = true) {
     this.#currentSessionId++;
+    this.#clearPreview();
     this.#cancelSelectionFrame();
     this.#cleanupGesture?.();
     this.#cleanupGesture = null;

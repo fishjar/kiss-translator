@@ -61,7 +61,7 @@ export async function executeImageRecognition({
   layoutApiSlug,
   vlmPromptSlug,
   scene,
-  inline = false,
+  keepLineCoordinates = false,
   selectedRegions = null,
   signal,
   onProgress,
@@ -268,7 +268,8 @@ export async function executeImageRecognition({
           // 面板按选区合并段落；原位绘制必须保留每行 OCR 坐标，不能用整个
           // 版面框覆盖插图，也不能把仅返回文本的服务当成有坐标的 OCR。
           const cropItems =
-            extended || inline
+            extended ||
+            (keepLineCoordinates && cropResult.items?.some((item) => item.poly))
               ? imageResultItems(cropResult, imageInput.targetLanguage)
               : [
                   {
@@ -290,7 +291,7 @@ export async function executeImageRecognition({
               ]);
             rawItems.push({
               ...item,
-              poly: inline
+              poly: keepLineCoordinates
                 ? offsetPoly(item.poly) || null
                 : extended
                   ? null
@@ -639,6 +640,7 @@ async function executeImagePipelineInternal({
   signal,
   onProgress,
   action = "all",
+  keepLineCoordinates = false,
   items: existingItems = [],
   selectedRegions = null,
 }) {
@@ -679,7 +681,8 @@ async function executeImagePipelineInternal({
     layoutApiSlug: action === "recognize" ? null : scene.layoutApiSlug,
     vlmPromptSlug: scene.vlmPromptSlug,
     scene,
-    inline: action === "inline",
+    // 截图保留面板作为纯文本服务的回退，只有单独的 inline 操作缺坐标时才提前结束。
+    keepLineCoordinates: action === "inline" || keepLineCoordinates,
     selectedRegions,
     signal,
     onProgress,

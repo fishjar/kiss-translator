@@ -9,11 +9,15 @@ import ImageTranslateContent from "./ImageTranslateContent";
 import DraggableResizable from "../Selection/DraggableResizable";
 import { sendBgMsg } from "../../libs/msg";
 import { MSG_IMAGE_TRANSLATE_EXECUTE } from "../../config/msg";
+import { synthesizeTranslatedImage } from "../../libs/imageTranslate/synthesize";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.crypto = require("crypto").webcrypto;
 
 jest.mock("../../libs/msg", () => ({ sendBgMsg: jest.fn() }));
+jest.mock("../../libs/imageTranslate/synthesize", () => ({
+  synthesizeTranslatedImage: jest.fn(),
+}));
 let mockProgressListener;
 jest.mock("../../libs/browser", () => ({
   browser: {
@@ -79,6 +83,62 @@ describe("ImageTranslateBox staged actions", () => {
     };
     act(() => root.render(<ImageTranslateBox {...props} />));
     sendBgMsg.mockClear();
+  });
+
+  test("screenshots reuse translated lines and discard late previews after a new crop", async () => {
+    const onScreenshotPreview = jest.fn();
+    const imageBlob = new Blob(["original"]);
+    const translated = new Blob(["translated"]);
+    const poly = [
+      [2, 4],
+      [12, 4],
+      [12, 15],
+      [2, 15],
+    ];
+    const items = [{ original: "text", translation: "译文", poly }];
+    act(() =>
+      root.render(
+        <ImageTranslateBox
+          {...props}
+          imageBlob={imageBlob}
+          onScreenshotPreview={onScreenshotPreview}
+        />
+      )
+    );
+    sendBgMsg.mockResolvedValue({ success: true, result: { items } });
+    synthesizeTranslatedImage.mockResolvedValueOnce(translated);
+    await act(async () => header().onRunAction("all"));
+    expect(sendBgMsg).toHaveBeenCalledTimes(1);
+    expect(sendBgMsg).toHaveBeenCalledWith(
+      MSG_IMAGE_TRANSLATE_EXECUTE,
+      expect.objectContaining({ keepLineCoordinates: true })
+    );
+    expect(synthesizeTranslatedImage).toHaveBeenCalledWith(
+      imageBlob,
+      [{ source: "text", target: "译文", poly }],
+      { preservePolygons: [] }
+    );
+    expect(onScreenshotPreview).toHaveBeenLastCalledWith(translated, 1, false);
+    let finish;
+    synthesizeTranslatedImage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    await act(async () => header().onRunAction("all"));
+    act(() =>
+      root.render(
+        <ImageTranslateBox
+          {...props}
+          requestVersion={2}
+          sourceBusy
+          onScreenshotPreview={onScreenshotPreview}
+        />
+      )
+    );
+    await act(async () => finish(translated));
+    expect(onScreenshotPreview).toHaveBeenLastCalledWith(null, 2);
   });
 
   test("keeps only the title in the fixed header and puts settings and results in the scrollable body", () => {
