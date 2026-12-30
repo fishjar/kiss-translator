@@ -1,3 +1,5 @@
+import { fetchGM, fetchPatcher, normalizeHttpTimeout } from "./request";
+
 jest.mock("./storage", () => ({
   getSettingWithDefault: jest.fn(() => Promise.resolve({ httpTimeout: 1000 })),
 }));
@@ -18,8 +20,6 @@ jest.mock("./log", () =>
     }))()
   )
 );
-
-import { fetchGM, fetchPatcher, normalizeHttpTimeout } from "./request";
 
 const loadRequestWithClient = (clientMock) => {
   jest.resetModules();
@@ -73,7 +73,33 @@ describe("normalizeHttpTimeout", () => {
 describe("fetchPatcher", () => {
   afterEach(() => {
     delete window.KISS_GM;
+    delete global.GM;
     jest.restoreAllMocks();
+  });
+
+  test.each([
+    ["GM", 204],
+    ["KISS_GM", 204],
+    ["GM", 205],
+    ["KISS_GM", 304],
+  ])("accepts an empty %s response for HTTP %i", async (api, status) => {
+    const { fetchPatcher: gmFetch } = loadRequestWithClient({ isGm: true });
+    // The Jest fetch polyfill accepts invalid bodies and doesn't expose .body.
+    const ResponseImpl = global.Response;
+    const construct = jest
+      .spyOn(global, "Response")
+      .mockImplementation((...args) => new ResponseImpl(...args));
+    window[api] = {
+      xmlHttpRequest: ({ onload }) => onload({ status, response: "" }),
+    };
+    const response = await gmFetch("https://dav.example.invalid", {
+      method: "PUT",
+    });
+    expect(response.status).toBe(status);
+    expect(construct).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({ status })
+    );
   });
 
   test("passes external abort signal to native fetch", async () => {
