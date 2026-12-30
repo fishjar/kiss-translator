@@ -191,6 +191,38 @@ describe("shouldAutoTranslatePage rule precedence", () => {
     ).toBe(false);
   });
 
+  test("does not auto-translate English pages with CJK switcher links/brackets and html[lang=en]", async () => {
+    const { effective: rule } = deriveRuleContext(href, {
+      personalRules: [{ ...GLOBLA_RULE, transOpen: "false", toLang: "en" }],
+    });
+    document.documentElement.lang = "en";
+    document.title = "Docs [中文文档 / 简体中文]";
+    document.body.innerHTML =
+      "<nav><a>中文（简体）</a><a>Docs</a></nav><main><p>Quick start guide</p></main>";
+
+    browser.i18n.detectLanguage.mockResolvedValueOnce({
+      isReliable: true,
+      languages: [{ language: "en", percentage: 84 }],
+    });
+    expect(
+      await shouldAutoTranslatePage({
+        rule,
+        setting: { ...DEFAULT_SETTING, autoTranslateLangs: ["zh-CN"] },
+        doc: document,
+      })
+    ).toBe(false);
+    expect(browser.i18n.detectLanguage).toHaveBeenCalledTimes(1);
+
+    // 无可用 CLD3 时仍由 html[lang=en] 与拉丁启发式兜底，不误触发中文自动翻译
+    expect(
+      await shouldAutoTranslatePage({
+        rule,
+        setting: { ...DEFAULT_SETTING, autoTranslateLangs: ["zh-CN"] },
+        doc: document,
+      })
+    ).toBe(false);
+  });
+
   test("respects skipLangs, target language match, and empty default autoTranslateLangs", async () => {
     const { effective: rule } = deriveRuleContext(href, {
       personalRules: [{ ...GLOBLA_RULE, transOpen: "false", toLang: "en" }],

@@ -367,8 +367,13 @@ const applySavedRule = (rules, curRule) => {
       newRule[key] = value === globalRule[key] ? DEFAULT_RULE[key] : value;
       return;
     }
-    if (key === "transOpen" && curRule[key] === "false") {
-      // 显式保存的站点级关闭状态不能压缩为 "*"，否则按语言自动翻译会在刷新后重新开启
+    if (
+      key === "transOpen" &&
+      mergedRule[key] === "false" &&
+      (curRule.explicitTransOpen === true || rule?.transOpen === "false")
+    ) {
+      // 仅当调用方显式标记用户在当前站点关闭翻译（或已有个人站点规则本身已显式关闭）时
+      // 保留 "false"；保存无关字段时继承自全局的 "false" 仍压缩为 "*"，避免阻断自动翻译或破坏全局继承
       newRule[key] = "false";
       return;
     }

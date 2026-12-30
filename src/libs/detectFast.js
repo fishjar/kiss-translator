@@ -24,22 +24,44 @@ const RE_GREEK = /[\u0370-\u03ff]/g;
 const RE_LATIN = /[a-zA-Z]/g;
 
 // 整页主语言判定阈值：整页样本含导航栏语言切换词（如英文页上的“中文”链接）、品牌英文名或
-// 中文标题中偶发“の”，需要同时满足最小字符数与主导占比，避免单字误判。
+// 中文标题中偶发“の”，需要区分高置信度主导文字快判与无 CLD3 时的回退阈值，避免混排页误判。
 const PAGE_DETECT_THRESHOLDS = {
   MIN_TOTAL_LETTERS: 4, // 有效字母/表意字符过少时不作字符集臆断
+  // 仅当单一非拉丁文字占绝对主导时跳过本地 CLD3，混排样本交由 CLD3 优先判定
+  FAST_PATH_DOMINANT_RATIO: 0.7,
   MIN_KANA: 3, // 日文页面至少出现若干假名，过滤中文标题中的单个“の”
-  MIN_JA_RATIO: 0.3, // 假名+汉字合计需占页面主体文字一定比例
+  MIN_JA_RATIO: 0.3, // 回退阈值：假名+汉字合计需占页面主体文字一定比例
   MIN_KANA_SHARE: 0.08, // 假名在假名+汉字中的最低占比，区分日文与夹杂个别假名的中文页
   MIN_HANGUL: 4,
   MIN_KO_RATIO: 0.25,
   MIN_EL: 6,
   MIN_EL_RATIO: 0.35,
   MIN_CJK: 4,
-  MIN_ZH_RATIO: 0.2, // 兼容中英混排电商/技术页（如含 Apple/MacBook 品牌词的中文详情页）
+  MIN_ZH_RATIO: 0.2, // 回退阈值：无 CLD3 时兼容中英混排电商/技术页（如含 Apple/MacBook 品牌词）
   MIN_CYRILLIC: 6,
   MIN_CYRILLIC_RATIO: 0.35,
   MIN_LATIN_RATIO: 0.5,
 };
+
+// 非拉丁文字语言代码集合：用于在拉丁字母占多数但缺少停用词的回退场景中校验 html[lang] 提示
+const NON_LATIN_DOC_LANGS = new Set([
+  "zh-CN",
+  "zh-TW",
+  "ja",
+  "ko",
+  "el",
+  "ru",
+  "uk",
+  "bg",
+  "sr",
+  "be",
+  "mk",
+  "ar",
+  "fa",
+  "he",
+  "hi",
+  "th",
+]);
 
 // 区分简体/繁体中文的常用独有字形
 const SIMP_CHARS = new Set(
@@ -138,7 +160,11 @@ function detectLatinVariant(text, latinCount) {
   return bestScore >= 2 ? best : "";
 }
 
-async function detectViaBrowserI18n(sample, logLabel) {
+async function detectViaBrowserI18n(
+  sample,
+  logLabel,
+  { requireReliable = false } = {}
+) {
   const detectFn = browser?.i18n?.detectLanguage;
   if (typeof detectFn !== "function") return "";
 
@@ -157,7 +183,7 @@ async function detectViaBrowserI18n(sample, logLabel) {
     const normalizedLang = normalizeLanguageCode(detected);
     if (
       normalizedLang &&
-      (res?.isReliable || /^zh(?:[-_]|$)/i.test(detected))
+      (res?.isReliable || (!requireReliable && /^zh(?:[-_]|$)/i.test(detected)))
     ) {
       return normalizedLang;
     }
@@ -165,6 +191,39 @@ async function detectViaBrowserI18n(sample, logLabel) {
     logger.child("detect-fast").warn(logLabel, err);
   } finally {
     clearTimeout(timer);
+  }
+  return "";
+}
+
+function detectUniqueScript(
+  sample,
+  scripts,
+  docLang,
+  { dominantOnly = false } = {}
+) {
+  const { cjk, kana, hangul, greek, total } = scripts;
+  const T = PAGE_DETECT_THRESHOLDS;
+  if (total < T.MIN_TOTAL_LETTERS) return "";
+
+  const jaRatio = dominantOnly ? T.FAST_PATH_DOMINANT_RATIO : T.MIN_JA_RATIO;
+  if (
+    kana >= T.MIN_KANA &&
+    (kana + cjk) / total >= jaRatio &&
+    kana / (kana + cjk) >= T.MIN_KANA_SHARE
+  ) {
+    return "ja";
+  }
+  const koRatio = dominantOnly ? T.FAST_PATH_DOMINANT_RATIO : T.MIN_KO_RATIO;
+  if (hangul >= T.MIN_HANGUL && hangul / total >= koRatio) {
+    return "ko";
+  }
+  const elRatio = dominantOnly ? T.FAST_PATH_DOMINANT_RATIO : T.MIN_EL_RATIO;
+  if (greek >= T.MIN_EL && greek / total >= elRatio) {
+    return "el";
+  }
+  const zhRatio = dominantOnly ? T.FAST_PATH_DOMINANT_RATIO : T.MIN_ZH_RATIO;
+  if (cjk >= T.MIN_CJK && cjk / total >= zhRatio) {
+    return detectZhVariant(sample, docLang);
   }
   return "";
 }
@@ -226,10 +285,10 @@ export const detectLangFast = async (text) => {
 
 /**
  * 面向整页样本（标题 + 可见正文前段）的轻量本地语言检测：
- * 1. 先对文字体系唯一的语种（日/韩/希/中）做主导占比快判，零异步开销且抗导航栏噪点；
- * 2. 对多语种共用的拉丁/西里尔等文字，优先调用浏览器本地 i18n.detectLanguage（CLD3），
- *    避免将葡/意/越/乌/保等语种误归类为 en/es/fr/de/ru；
- * 3. 在油猴或无 i18n 环境下，回退到本地拉丁/西里尔启发式与 html[lang]。
+ * 1. 先对绝对主导的唯一文字体系（日/韩/希/中）做高置信度快判，零异步开销；
+ * 2. 对混排页面以及拉丁/西里尔/阿拉伯等共用文字，优先调用浏览器本地 i18n.detectLanguage（CLD3），
+ *    避免含少量中文链接/术语的英文页被短判为中文，或将葡/意/越/乌/保等误归类；
+ * 3. 在油猴或 i18n 不可用/低置信度时，回退到本地启发式（含中英混排 0.2 阈值）与 html[lang]。
  * 全程零网络请求。
  * @param {string} text 采样后的页面文本
  * @param {Object} [options]
@@ -240,32 +299,23 @@ export const detectPageLangFast = async (text, { docLang = "" } = {}) => {
   if (typeof text !== "string" || !text.trim()) return "";
 
   const sample = text.trim().slice(0, MAX_PAGE_DETECT_TEXT_LEN);
-  const { cjk, kana, hangul, cyrillic, greek, latin, total } =
-    countScripts(sample);
+  const scripts = countScripts(sample);
+  const { cyrillic, latin, total } = scripts;
   const T = PAGE_DETECT_THRESHOLDS;
 
-  // 1. 唯一文字体系快判（zh / ja / ko / el）
-  if (total >= T.MIN_TOTAL_LETTERS) {
-    if (
-      kana >= T.MIN_KANA &&
-      (kana + cjk) / total >= T.MIN_JA_RATIO &&
-      kana / (kana + cjk) >= T.MIN_KANA_SHARE
-    ) {
-      return "ja";
-    }
-    if (hangul >= T.MIN_HANGUL && hangul / total >= T.MIN_KO_RATIO) {
-      return "ko";
-    }
-    if (greek >= T.MIN_EL && greek / total >= T.MIN_EL_RATIO) {
-      return "el";
-    }
-    if (cjk >= T.MIN_CJK && cjk / total >= T.MIN_ZH_RATIO) {
-      return detectZhVariant(sample, docLang);
-    }
+  // 1. 高置信度主导文字快判（zh / ja / ko / el）：仅绝对主导样本跳过 CLD3，
+  //    含少量 CJK 链接/术语的混排页面不抢先短判
+  const dominantLang = detectUniqueScript(sample, scripts, docLang, {
+    dominantOnly: true,
+  });
+  if (dominantLang) {
+    return dominantLang;
   }
 
-  // 2. 拉丁/西里尔/阿拉伯等共用文字优先使用浏览器本地 CLD3（覆盖全语种且零网络）
-  const i18nLang = await detectViaBrowserI18n(sample, "detect page lang fast");
+  // 2. 混排及拉丁/西里尔/阿拉伯等共用文字优先使用浏览器本地 CLD3（覆盖全语种且零网络）
+  const i18nLang = await detectViaBrowserI18n(sample, "detect page lang fast", {
+    requireReliable: true,
+  });
   if (i18nLang) {
     return i18nLang;
   }
@@ -284,6 +334,13 @@ export const detectPageLangFast = async (text, { docLang = "" } = {}) => {
     if (latin / total >= T.MIN_LATIN_RATIO) {
       const latinLang = detectLatinVariant(sample, latin);
       if (latinLang) return latinLang;
+      if (normalizedDocLang && !NON_LATIN_DOC_LANGS.has(normalizedDocLang)) {
+        return normalizedDocLang;
+      }
+    }
+    const fallbackUniqueLang = detectUniqueScript(sample, scripts, docLang);
+    if (fallbackUniqueLang) {
+      return fallbackUniqueLang;
     }
   }
 
