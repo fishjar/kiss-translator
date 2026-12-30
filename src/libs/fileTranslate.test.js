@@ -4,6 +4,7 @@ import {
   translateTxt,
   generateStandaloneHtml,
   escapeHtmlText,
+  splitMarkdownBlocks,
   renderInlineHtml,
   synthesizeTranslatedImage,
   layoutImageText,
@@ -1115,5 +1116,33 @@ describe("renderInlineHtml", () => {
     expect(renderInlineHtml("$x + `foo`$")).toBe(
       '<span class="kt-md-math">x + `foo`</span>'
     );
+  });
+});
+
+describe("Markdown front matter", () => {
+  test.each([
+    ["---", "title: My Post\ntags:\n  - travel", "yaml"],
+    ["---", "# meta\n标题: 你好", "yaml"],
+    ["+++", 'title = "My Post"\n[params]', "toml"],
+  ])("keeps %s front matter verbatim", (fence, body, lang) => {
+    const raw = `${fence}\n${body}\n${fence}`;
+    const [first, ...rest] = splitMarkdownBlocks(`${raw}\n\nHello`);
+    expect(first).toMatchObject({
+      type: "code",
+      raw,
+      codeLang: lang,
+      translatable: false,
+    });
+    expect(rest.filter((b) => b.translatable).map((b) => b.text)).toEqual([
+      "Hello",
+    ]);
+  });
+
+  test.each([
+    "---\n\nSome prose.\n\n---",
+    "---\ntitle: never closed",
+    "Intro\n\n---\nnote: text\n---",
+  ])("does not treat %j as front matter", (md) => {
+    expect(splitMarkdownBlocks(md).some((b) => b.type === "code")).toBe(false);
   });
 });

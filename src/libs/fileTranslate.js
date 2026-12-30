@@ -217,6 +217,24 @@ export function splitMarkdownBlocks(content) {
   const blocks = [];
   let i = 0;
 
+  // 0. 文首的 front matter（YAML `---` 或 TOML `+++`）是元数据，整段原样保留。
+  // 首行内容须像键值对，避免把以分割线开头的正文当成元数据
+  const fence = lines[0].trimEnd();
+  if (fence === "---" || fence === "+++") {
+    const end = lines.findIndex((l, n) => n > 0 && l.trimEnd() === fence);
+    const first = lines.slice(1, end).find((l) => l.trim() && l[0] !== "#");
+    if (end > 0 && /^(\[|[^\s:=][^:=]*(:(\s|$)|=))/.test(first || "")) {
+      i = end + 1;
+      blocks.push({
+        type: "code",
+        raw: lines.slice(0, i).join("\n"),
+        codeLang: fence === "---" ? "yaml" : "toml",
+        quoteDepth: 0,
+        translatable: false,
+      });
+    }
+  }
+
   while (i < lines.length) {
     const line = lines[i];
 
