@@ -1127,6 +1127,8 @@ describe("Markdown front matter", () => {
     ["---", "title: My Post\ntags:\n  - travel", "yaml"],
     ["---", "# meta\n标题: 你好", "yaml"],
     ["+++", 'title = "My Post"\n[params]', "toml"],
+    ["---", '\n"full title": My Post', "yaml"],
+    ["+++", '\n"my key" = "v"', "toml"],
   ])("keeps %s front matter verbatim", (fence, body, lang) => {
     const raw = `${fence}\n${body}\n${fence}`;
     const [first, ...rest] = splitMarkdownBlocks(`${raw}\n\nHello`);
@@ -1142,7 +1144,7 @@ describe("Markdown front matter", () => {
   });
 
   test.each([
-    "---\n\nNote: this is important.\n\n---",
+    "---\n\nThis is plain prose.\n\n---",
     "---\n[Home](/) | [Docs](/d)\n---",
     "---\ntitle: never closed",
     "Intro\n\n---\nnote: text\n---",
@@ -1151,6 +1153,11 @@ describe("Markdown front matter", () => {
   });
 
   const post = "---\ntitle: My Post\n---\n\nHello";
+
+  test("detects front matter with CRLF line endings", () => {
+    const [first] = splitMarkdownBlocks(post.replace(/\n/g, "\r\n"));
+    expect(first).toMatchObject({ type: "code", codeLang: "yaml" });
+  });
 
   test("keeps it verbatim when the entire document is translated", () => {
     const { masked, masks } = maskCodeAndMathBlocks(post);

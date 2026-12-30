@@ -415,7 +415,10 @@ const LargeTextWorkspace = forwardRef(function LargeTextWorkspace(
 
 function markdownHtml(text) {
   return DOMPurify.sanitize(
-    renderMarkdownBlocksToHtml(splitMarkdownBlocks(text), { mode: "source" })
+    // readTextSections already returns front matter as a raw section
+    renderMarkdownBlocksToHtml(splitMarkdownBlocks(text, false), {
+      mode: "source",
+    })
   );
 }
 

@@ -41,6 +41,7 @@ import {
   updateNcxDocument,
   extractTitleMapFromChapterStates,
 } from "./epub/epubPacker";
+import { matchFrontMatter } from "./frontMatter";
 
 export { translateFileText } from "../fileTranslation/client";
 
@@ -207,23 +208,6 @@ const splitTableRow = (row) => {
 
 const joinTableRow = (cells) =>
   `| ${cells.map((cell) => cell.replace(/\\?\|/g, "\\|")).join(" | ")} |`;
-
-/**
- * 匹配文首的 YAML `---` 或 TOML `+++` front matter。
- * 第二行须紧接着像键值对或注释，避免把分割线之间的正文当成元数据
- */
-const matchFrontMatter = (content) => {
-  const match = content.match(
-    /^(---|\+\+\+)[ \t]*\r?\n([\s\S]*?\n)??\1[ \t]*(?=\r?\n|$)/
-  );
-  if (!match) return null;
-  const yaml = match[1] === "---";
-  const startsLikeData = yaml
-    ? /^(#|[\p{L}\p{N}_."'-]+:([ \t]*\r?\n|[ \t]))/u
-    : /^(#|\[|[\w."'-]+[ \t]*=)/;
-  if (!startsLikeData.test(match[2] || "")) return null;
-  return { raw: match[0], lang: yaml ? "yaml" : "toml" };
-};
 
 /**
  * 解析并切分 Markdown 结构块（代码块、公式块、标题、列表项、表格、引用块、段落等）
