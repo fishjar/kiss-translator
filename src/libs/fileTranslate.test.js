@@ -691,6 +691,22 @@ describe("Markdown file translation", () => {
     expect(progressBlocksList.every((p) => p.hasBlocks)).toBe(true);
   });
 
+  test("leaves quote, heading and list lines without text unchanged", async () => {
+    apiTranslate.mockImplementation(async ({ text }) => ({
+      trText: `T:${text}`,
+    }));
+    const md = "> one\n>\n> two\n\n## \n\n- ";
+    const result = await translateMarkdown(md, scene, setting);
+
+    expect(result.translatedMd).toBe("> T:one\n>\n> T:two\n\n## \n\n- ");
+    expect(result.bilingualMd).toBe(
+      "> one\n> T:one\n>\n> two\n> T:two\n\n## \n\n- "
+    );
+    for (const html of [result.sourceHtml, result.translatedHtml]) {
+      expect(html).not.toMatch(/>(&gt;|## |- )</);
+    }
+  });
+
   test("generateStandaloneHtml produces valid HTML with style and body content", () => {
     const { generateStandaloneHtml } = require("./fileTranslate");
     const html = generateStandaloneHtml("<p>Hello</p>", "Doc Title");

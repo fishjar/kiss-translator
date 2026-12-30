@@ -617,7 +617,8 @@ export function renderMarkdownBlocksToHtml(
       continue;
     }
 
-    const srcText = block.text || block.raw;
+    // 引用内的空行、空标题和空列表项正文为空串，不能回退到带标记的原始行
+    const srcText = block.text ?? block.raw;
     const tgtText = block.targetText || srcText;
 
     if (block.type === "heading") {
@@ -1010,6 +1011,13 @@ export async function translateMarkdown(
       translatedMdParts.push(tgtTableMd);
       // 双语表格：原文表格与译文表格依次排列
       bilingualMdParts.push(`${block.raw}\n\n${tgtTableMd}`);
+      continue;
+    }
+
+    // 没有正文的行（如引用内的空行 ">"）原样保留，拼接前缀会重复标记
+    if (!block.text.trim()) {
+      translatedMdParts.push(block.raw);
+      bilingualMdParts.push(block.raw);
       continue;
     }
 
