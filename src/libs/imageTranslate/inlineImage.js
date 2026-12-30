@@ -7,38 +7,71 @@ import { hasCompleteCoordinates } from "../../fileTranslation/recognition";
 import { sendBgMsg } from "../msg";
 import { blobToDataUrl, readImageAsBlob } from "./imageReader";
 import { automaticLayoutRegions, imageDrawingRows } from "./layoutSelection";
-import { synthesizeTranslatedImage } from "./synthesize";
+import { canvasLayer } from "./canvasLayer";
+import { renderTranslatedCanvas } from "./synthesize";
 
-// 用 CSS 替换显示内容，保留 src、srcset、picture、链接及原图的读取路径。
-// 恢复时只撤销仍由我们控制的属性，不能覆盖网站后续的样式更新。
-function displayImage(image, url, width) {
-  const { style } = image;
-  const undo = [];
-  const set = (name, value) => {
-    const previous = style.getPropertyValue(name);
-    const priority = style.getPropertyPriority(name);
-    style.setProperty(name, value, "important");
-    const applied = style.getPropertyValue(name);
-    undo.push(() => {
-      if (
-        style.getPropertyValue(name) === applied &&
-        style.getPropertyPriority(name) === "important"
-      )
-        style.setProperty(name, previous, priority);
-    });
+// 直接把合成画布放在同一个定位上下文中。原图仍负责布局、响应式选源和
+// 点击/悬停，绘制不依赖 Gecko 不支持的 img content 替换，也不加载 blob: URL。
+function displayImage(image, canvas) {
+  const opacity = image.style.opacity;
+  const priority = image.style.getPropertyPriority("opacity");
+  const originalOpacity = getComputedStyle(image).opacity;
+  const layer = canvasLayer(canvas);
+  layer.className = "kt-inline-image notranslate";
+  const set = (key, value) => layer.style.setProperty(key, value, "important");
+  set("overflow", "hidden");
+  set("opacity", Number(originalOpacity) === 0 ? "1" : originalOpacity);
+  const place = () => {
+    const style = getComputedStyle(image);
+    set("display", image.getClientRects().length ? "block" : "none");
+    set("position", style.position === "fixed" ? "fixed" : "absolute");
+    set("left", image.offsetLeft + "px");
+    set("top", image.offsetTop + "px");
+    // 复用图框、裁切和变换，避免 cover、圆角或缩放时错位。
+    for (const key of [
+      "width",
+      "height",
+      "box-sizing",
+      "object-fit",
+      "object-position",
+      "padding",
+      "border",
+      "border-radius",
+      "box-shadow",
+      "background-color",
+      "clip-path",
+      "filter",
+      "transform",
+      "transform-origin",
+      "z-index",
+      "visibility",
+    ])
+      set(key, style.getPropertyValue(key));
   };
-  // 识别用的 PNG 可能已等比缩小。指定像素密度，避免无显式宽度的大图缩小。
-  const density = width / image.naturalWidth;
-  const content = `url("${url}")`;
-  set("content", density < 1 ? `image-set(${content} ${density}x)` : content);
-  // X 等站点使用透明 img 接收事件，实际显示的是下层的背景图。
-  const computed = getComputedStyle(image);
-  if (
-    computed.opacity === "0" &&
-    computed.getPropertyValue("--kt-image-hover").trim() === "1"
-  )
-    set("opacity", "1");
-  return () => undo.forEach((restore) => restore());
+  const observer =
+    typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
+  const restore = () => {
+    observer?.disconnect();
+    layer.remove();
+    canvas.width = canvas.height = 0;
+    // 不覆盖网站在翻译期间自行修改的样式。
+    if (
+      image.style.opacity === "0" &&
+      image.style.getPropertyPriority("opacity") === "important"
+    )
+      image.style.setProperty("opacity", opacity, priority);
+  };
+  try {
+    image.after(layer);
+    place();
+    observer?.observe(image);
+    observer?.observe(image.parentElement);
+    image.style.setProperty("opacity", "0", "important");
+    return { layer, place, restore };
+  } catch (error) {
+    restore();
+    throw error;
+  }
 }
 
 // 每张图独立持有任务与译图。鼠标移走不丢结果，节点复用或移除时释放资源。
@@ -66,7 +99,6 @@ export class InlineImages {
         () => {}
       );
     entry.restore?.();
-    if (entry.url) URL.revokeObjectURL(entry.url);
     this.#onChange(image);
   }
 
@@ -76,8 +108,14 @@ export class InlineImages {
   }
 
   prune() {
-    for (const image of this.#entries.keys())
-      if (!image.isConnected) this.clear(image);
+    for (const [image, entry] of this.#entries) {
+      if (
+        !image.isConnected ||
+        (entry.layer && entry.layer.parentNode !== image.parentNode)
+      )
+        this.clear(image);
+      else entry.place?.();
+    }
   }
 
   async translate(image, scene, regions, i18n) {
@@ -100,10 +138,12 @@ export class InlineImages {
     // 响应式图片切换 currentSrc 不一定会修改 img 属性。
     image.addEventListener("load", current);
     image.addEventListener("error", current);
-    entry.observer = new MutationObserver(current);
+    entry.observer = new MutationObserver(() => {
+      if (current()) entry.place?.();
+    });
     entry.observer.observe(image, {
       attributes: true,
-      attributeFilter: ["src", "srcset", "sizes"],
+      attributeFilter: ["src", "srcset", "sizes", "style", "class"],
     });
     this.#onChange(image);
     const failed = i18n("image_process_failed", "图片处理失败，请重试");
@@ -112,7 +152,7 @@ export class InlineImages {
         throw new Error(
           i18n("image_select_at_least_one_region", "请至少选择一个区域进行翻译")
         );
-      const { blob, width } = await readImageAsBlob(image);
+      const { blob } = await readImageAsBlob(image);
       if (!current()) return;
       const dataUrl = await blobToDataUrl(blob);
       if (!current()) return;
@@ -147,23 +187,23 @@ export class InlineImages {
             "原位翻译需要带文字坐标的 OCR，请在菜单中切换识别服务。"
           )
         );
-      const { rows, preservePolygons } = imageDrawingRows(items, regions);
+      const { rows, preservePolygons, partial } = imageDrawingRows(
+        items,
+        regions
+      );
       if (!rows.length)
         throw new Error(items.find((item) => item.error)?.error || failed);
-      const translated = await synthesizeTranslatedImage(blob, rows, {
+      const translated = await renderTranslatedCanvas(blob, rows, {
         preservePolygons,
       });
-      if (!current()) return;
+      if (!current()) {
+        if (translated) translated.width = translated.height = 0;
+        return;
+      }
       if (!translated) throw new Error(failed);
-      entry.url = URL.createObjectURL(translated);
-      // 先解码再替换，避免显示空白或破图。
-      const preview = new Image();
-      preview.src = entry.url;
-      await preview.decode();
-      if (!current()) return;
-      entry.restore = displayImage(image, entry.url, width);
+      Object.assign(entry, displayImage(image, translated));
       entry.status = "translated";
-      if (recognitionErrors?.length || rows.length < items.length)
+      if (recognitionErrors?.length || partial)
         entry.error = i18n(
           "image_inline_partial",
           "部分文字无法翻译，已保留原文。"
@@ -172,8 +212,6 @@ export class InlineImages {
     } catch (error) {
       if (!current()) return;
       entry.taskId = null;
-      if (entry.url) URL.revokeObjectURL(entry.url);
-      entry.url = null;
       entry.status = "error";
       entry.error = error?.message || failed;
       this.#onChange(image);

@@ -96,6 +96,21 @@ function strokeMask({ data, width, height }, poly, margin) {
     if (score[i] >= 8 && score[i] < threshold && colors[colorKey(i)] >= minimum)
       cover(i);
   }
+  // 浏览器缩小图片时，原字边缘可能留下第二圈很淡的重采样光晕。
+  // 仅在大面积平滑的底图上扩展一层，不让遮罩沿条纹或纹理蔓延。
+  if (histogram[0] + histogram[1] + histogram[2] > count * 0.55) {
+    for (let i = 0; i < mask.length; i++) {
+      if (mask[i] || score[i] < 3 || score[i] > 16) continue;
+      const x = i % width;
+      if (
+        (x && mask[i - 1] === 1) ||
+        (x + 1 < width && mask[i + 1] === 1) ||
+        mask[i - width] === 1 ||
+        mask[i + width] === 1
+      )
+        mask[i] = 2;
+    }
+  }
   return { mask, score };
 }
 

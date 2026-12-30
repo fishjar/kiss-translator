@@ -5,13 +5,13 @@ import { ImageHoverDetector } from "./imageHoverDetector";
 import { readImageAsBlob } from "./imageReader";
 import { downloadImageBlob } from "./downloadImage";
 import { sendBgMsg } from "../msg";
-import { synthesizeTranslatedImage } from "./synthesize";
+import { renderTranslatedCanvas } from "./synthesize";
 
 jest.mock("./imageReader", () => ({
   readImageAsBlob: jest.fn(),
   blobToDataUrl: async () => "data:image/png;base64,test",
 }));
-jest.mock("./synthesize", () => ({ synthesizeTranslatedImage: jest.fn() }));
+jest.mock("./synthesize", () => ({ renderTranslatedCanvas: jest.fn() }));
 jest.mock("./downloadImage", () => ({ downloadImageBlob: jest.fn() }));
 jest.mock("../msg", () => ({ sendBgMsg: jest.fn() }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -64,20 +64,22 @@ describe("page image hover", () => {
     const result = {
       items: [{ original: "Hello", translation: "こんにちは", poly }],
     };
-    const originalDecode = HTMLImageElement.prototype.decode;
+    const layer = () => document.querySelector(".kt-inline-image");
+    let canvas;
     const originalCreate = URL.createObjectURL;
-    const originalRevoke = URL.revokeObjectURL;
 
     beforeEach(() => {
-      HTMLImageElement.prototype.decode = jest.fn(async () => {});
-      URL.createObjectURL = jest.fn(() => "blob:translated");
-      URL.revokeObjectURL = jest.fn();
+      URL.createObjectURL = jest.fn(() => {
+        throw new Error("blob: not allowed");
+      });
+      canvas = document.createElement("canvas");
+      image.getClientRects = () => [image.getBoundingClientRect()];
       readImageAsBlob.mockResolvedValue({
         blob: new Blob(["original"]),
         width: 4096,
       });
       sendBgMsg.mockResolvedValue({ success: true, result });
-      synthesizeTranslatedImage.mockResolvedValue(new Blob(["translated"]));
+      renderTranslatedCanvas.mockResolvedValue(canvas);
       act(() => {
         detector.updateConfig({ imageTranslateSetting: scene }, {});
         detector.resume(image);
@@ -86,9 +88,7 @@ describe("page image hover", () => {
 
     afterEach(() => {
       act(() => detector.updateConfig({}, { imageTransOpen: "false" }));
-      HTMLImageElement.prototype.decode = originalDecode;
       URL.createObjectURL = originalCreate;
-      URL.revokeObjectURL = originalRevoke;
     });
 
     test("paints in place with the configured language, preserves responsive sources and restores on repeat", async () => {
@@ -100,12 +100,16 @@ describe("page image hover", () => {
         "image_translate_execute",
         expect.objectContaining({ action: "inline", scene })
       );
-      expect(synthesizeTranslatedImage).toHaveBeenCalledWith(
+      expect(renderTranslatedCanvas).toHaveBeenCalledWith(
         expect.any(Blob),
         [{ source: "Hello", target: "こんにちは", poly }],
         { preservePolygons: [] }
       );
-      expect(image.style.content).toContain("blob:translated");
+      expect(layer()).not.toBeNull();
+      expect(layer().style.pointerEvents).toBe("none");
+      expect(layer().shadowRoot).toBeNull();
+      expect(canvas.isConnected).toBe(true);
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
       expect(image.src).toBe("https://example.com/source.png");
       expect(image.srcset).toBe("large.png 2x");
       act(() => {
@@ -116,8 +120,37 @@ describe("page image hover", () => {
       await click();
       expect(image.style.content).toBe("normal");
       expect(image.style.getPropertyPriority("content")).toBe("important");
-      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:translated");
+      expect(layer()).toBeNull();
+      expect(canvas.width).toBe(0);
+      expect(image.style.opacity).toBe("");
       expect(sendBgMsg).toHaveBeenCalledTimes(1);
+    });
+
+    test("does not count blank OCR rows as missing translations and keeps the original styles", async () => {
+      image.style.setProperty("opacity", "0.8", "important");
+      image.style.objectFit = "cover";
+      image.style.borderRadius = "12px";
+      sendBgMsg.mockResolvedValueOnce({
+        success: true,
+        result: {
+          items: [...result.items, { original: "   ", translation: "" }],
+        },
+      });
+      await click();
+      expect(document.body.textContent).not.toContain("部分文字");
+      expect(layer().style.opacity).toBe("0.8");
+      expect(layer().style.objectFit).toBe("cover");
+      expect(layer().style.borderRadius).toBe("12px");
+      await click();
+      expect(image.style.opacity).toBe("0.8");
+      expect(image.style.getPropertyPriority("opacity")).toBe("important");
+    });
+
+    test("clears the hidden state if a site removes the overlay", async () => {
+      await click();
+      await act(async () => layer().remove());
+      expect(image.style.opacity).toBe("");
+      expect(canvas.width).toBe(0);
     });
 
     test("passes only the user's selection and protects excluded polygons", async () => {
@@ -128,9 +161,9 @@ describe("page image hover", () => {
       act(() => detector.setLayoutState("active", regions));
       await click();
       expect(sendBgMsg.mock.calls[0][1].selectedRegions).toEqual(regions);
-      expect(
-        synthesizeTranslatedImage.mock.calls[0][2].preservePolygons
-      ).toEqual([poly]);
+      expect(renderTranslatedCanvas.mock.calls[0][2].preservePolygons).toEqual([
+        poly,
+      ]);
       expect(document.querySelector(".kt-image-layout-overlay")).toBeNull();
     });
 
@@ -163,18 +196,20 @@ describe("page image hover", () => {
         },
       });
       await click();
-      expect(
-        synthesizeTranslatedImage.mock.calls[0][2].preservePolygons
-      ).toEqual([failed]);
-      expect(image.style.opacity).toBe("1");
+      expect(renderTranslatedCanvas.mock.calls[0][2].preservePolygons).toEqual([
+        failed,
+      ]);
+      expect(layer().style.opacity).toBe("1");
+      expect(document.querySelector(".MuiAlert-filledWarning")).not.toBeNull();
       expect(document.body.textContent).toContain("部分文字");
       image.style.content = "normal";
+      image.style.opacity = "0.7";
       await click();
       expect(image.style.content).toBe("normal");
-      expect(image.style.opacity).toBe("0");
+      expect(image.style.opacity).toBe("0.7");
     });
 
-    test("ignores unfinished work after suspension and reports a decode failure without hiding the original", async () => {
+    test("ignores unfinished work after suspension and reports a render failure without hiding the original", async () => {
       let finish;
       readImageAsBlob.mockReturnValueOnce(
         new Promise((resolve) => {
@@ -186,12 +221,10 @@ describe("page image hover", () => {
       await act(async () => finish({ blob: new Blob(["stale"]) }));
       expect(sendBgMsg).not.toHaveBeenCalled();
       act(() => detector.resume(image));
-      HTMLImageElement.prototype.decode.mockRejectedValueOnce(
-        new Error("decode failed")
-      );
+      renderTranslatedCanvas.mockRejectedValueOnce(new Error("decode failed"));
       await click();
       expect(image.style.content).toBe("");
-      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+      expect(layer()).toBeNull();
       expect(document.body.textContent).toContain("decode failed");
     });
 
@@ -210,7 +243,7 @@ describe("page image hover", () => {
         taskId,
       });
       await act(async () => finish({ success: true, result }));
-      expect(synthesizeTranslatedImage).not.toHaveBeenCalled();
+      expect(renderTranslatedCanvas).not.toHaveBeenCalled();
       expect(image.style.content).toBe("");
     });
 
@@ -229,14 +262,14 @@ describe("page image hover", () => {
               {}
             );
         });
-        expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+        expect(layer()).toBeNull();
         expect(image.style.content).toBe("");
       }
     );
 
-    test("rejects stale results if the source changes during decoding", async () => {
+    test("rejects stale results if the source changes during composition", async () => {
       let finish;
-      HTMLImageElement.prototype.decode.mockReturnValueOnce(
+      renderTranslatedCanvas.mockReturnValueOnce(
         new Promise((resolve) => {
           finish = resolve;
         })
@@ -244,10 +277,10 @@ describe("page image hover", () => {
       await click();
       await act(async () => {
         image.src = "replacement.png";
-        finish();
+        finish(canvas);
       });
       expect(image.style.content).toBe("");
-      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+      expect(layer()).toBeNull();
     });
 
     test("leaves a text-only result untouched and allows retry without opening the panel", async () => {
@@ -257,11 +290,15 @@ describe("page image hover", () => {
       });
       await click();
       expect(document.body.textContent).toContain("OCR");
-      expect(synthesizeTranslatedImage).not.toHaveBeenCalled();
+      expect(renderTranslatedCanvas).not.toHaveBeenCalled();
       expect(onOpenBox).not.toHaveBeenCalled();
       expect(image.style.content).toBe("");
       await click();
-      expect(image.style.content).toContain("blob:translated");
+      expect(layer()).not.toBeNull();
+      expect(layer().style.pointerEvents).toBe("none");
+      expect(layer().shadowRoot).toBeNull();
+      expect(canvas.isConnected).toBe(true);
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
     });
   });
 

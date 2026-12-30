@@ -120,7 +120,7 @@ describe("ImageTranslateManager", () => {
       require("../../views/ImageTranslate").mock.calls.slice(-1)[0][0];
     const callbacks = mockStart.mock.calls.slice(-1)[0][0];
     const { onScreenshotPreview, requestVersion } = props();
-    const preview = new Blob(["preview"]);
+    const preview = document.createElement("canvas");
     act(() => onScreenshotPreview(null, requestVersion));
     expect(props().boxVisible).toBe(true);
     act(() => onScreenshotPreview(preview, requestVersion));

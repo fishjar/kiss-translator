@@ -30,11 +30,14 @@ function excludedPolygons(regions) {
 // 网页与截图采用相同的覆盖规则，取消的分区和翻译失败的行保留原像素。
 export function imageDrawingRows(items, regions) {
   const rows = [];
+  let partial = false;
   const preservePolygons = excludedPolygons(regions);
   for (const { original, translation, poly, error } of items) {
     if (!original?.trim()) continue;
-    if (error || !translation?.trim()) preservePolygons.push(poly);
-    else rows.push({ source: original, target: translation, poly });
+    if (error || !translation?.trim()) {
+      partial = true;
+      preservePolygons.push(poly);
+    } else rows.push({ source: original, target: translation, poly });
   }
-  return { rows, preservePolygons };
+  return { rows, preservePolygons, partial };
 }

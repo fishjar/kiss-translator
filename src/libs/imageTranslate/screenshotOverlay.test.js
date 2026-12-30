@@ -254,31 +254,63 @@ describe("ScreenshotOverlay", () => {
     document.body.removeAttribute("style");
   });
 
-  test("restores the original crop without translating again and releases replaced previews", () => {
-    const create = URL.createObjectURL,
-      revoke = URL.revokeObjectURL;
-    URL.createObjectURL = jest.fn(() => "blob:preview");
-    URL.revokeObjectURL = jest.fn();
-    const paint = () => act(() => overlay.setPreview(new Blob(["translated"])));
-    const selected = () =>
-      root().querySelector(".kt-screenshot-selection").style.backgroundImage;
+  test("decodes the capture without a page image URL and releases its pixels on close", async () => {
+    const original = global.createImageBitmap;
+    const bitmap = {
+      width: window.innerWidth * 2,
+      height: window.innerHeight * 2,
+      close: jest.fn(),
+    };
+    const drawImage = jest.fn();
+    const getContext = jest
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue({ drawImage });
+    global.createImageBitmap = jest.fn().mockResolvedValue(bitmap);
     try {
-      paint();
-      expect(selected()).toContain("blob:preview");
-      expect(button("translate").title).toBe("恢复原图");
-      act(() => button("translate").click());
-      expect(selected()).toBe("");
-      expect(callbacks.onComplete).not.toHaveBeenCalled();
-      paint();
-      drag(120, 135, 200, 250);
-      expect(selected()).toBe("");
-      paint();
+      sendBgMsg.mockResolvedValueOnce({
+        dataUrl: "data:image/png;base64,AAAA",
+      });
+      await act(async () => overlay.start(callbacks));
+      expect(global.createImageBitmap).toHaveBeenCalledWith(expect.any(Blob));
+      expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0);
+      expect(bitmap.close).toHaveBeenCalledTimes(1);
+      const background = root().querySelector(".kt-screenshot-background");
+      expect(background.style.backgroundImage).toBe("");
+      const canvas = getContext.mock.instances[0];
+      expect(canvas.isConnected).toBe(true);
+      expect(canvas.width).toBe(bitmap.width);
       act(() => overlay.destroy());
-      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
+      expect(canvas.width).toBe(0);
+      expect(canvas.isConnected).toBe(false);
     } finally {
-      URL.createObjectURL = create;
-      URL.revokeObjectURL = revoke;
+      getContext.mockRestore();
+      if (original) global.createImageBitmap = original;
+      else delete global.createImageBitmap;
     }
+  });
+
+  test("restores the original crop without translating again and releases replaced previews", () => {
+    const paint = () => {
+      const canvas = document.createElement("canvas");
+      act(() => overlay.setPreview(canvas));
+      return canvas;
+    };
+    const selected = () => root().querySelector(".kt-screenshot-preview");
+    const preview = paint();
+    expect(selected()).not.toBeNull();
+    expect(preview.isConnected).toBe(true);
+    expect(button("translate").title).toBe("恢复原图");
+    act(() => button("translate").click());
+    expect(selected()).toBeNull();
+    expect(preview.width).toBe(0);
+    expect(callbacks.onComplete).not.toHaveBeenCalled();
+    const second = paint();
+    drag(120, 135, 200, 250);
+    expect(selected()).toBeNull();
+    expect(second.width).toBe(0);
+    const last = paint();
+    act(() => overlay.destroy());
+    expect(last.width).toBe(0);
   });
 
   test("uses one screenshot layer so page image styles cannot shift the selected pixels", () => {

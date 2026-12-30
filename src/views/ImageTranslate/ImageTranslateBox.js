@@ -24,7 +24,7 @@ import {
   hasCompleteCoordinates,
   recognitionFeature,
 } from "../../fileTranslation/recognition";
-import { synthesizeTranslatedImage } from "../../libs/imageTranslate/synthesize";
+import { renderTranslatedCanvas } from "../../libs/imageTranslate/synthesize";
 import {
   automaticLayoutRegions,
   imageDrawingRows,
@@ -212,16 +212,25 @@ export default function ImageTranslateBox({
       !hasCompleteCoordinates(items, "original")
     )
       return;
-    const { rows, preservePolygons } = imageDrawingRows(items, selectedRegions);
+    const { rows, preservePolygons, partial } = imageDrawingRows(
+      items,
+      selectedRegions
+    );
     if (!rows.length) return;
     let active = true;
-    synthesizeTranslatedImage(imageBlob, rows, { preservePolygons }).then(
-      (blob) => {
-        if (!active || !blob) return;
+    renderTranslatedCanvas(imageBlob, rows, { preservePolygons }).then(
+      (canvas) => {
+        if (!canvas) return;
+        if (!active) {
+          canvas.width = canvas.height = 0;
+          return;
+        }
         // 有缺失项时面板继续显示错误和重试按钮。
-        const partial =
-          recognitionErrors.length > 0 || rows.length < items.length;
-        onScreenshotPreview(blob, requestVersion, partial);
+        onScreenshotPreview(
+          canvas,
+          requestVersion,
+          partial || recognitionErrors.length > 0
+        );
       }
     );
     return () => {

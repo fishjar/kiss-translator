@@ -169,6 +169,7 @@ export class ImageHoverDetector {
     };
 
     this.#handleScrollOrResize = () => {
+      this.#inline.prune();
       if (this.#activeImage) {
         if (!this.#activeImage.isConnected) {
           this.#hideButtons(true);
@@ -255,6 +256,7 @@ export class ImageHoverDetector {
       style.display === "none" ||
       style.visibility === "hidden" ||
       (parseFloat(style.opacity) === 0 &&
+        this.#inline.get(el)?.status !== "translated" &&
         style.getPropertyValue("--kt-image-hover").trim() !== "1")
     ) {
       return false;

@@ -358,7 +358,11 @@ export default function DualActionButton({
           }}
           anchorOrigin={{ vertical: "top", horizontal: "center" }}
         >
-          <Alert severity="error" variant="filled" onClose={dismissError}>
+          <Alert
+            severity={translated && !downloadError ? "warning" : "error"}
+            variant="filled"
+            onClose={dismissError}
+          >
             {downloadError
               ? i18n("image_download_failed", "图片下载失败，请重试")
               : translateError}

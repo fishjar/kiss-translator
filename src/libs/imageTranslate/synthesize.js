@@ -168,9 +168,9 @@ export function layoutImageText(text, boxW, boxH, measure) {
 }
 
 /**
- * 基于 Canvas 将 OCR 识别框中的原文替换绘制为译文，生成译图 Blob
+ * 绘制完成后将画布所有权交给调用方，网页和截图预览无需编码再解码。
  */
-export async function synthesizeTranslatedImage(imageBlob, rows, options = {}) {
+export async function renderTranslatedCanvas(imageBlob, rows, options = {}) {
   if (!imageBlob || !rows || rows.length === 0) return null;
   const hasPoly = rows.some((r) => r.poly && r.poly.length >= 3);
   if (!hasPoly) return null;
@@ -316,17 +316,29 @@ export async function synthesizeTranslatedImage(imageBlob, rows, options = {}) {
       ctx.restore();
     }
 
-    if (canvas.toBlob) {
-      return await new Promise((resolve) => {
-        canvas.toBlob((blob) => resolve(blob), "image/png");
-      });
-    }
-    return null;
+    const result = canvas;
+    canvas = null;
+    return result;
   } catch (e) {
-    logger.child("file-translate").error("synthesizeTranslatedImage error:", e);
+    logger.child("file-translate").error("renderTranslatedCanvas error:", e);
     return null;
   } finally {
     img?.close?.();
     if (canvas) canvas.width = canvas.height = 0;
+  }
+}
+
+// 文件译图保留原有的 PNG Blob 接口。
+export async function synthesizeTranslatedImage(imageBlob, rows, options) {
+  const canvas = await renderTranslatedCanvas(imageBlob, rows, options);
+  if (!canvas) return null;
+  try {
+    if (!canvas.toBlob) return null;
+    return await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  } catch (e) {
+    logger.child("file-translate").error("synthesizeTranslatedImage error:", e);
+    return null;
+  } finally {
+    canvas.width = canvas.height = 0;
   }
 }
