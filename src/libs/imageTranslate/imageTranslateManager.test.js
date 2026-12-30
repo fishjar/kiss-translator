@@ -841,75 +841,110 @@ describe("ImageTranslateManager", () => {
       ).not.toBeNull();
     });
 
-    test.each(["move", "resize", "unchanged", "unopened", "small", "failure"])(
-      "%s cancellation settles the source and permits another gesture",
-      async (scenario) => {
-        if (scenario !== "unopened") {
-          await act(async () =>
-            root().querySelector(".kt-image-dual-btn--menu").click()
-          );
-        }
-        const previousBlob = scenario !== "unopened" ? props().imageBlob : null;
-        if (scenario === "failure")
-          mockCropImage.mockRejectedValueOnce(new Error("crop failed"));
-        act(() => {
-          const resize = scenario === "resize";
-          pointer(
-            resize
-              ? root().querySelectorAll(".kt-screenshot-handle")[4]
-              : root().firstElementChild,
-            "pointerdown",
-            scenario === "small" ? 500 : 150,
-            150
-          );
-          if (scenario !== "unchanged")
-            pointer(
-              document,
-              "pointermove",
-              scenario === "small" ? 505 : 170,
-              scenario === "small" ? 155 : 180
-            );
-        });
-        if (!["unchanged", "unopened"].includes(scenario)) {
-          expect(props().imageBlob).toBeNull();
-          expect(props().sourceBusy).toBe(true);
-        }
-        await act(async () => pointer(document, "pointercancel", 170, 180));
-        if (scenario === "small") {
-          expect(root()).toBeNull();
-          expect(props().showBox).toBe(false);
-          expect(props().sourceBusy).toBe(false);
-          return;
-        }
-        if (scenario === "unopened") {
-          expect(document.getElementById(APP_CONSTS.imageBoxID)).toBeNull();
-          expect(mockCropImage).not.toHaveBeenCalled();
-        } else {
-          expect(props().sourceBusy).toBe(false);
-          expect(props().initialAutoTranslate).toBe(false);
-          if (scenario === "unchanged")
-            expect(props().imageBlob).toBe(previousBlob);
-          else if (scenario === "failure")
-            expect(alertSpy).toHaveBeenCalledWith("crop failed");
-          else {
-            expect(props().imageBlob).toBeInstanceOf(Blob);
-            expect(props().imageBlob).not.toBe(previousBlob);
-          }
-        }
-        await act(async () => {
-          pointer(root().firstElementChild, "pointerdown", 20, 20);
-          pointer(document, "pointermove", 80, 80);
-          pointer(document, "pointerup", 80, 80);
-        });
-        expect(
-          root().firstElementChild.style.getPropertyValue("--kt-selection-x")
-        ).toBe("20px");
-        if (scenario !== "unopened") {
-          expect(props().imageBlob).toBeInstanceOf(Blob);
-          expect(props().sourceBusy).toBe(false);
-        }
+    const openPreview = async () => {
+      await act(async () =>
+        root().querySelector(".kt-image-dual-btn--menu").click()
+      );
+      const { onScreenshotPreview, requestVersion, imageBlob } = props();
+      const canvas = document.createElement("canvas");
+      act(() => onScreenshotPreview(canvas, requestVersion));
+      expect(canvas.isConnected).toBe(true);
+      return { imageBlob, canvas, onScreenshotPreview, requestVersion };
+    };
+    const drag = (target, startX = 150, endX = 170, endY = 180) => {
+      act(() => {
+        pointer(target, "pointerdown", startX, 150);
+        pointer(document, "pointermove", endX, endY);
+      });
+    };
+    const cancel = () =>
+      act(async () => pointer(document, "pointercancel", 170, 180));
+    const nextSelection = async () => {
+      await act(async () => {
+        pointer(root().firstElementChild, "pointerdown", 20, 20);
+        pointer(document, "pointermove", 80, 80);
+        pointer(document, "pointerup", 80, 80);
+      });
+      expect(
+        root().firstElementChild.style.getPropertyValue("--kt-selection-x")
+      ).toBe("20px");
+    };
+    const expectNewSource = async () => {
+      await nextSelection();
+      expect(props().imageBlob).toBeInstanceOf(Blob);
+      expect(props().sourceBusy).toBe(false);
+    };
+
+    test.each(["move", "resize"])(
+      "%s cancellation replaces the source and rejects late previews for the old selection",
+      async (gesture) => {
+        const previous = await openPreview();
+        drag(
+          gesture === "resize"
+            ? root().querySelectorAll(".kt-screenshot-handle")[4]
+            : root().firstElementChild
+        );
+        expect(props().imageBlob).toBeNull();
+        expect(props().sourceBusy).toBe(true);
+        expect(previous.canvas.width).toBe(0);
+        await cancel();
+        expect(props().sourceBusy).toBe(false);
+        expect(props().initialAutoTranslate).toBe(false);
+        expect(props().imageBlob).toBeInstanceOf(Blob);
+        expect(props().imageBlob).not.toBe(previous.imageBlob);
+        act(() =>
+          previous.onScreenshotPreview(
+            document.createElement("canvas"),
+            previous.requestVersion
+          )
+        );
+        expect(root().querySelector(".kt-screenshot-preview")).toBeNull();
+        await expectNewSource();
       }
     );
+
+    test("cancelling without movement keeps the original crop and preview", async () => {
+      const previous = await openPreview();
+      act(() => pointer(root().firstElementChild, "pointerdown", 150, 150));
+      await cancel();
+      expect(props().sourceBusy).toBe(false);
+      expect(props().initialAutoTranslate).toBe(false);
+      expect(props().imageBlob).toBe(previous.imageBlob);
+      expect(previous.canvas.isConnected).toBe(true);
+      await expectNewSource();
+    });
+
+    test("cancelling an unopened selection skips the crop and still permits another gesture", async () => {
+      drag(root().firstElementChild);
+      await cancel();
+      expect(document.getElementById(APP_CONSTS.imageBoxID)).toBeNull();
+      expect(mockCropImage).not.toHaveBeenCalled();
+      await nextSelection();
+    });
+
+    test("cancelling a tiny new selection closes the screenshot session", async () => {
+      await openPreview();
+      drag(root().firstElementChild, 500, 505, 155);
+      expect(props().imageBlob).toBeNull();
+      expect(props().sourceBusy).toBe(true);
+      await cancel();
+      expect(root()).toBeNull();
+      expect(props().showBox).toBe(false);
+      expect(props().sourceBusy).toBe(false);
+    });
+
+    test("a failed recrop on cancellation releases the toolbar for a new selection", async () => {
+      await openPreview();
+      mockCropImage.mockRejectedValueOnce(new Error("crop failed"));
+      drag(root().firstElementChild);
+      expect(props().imageBlob).toBeNull();
+      expect(props().sourceBusy).toBe(true);
+      await cancel();
+      expect(props().sourceBusy).toBe(false);
+      expect(props().initialAutoTranslate).toBe(false);
+      expect(alertSpy).toHaveBeenCalledWith("crop failed");
+      await expectNewSource();
+    });
   });
 
   test("initializes without mounting container until openBox is called", () => {
