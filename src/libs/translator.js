@@ -115,6 +115,10 @@ const MOUSE_HOLD_MOVING_FLOOR = 3;
 // 同时设置兜底超时，避免慢图片或第三方资源阻塞翻译启动。
 const HYDRATION_WAIT_CAP_MS = 1500;
 
+// 同一事件循环内单 wrapper 允许自动重挂 normalize() 清理文本的次数上限，
+// 防止宿主 MutationObserver 在每次 childList 变更后反复调用 normalize() 形成死循环。
+const MAX_NORMALIZE_RECOVERIES_PER_TICK = 4;
+
 /**
  * @class Translator
  * @description 翻译核心逻辑封装
@@ -125,6 +129,12 @@ const translatedLinkSources = new WeakMap();
 const temporarySourceMoves = new WeakMap();
 // 仅译文模式下就地隐藏的文本节点原文缓存（不移出父节点，防止 React/Vue/Next 报 NotFoundError）
 const hiddenOriginalText = new WeakMap();
+// 记录就地隐藏文本节点所属的译文 wrapper，供 normalize() 清理检测与原位重挂归属
+const hiddenTextOwners = new WeakMap();
+// 仅译文隐藏裸文本时挂载在 wrapper 内的空文本哨兵：
+// 宿主调用 parent.normalize() 会连同该哨兵一并移除，而框架显式 removeChild 原文节点不会触碰它，
+// 借此在隔离世界（content script）下也能准确区分 normalize() 清理与框架主动卸载。
+const normalizeCanaries = new WeakMap();
 const TRANSLATED_LINK_EVENTS = ["click", "auxclick", "contextmenu"];
 
 function isCustomElement(node) {
@@ -407,6 +417,7 @@ export class Translator {
   #rootNodes = new Set(); // 已监控的根节点
   #skipMoNodes = new WeakSet(); // 忽略变化的节点
   #ignoredMutationTargets = new WeakSet(); // 临时忽略扩展自身 DOM 调整产生的变化
+  #normalizeRecoveryCounts = new WeakMap(); // 单轮事件循环内 normalize() 自动重挂计数
   #plainTextPreprocessingNodes = new Map();
 
   #removeKeydownHandler; // 快捷键清理函数
@@ -1415,17 +1426,53 @@ export class Translator {
       const removedParents = new Map();
       const insertedBeforeRemoval = new Set();
       const changedTargets = new Set();
+      const externalHiddenTextMutations = new Set();
+      const normalizedRemovedNodes = new Set();
+      const normalizedWrappers = new Map();
       for (const mutation of mutations) {
         if (this.#isIgnoredMutation(mutation, scanContext)) continue;
         if (mutation.type === "characterData") {
+          const isExternalHiddenEdit =
+            this.#isExternalHiddenTextMutation(mutation);
+          if (isExternalHiddenEdit) {
+            externalHiddenTextMutations.add(mutation.target);
+          }
           if (
             mutation.oldValue !== mutation.target.nodeValue ||
-            this.#isExternalHiddenTextMutation(mutation)
+            isExternalHiddenEdit
           ) {
             changedTargets.add(mutation.target);
           }
         } else if (mutation.type === "childList") {
           for (const node of mutation.removedNodes) {
+            const normalizedOwner = this.#getNormalizedHiddenTextOwner(
+              node,
+              mutation.target,
+              externalHiddenTextMutations
+            );
+            if (normalizedOwner) {
+              normalizedRemovedNodes.add(node);
+              let hints = normalizedWrappers.get(normalizedOwner);
+              if (!hints) {
+                hints = new Map();
+                normalizedWrappers.set(normalizedOwner, hints);
+              }
+              hints.set(node, {
+                previousSibling: mutation.previousSibling,
+                nextSibling: mutation.nextSibling,
+              });
+              continue;
+            }
+            // 框架主动移除已就地隐藏的文本节点（哨兵仍在 wrapper 内或 wrapper 一并被移除）：
+            // 清理缓存与归属，防止后续 normalize() 或还原将其复活。
+            if (
+              node.nodeType === Node.TEXT_NODE &&
+              node.parentNode === null &&
+              hiddenOriginalText.has(node)
+            ) {
+              hiddenOriginalText.delete(node);
+              hiddenTextOwners.delete(node);
+            }
             if (!removedParents.has(node)) removedParents.set(node, new Set());
             removedParents.get(node).add(mutation.target);
           }
@@ -1438,12 +1485,29 @@ export class Translator {
             ) ||
             // An externally removed wrapper also makes its host stale.
             Array.from(mutation.removedNodes).some(
-              (node) => !this.#skipMoNodes.has(node)
+              (node) =>
+                !this.#skipMoNodes.has(node) &&
+                !normalizedRemovedNodes.has(node)
             )
           ) {
             changedTargets.add(mutation.target);
           }
         }
+      }
+
+      if (normalizedWrappers.size) {
+        normalizedWrappers.forEach((hints, wrapper) => {
+          const data = this.#translationNodes.get(wrapper);
+          if (!data) return;
+          const count = this.#normalizeRecoveryCounts.get(wrapper) || 0;
+          if (count >= MAX_NORMALIZE_RECOVERIES_PER_TICK) return;
+          this.#normalizeRecoveryCounts.set(wrapper, count + 1);
+          if (count === 0) {
+            setTimeout(() => this.#normalizeRecoveryCounts.delete(wrapper), 0);
+          }
+          this.#reattachNormalizedTextNodes(wrapper, data, hints);
+          this.#armNormalizeCanary(wrapper);
+        });
       }
 
       if (removedParents.size && this.#favoriteHighlightScopes.size) {
@@ -1459,6 +1523,7 @@ export class Translator {
           if (isExternalHiddenEdit) {
             // 宿主框架更新或清空了就地隐藏的文本节点：丢弃旧原文缓存，防止还原时写回旧值
             hiddenOriginalText.delete(mutation.target);
+            hiddenTextOwners.delete(mutation.target);
           }
           const isInsideHiddenOriginal =
             isExternalHiddenEdit ||
@@ -1475,6 +1540,14 @@ export class Translator {
           }
         } else if (mutation.type === "childList") {
           if (
+            !mutation.addedNodes.length &&
+            Array.from(mutation.removedNodes).every((node) =>
+              normalizedRemovedNodes.has(node)
+            )
+          ) {
+            continue;
+          }
+          if (
             getPreservedInlineAncestor(
               mutation.target,
               scanContext.isKeptInline
@@ -1487,6 +1560,7 @@ export class Translator {
           let hasText = false;
           if (
             Array.from(mutation.removedNodes).some((node) => {
+              if (normalizedRemovedNodes.has(node)) return false;
               if (this.#isTranslationInsertion(node)) {
                 return (
                   !node.isConnected &&
@@ -3553,7 +3627,7 @@ export class Translator {
           this.#translationNodes.get(wrapper)?.isHide &&
           wrapper !== this.#transOnlyRevertTarget
         ) {
-          this.#removeOriginal(data);
+          this.#removeOriginal(data, wrapper);
         }
       });
     }
@@ -4566,7 +4640,7 @@ export class Translator {
           }
 
           if (hideOrigin) {
-            this.#removeOriginal(translationData);
+            this.#removeOriginal(translationData, wrapper);
           }
 
           // 附加样式
@@ -5886,6 +5960,21 @@ overflow-wrap: anywhere !important;`;
         originalWrapper,
         isHide,
       });
+      if (isHide && !originalWrapper) {
+        let hasHiddenText = false;
+        nodes.forEach((node) => {
+          if (
+            node.nodeType === Node.TEXT_NODE &&
+            hiddenOriginalText.has(node)
+          ) {
+            hiddenTextOwners.set(node, wrapper);
+            hasHiddenText = true;
+          }
+        });
+        if (hasHiddenText && !this.#wasNormalized(wrapper)) {
+          this.#armNormalizeCanary(wrapper);
+        }
+      }
       if (hasFavoriteHighlights(this.#rule.highlightWords)) {
         nodes.forEach((node) => this.#favoriteSourceGroups.set(node, nodes));
       }
@@ -5917,6 +6006,8 @@ overflow-wrap: anywhere !important;`;
     const data = this.#translationNodes.get(el);
     if (data?.isHide) {
       this.#restoreOriginal(el, data);
+    } else {
+      this.#clearNormalizeCanary(el);
     }
     if (data?.originalWrapper) {
       this.#unwrapOriginal(data.originalWrapper);
@@ -5970,7 +6061,19 @@ overflow-wrap: anywhere !important;`;
     }
 
     const originalUnits = this.#getOriginalUnits(data);
-    if (!originalUnits.length) return;
+    if (!originalUnits.length) {
+      this.#clearNormalizeCanary(el);
+      return;
+    }
+
+    // 若宿主在仅译文隐藏期间调用了 parent.normalize()，浏览器会移除被置空的文本节点与哨兵；
+    // 在还原原文前先将它们按原位重挂回宿主父容器，避免写回已脱离节点导致页面留白。
+    if (this.#wasNormalized(el)) {
+      this.#reattachNormalizedTextNodes(el, data, null, {
+        suppressRemoved: true,
+      });
+    }
+    this.#clearNormalizeCanary(el);
 
     const textTargets = originalUnits.filter(
       (node) => node.nodeType === Node.TEXT_NODE && hiddenOriginalText.has(node)
@@ -5981,6 +6084,7 @@ overflow-wrap: anywhere !important;`;
           if (hiddenOriginalText.has(node)) {
             const saved = hiddenOriginalText.get(node);
             hiddenOriginalText.delete(node);
+            hiddenTextOwners.delete(node);
             // 若宿主框架已在隐藏期间写入新文本，保留新值不被旧原文覆盖
             if (node.nodeValue === "") {
               node.nodeValue = saved;
@@ -5999,8 +6103,157 @@ overflow-wrap: anywhere !important;`;
     }
   }
 
+  // 在译文 wrapper 内放置空文本哨兵，用于识别宿主对父容器调用 normalize()
+  #armNormalizeCanary(wrapper) {
+    if (!wrapper) return;
+    let canary = normalizeCanaries.get(wrapper);
+    if (!canary) {
+      canary = document.createTextNode("");
+      normalizeCanaries.set(wrapper, canary);
+    }
+    if (canary.parentNode !== wrapper) {
+      wrapper.appendChild(canary);
+    }
+  }
+
+  #clearNormalizeCanary(wrapper) {
+    if (!wrapper) return;
+    const canary = normalizeCanaries.get(wrapper);
+    if (canary) {
+      normalizeCanaries.delete(wrapper);
+      canary.remove();
+    }
+  }
+
+  #wasNormalized(wrapper) {
+    if (!wrapper) return false;
+    const canary = normalizeCanaries.get(wrapper);
+    return Boolean(canary && canary.parentNode === null);
+  }
+
+  // 判断被移除的空文本节点是否属于 normalize() 误清（而非框架主动 removeChild 或清空容器）
+  #getNormalizedHiddenTextOwner(node, parent, externalHiddenTextMutations) {
+    if (
+      node.nodeType !== Node.TEXT_NODE ||
+      node.parentNode !== null ||
+      node.nodeValue !== "" ||
+      externalHiddenTextMutations.has(node) ||
+      !hiddenOriginalText.has(node)
+    ) {
+      return null;
+    }
+    const wrapper = hiddenTextOwners.get(node);
+    if (!wrapper || wrapper === this.#transOnlyRevertTarget) return null;
+    if (wrapper.parentNode !== parent || !parent?.isConnected) return null;
+    const data = this.#translationNodes.get(wrapper);
+    if (
+      !data?.isHide ||
+      data.originalWrapper ||
+      !data.nodes?.includes(node) ||
+      !this.#wasNormalized(wrapper)
+    ) {
+      return null;
+    }
+    return wrapper;
+  }
+
+  #recordTemporarySourceMove(parent, { added = [], removed = [] }) {
+    if (!parent || (!added.length && !removed.length)) return;
+    const pending = temporarySourceMoves.get(parent);
+    const moves = pending || { added: new Set(), removed: new Set() };
+    if (!pending) temporarySourceMoves.set(parent, moves);
+    added.forEach((node) => moves.added.add(node));
+    removed.forEach((node) => moves.removed.add(node));
+    queueMicrotask(() => {
+      added.forEach((node) => moves.added.delete(node));
+      removed.forEach((node) => moves.removed.delete(node));
+      if (
+        !moves.added.size &&
+        !moves.removed.size &&
+        temporarySourceMoves.get(parent) === moves
+      ) {
+        temporarySourceMoves.delete(parent);
+      }
+    });
+  }
+
+  // 将因 parent.normalize() 被浏览器清理的就地隐藏空文本节点按原位重新挂回父容器
+  #reattachNormalizedTextNodes(
+    wrapper,
+    data,
+    hints = null,
+    { suppressRemoved = false } = {}
+  ) {
+    const parent = wrapper?.parentNode;
+    if (!parent || data?.originalWrapper || !data?.nodes?.length) return [];
+
+    const nodes = data.nodes;
+    const reattached = [];
+    // 自右向左恢复：同一批次多个相邻空文本均被 normalize() 移除时，
+    // 右侧节点先落位后，左侧节点可直接以其为 nextSibling 锚点，精确保持原始 DOM 顺序。
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const node = nodes[i];
+      if (
+        node.nodeType !== Node.TEXT_NODE ||
+        node.parentNode !== null ||
+        node.nodeValue !== "" ||
+        !hiddenOriginalText.has(node)
+      ) {
+        continue;
+      }
+
+      const hint = hints?.get(node);
+      let inserted = false;
+      if (hint?.nextSibling?.parentNode === parent) {
+        parent.insertBefore(node, hint.nextSibling);
+        inserted = true;
+      } else if (hint?.previousSibling?.parentNode === parent) {
+        parent.insertBefore(node, hint.previousSibling.nextSibling);
+        inserted = true;
+      }
+
+      if (!inserted) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          if (nodes[j].parentNode === parent) {
+            parent.insertBefore(node, nodes[j]);
+            inserted = true;
+            break;
+          }
+        }
+      }
+
+      if (!inserted) {
+        for (let j = i - 1; j >= 0; j--) {
+          if (nodes[j].parentNode === parent) {
+            parent.insertBefore(node, nodes[j].nextSibling);
+            inserted = true;
+            break;
+          }
+        }
+      }
+
+      if (!inserted) {
+        if (this.#rule.transOrder === "translation-first") {
+          parent.insertBefore(node, wrapper.nextSibling);
+        } else {
+          parent.insertBefore(node, wrapper);
+        }
+      }
+
+      reattached.push(node);
+    }
+
+    if (reattached.length) {
+      this.#recordTemporarySourceMove(parent, {
+        added: reattached,
+        removed: suppressRemoved ? reattached : [],
+      });
+    }
+    return reattached;
+  }
+
   // 隐藏原文显示单元（就地隐藏：文本节点置空缓存，元素加隐藏属性，不改变 parentNode）
-  #removeOriginal(data) {
+  #removeOriginal(data, wrapper = null) {
     const originalUnits = this.#getOriginalUnits(data);
     if (!originalUnits.length) return;
 
@@ -6013,6 +6266,9 @@ overflow-wrap: anywhere !important;`;
           if (!hiddenOriginalText.has(node)) {
             hiddenOriginalText.set(node, node.nodeValue ?? "");
           }
+          if (wrapper) {
+            hiddenTextOwners.set(node, wrapper);
+          }
           if (node.nodeValue !== "") {
             node.nodeValue = "";
           }
@@ -6024,8 +6280,12 @@ overflow-wrap: anywhere !important;`;
 
     if (textTargets.length) {
       this.#withIgnoredMutations(textTargets, hide);
+      if (wrapper && !data?.originalWrapper) {
+        this.#armNormalizeCanary(wrapper);
+      }
     } else {
       hide();
+      this.#clearNormalizeCanary(wrapper);
     }
   }
 
@@ -6043,7 +6303,7 @@ overflow-wrap: anywhere !important;`;
         this.#withViewportAnchor(() => {
           if (br) br.hidden = true;
           if (space) space.hidden = true;
-          this.#removeOriginal(data);
+          this.#removeOriginal(data, el);
         });
         this.#translationNodes.set(el, { ...data, isHide: true });
       } else {
@@ -6132,7 +6392,7 @@ overflow-wrap: anywhere !important;`;
         if (originalWrapper) {
           this.#translationNodes.set(wrapper, nextData);
         }
-        if (isActivelyHidden) this.#removeOriginal(nextData);
+        if (isActivelyHidden) this.#removeOriginal(nextData, wrapper);
       } else if (wrapOriginal !== "true" && data.originalWrapper) {
         if (isActivelyHidden) this.#restoreOriginal(wrapper, data);
         this.#unwrapOriginal(data.originalWrapper);
@@ -6141,7 +6401,7 @@ overflow-wrap: anywhere !important;`;
           originalWrapper: null,
         };
         this.#translationNodes.set(wrapper, nextData);
-        if (isActivelyHidden) this.#removeOriginal(nextData);
+        if (isActivelyHidden) this.#removeOriginal(nextData, wrapper);
       }
     });
   }
@@ -6275,6 +6535,7 @@ overflow-wrap: anywhere !important;`;
     this.#holdProcessGenerations = new WeakMap();
     this.#plainTextPreprocessingNodes = new Map();
     this.#ignoredMutationTargets = new WeakSet();
+    this.#normalizeRecoveryCounts = new WeakMap();
     this.#io = this.#createIntersectionObserver();
   }
 
@@ -6448,7 +6709,7 @@ overflow-wrap: anywhere !important;`;
     }
     if (!data) return;
     this.#withViewportAnchor(() => {
-      this.#removeOriginal(data);
+      this.#removeOriginal(data, wrapper);
       const inner = wrapper.querySelector(
         `:scope > .${Translator.KISS_CLASS.inner}`
       );

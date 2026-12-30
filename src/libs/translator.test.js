@@ -13795,5 +13795,274 @@ describe("Translator rule styles", () => {
         shadow.querySelector("strong")?.getAttribute("data-kiss-hidden")
       ).toBe("true");
     });
+
+    test.each(["original-first", "translation-first"])(
+      "recovers hidden Text nodes after parent.normalize() and ancestor.normalize() without rescan or blank restore (%s)",
+      async (transOrder) => {
+        document.body.innerHTML =
+          '<main id="root"><p id="mixed">Hello <strong>bold</strong> world</p><p id="plain">Plain paragraph</p></main>';
+        const root = document.getElementById("root");
+        const mixed = document.getElementById("mixed");
+        const plain = document.getElementById("plain");
+        const [firstText, strong, lastText] = [...mixed.childNodes];
+        const plainText = plain.firstChild;
+        apiTranslate.mockImplementation(async ({ text }) => ({
+          trText: `ZH:${text}`,
+        }));
+
+        const translator = createTranslator({
+          transOnly: "true",
+          transOrder,
+        });
+        await flushMutations();
+
+        const mixedWrapper = mixed.querySelector(
+          `.${Translator.KISS_CLASS.warpper}`
+        );
+        const plainWrapper = plain.querySelector(
+          `.${Translator.KISS_CLASS.warpper}`
+        );
+        expect(mixedWrapper).not.toBeNull();
+        expect(plainWrapper).not.toBeNull();
+        apiTranslate.mockClear();
+
+        // 宿主调用 parent.normalize() 会移除置空的 Text 节点；扩展应将其按原位重挂且不触发重扫
+        mixed.normalize();
+        plain.normalize();
+        await flushMutations();
+
+        expect(apiTranslate).not.toHaveBeenCalled();
+        expect(mixed.contains(mixedWrapper)).toBe(true);
+        expect(plain.contains(plainWrapper)).toBe(true);
+        expect(firstText.parentNode).toBe(mixed);
+        expect(lastText.parentNode).toBe(mixed);
+        expect(plainText.parentNode).toBe(plain);
+        expect(firstText.nodeValue).toBe("");
+        expect(lastText.nodeValue).toBe("");
+        expect(plainText.nodeValue).toBe("");
+        const expectedMixedOrder =
+          transOrder === "translation-first"
+            ? [mixedWrapper, firstText, strong, lastText]
+            : [firstText, strong, lastText, mixedWrapper];
+        expect([...mixed.childNodes]).toEqual(expectedMixedOrder);
+
+        // 切回双语应完整恢复原文顺序与内容
+        translator.updateRule({ transOnly: "false" });
+        await flushMutations();
+        expect(firstText.nodeValue).toBe("Hello ");
+        expect(lastText.nodeValue).toBe(" world");
+        expect(plainText.nodeValue).toBe("Plain paragraph");
+        expect(mixed.textContent).toContain("Hello bold world");
+        expect(plain.textContent).toContain("Plain paragraph");
+
+        // 再次切回仅译文并由祖先容器触发 normalize()，关闭翻译后仍应完整恢复
+        translator.updateRule({ transOnly: "true" });
+        await flushMutations();
+        apiTranslate.mockClear();
+        root.normalize();
+        await flushMutations();
+        expect(apiTranslate).not.toHaveBeenCalled();
+        expect(plainText.parentNode).toBe(plain);
+
+        translator.disable();
+        expect(mixed.textContent).toBe("Hello bold world");
+        expect([...mixed.childNodes]).toEqual([firstText, strong, lastText]);
+        expect(plain.textContent).toBe("Plain paragraph");
+        expect([...plain.childNodes]).toEqual([plainText]);
+      }
+    );
+
+    test("restores original text when toggled, disabled, hovered, or rescanned right after parent.normalize()", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="target">Hello <em>inline</em> world</p></main>';
+      const target = document.getElementById("target");
+      const [firstText, em, lastText] = [...target.childNodes];
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `ZH:${text}`,
+      }));
+
+      const translator = createTranslator({
+        transOnly: "true",
+        transOnlyRevert: "true",
+        transOnlyRevertDelay: "0.3",
+      });
+      await flushMutations();
+      apiTranslate.mockClear();
+
+      // 1. normalize() 后在 MutationObserver 触发前切回双语（经 #reIOViewNodes 调度），应完整恢复且不重扫
+      target.normalize();
+      expect(firstText.parentNode).toBeNull();
+      expect(lastText.parentNode).toBeNull();
+      translator.updateRule({ transOnly: "false" });
+      await flushMutations();
+      expect(firstText.parentNode).toBe(target);
+      expect(lastText.parentNode).toBe(target);
+      expect(firstText.nodeValue).toBe("Hello ");
+      expect(lastText.nodeValue).toBe(" world");
+      expect(apiTranslate).not.toHaveBeenCalled();
+
+      // 2. 切回仅译文后同步 normalize() + 悬浮临时还原（同步触发 #restoreOriginal），原文不得留白
+      translator.updateRule({ transOnly: "true" });
+      await flushMutations();
+      apiTranslate.mockClear();
+      const inner = target.querySelector(`.${Translator.KISS_CLASS.inner}`);
+      inner.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      target.normalize();
+      expect(firstText.parentNode).toBeNull();
+      jest.advanceTimersByTime(300);
+      expect(firstText.parentNode).toBe(target);
+      expect(lastText.parentNode).toBe(target);
+      expect(firstText.nodeValue).toBe("Hello ");
+      expect(lastText.nodeValue).toBe(" world");
+      expect(inner.style.display).toBe("none");
+      document.body.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        })
+      );
+      await flushMutations();
+      expect(apiTranslate).not.toHaveBeenCalled();
+
+      // 3. 同步 normalize() + rescan()（同步触发 #restoreOriginal），原文不得丢失且可重新翻译
+      target.normalize();
+      expect(firstText.parentNode).toBeNull();
+      translator.rescan();
+      await flushMutations();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(
+        target.querySelector(`.${Translator.KISS_CLASS.inner}`)?.textContent
+      ).toContain("ZH:");
+
+      // 4. 同步 normalize() + disable()（同步触发 #restoreOriginal），不得留下空白容器
+      target.normalize();
+      expect(firstText.parentNode).toBeNull();
+      expect(lastText.parentNode).toBeNull();
+      translator.disable();
+      expect(target.textContent).toBe("Hello inline world");
+      expect([...target.childNodes]).toEqual([firstText, em, lastText]);
+    });
+
+    test("preserves hidden original text when a real DOM edit and parent.normalize() occur in the same turn", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="target">Hello</p></main>';
+      const target = document.getElementById("target");
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `ZH:${text}`,
+      }));
+
+      const translator = createTranslator({ transOnly: "true" });
+      await flushMutations();
+      const wrapper = target.querySelector(`.${Translator.KISS_CLASS.warpper}`);
+      apiTranslate.mockClear();
+
+      target.insertBefore(document.createTextNode(" world"), wrapper);
+      target.normalize();
+      await flushMutations();
+
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].text).toBe("Hello world");
+      expect(
+        target.querySelector(`.${Translator.KISS_CLASS.inner}`)?.textContent
+      ).toBe("ZH:Hello world");
+
+      translator.disable();
+      expect(target.textContent).toBe("Hello world");
+    });
+
+    test("distinguishes intentional framework Text removal from parent.normalize()", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="single">Conditional message</p><p id="mixed">Prefix <strong>bold</strong></p><p id="sync">Sync removed</p></main>';
+      const single = document.getElementById("single");
+      const mixed = document.getElementById("mixed");
+      const sync = document.getElementById("sync");
+      const singleText = single.firstChild;
+      const mixedFirstText = mixed.firstChild;
+      const syncText = sync.firstChild;
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: `ZH:${text}`,
+      }));
+
+      const translator = createTranslator({ transOnly: "true" });
+      await flushMutations();
+      apiTranslate.mockClear();
+
+      // 1. 框架主动 removeChild 移除单文本节点：哨兵仍在 wrapper 内，应触发重扫移除过期译文且不复活文本
+      single.removeChild(singleText);
+      // 2. 框架主动移除混合段落中的前缀文本：仅重译剩余 <strong>，不复活 Prefix
+      mixed.removeChild(mixedFirstText);
+      await flushMutations();
+
+      expect(
+        single.querySelector(`.${Translator.KISS_CLASS.warpper}`)
+      ).toBeNull();
+      expect(single.textContent).toBe("");
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].text).toBe("bold");
+      expect(
+        mixed.querySelector(`.${Translator.KISS_CLASS.inner}`)?.textContent
+      ).toBe("ZH:bold");
+
+      // 3. 框架主动 removeChild 后立即同步 disable()：也不得复活被移除文本
+      sync.removeChild(syncText);
+      translator.disable();
+      expect(single.textContent).toBe("");
+      expect(mixed.textContent).toBe("bold");
+      expect(sync.textContent).toBe("");
+    });
+
+    test("does not resurrect text when framework clears hidden Text to empty string and calls normalize() in the same turn", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="err">Invalid input message</p></main>';
+      const p = document.getElementById("err");
+      const textNode = p.firstChild;
+      apiTranslate.mockResolvedValue({ trText: "无效输入提示" });
+
+      const translator = createTranslator({ transOnly: "true" });
+      await flushMutations();
+
+      textNode.nodeValue = "";
+      p.normalize();
+      await flushMutations();
+
+      expect(p.querySelector(`.${Translator.KISS_CLASS.warpper}`)).toBeNull();
+      translator.disable();
+      expect(p.textContent).toBe("");
+    });
+
+    test("avoids infinite loop when a page MutationObserver repeatedly calls normalize() and still restores original on disable", async () => {
+      document.body.innerHTML =
+        '<main id="root"><p id="loop">Guarded text</p></main>';
+      const p = document.getElementById("loop");
+      apiTranslate.mockResolvedValue({ trText: "受保护译文" });
+
+      const translator = createTranslator({ transOnly: "true" });
+      await flushMutations();
+      apiTranslate.mockClear();
+
+      let normalizeCalls = 0;
+      const hostileObserver = new MutationObserver(() => {
+        if (normalizeCalls < 20) {
+          normalizeCalls += 1;
+          p.normalize();
+        }
+      });
+      hostileObserver.observe(p, { childList: true });
+      try {
+        p.normalize();
+        await flushMutations();
+
+        expect(normalizeCalls).toBeLessThan(10);
+        expect(apiTranslate).not.toHaveBeenCalled();
+        expect(
+          p.querySelector(`.${Translator.KISS_CLASS.inner}`)?.textContent
+        ).toBe("受保护译文");
+      } finally {
+        hostileObserver.disconnect();
+      }
+
+      translator.disable();
+      expect(p.textContent).toBe("Guarded text");
+    });
   });
 });
