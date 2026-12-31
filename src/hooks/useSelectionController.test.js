@@ -1454,6 +1454,23 @@ describe("useSelectionController", () => {
     });
   });
 
+  test("shows the button when only a quoted word is in a skipped language", async () => {
+    const controller = renderController({ skipLangs: ["ko"] });
+    const pageParagraph = createParagraph("The library is open.");
+
+    currentSelection = makeSelection(
+      "The verb 하다 is one of the most common in Korean.",
+      pageParagraph
+    );
+    await dispatchWindowMouseup();
+
+    expect(controller.state.showBtn).toBe(true);
+
+    act(() => {
+      controller.root.unmount();
+    });
+  });
+
   test("shows the button when skipLangs is empty and detected lang differs from toLang", async () => {
     const controller = renderController({ skipLangs: [], toLang: "ja" });
     const pageParagraph = createParagraph("The library is open.");
