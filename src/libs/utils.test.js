@@ -1,4 +1,11 @@
-import { parseAITerms, stripMarkdownCodeBlock, truncateWords } from "./utils";
+import {
+  isValidPhrase,
+  isValidWordOrPhrase,
+  normalizePhrase,
+  parseAITerms,
+  stripMarkdownCodeBlock,
+  truncateWords,
+} from "./utils";
 import { parseTerms } from "./terms";
 
 // parseAITerms 纯函数单元测试
@@ -150,5 +157,64 @@ describe("truncateWords", () => {
   test("keeps all complete characters of text without spaces", () => {
     expect(truncateWords("一二三四五", 3)).toBe("一二三 …");
     expect(truncateWords("一二😀四五", 3)).toBe("一二 …");
+  });
+});
+
+describe("phrase utilities", () => {
+  test("normalizePhrase collapses whitespace and handles non-strings", () => {
+    expect(normalizePhrase("  give   up  ")).toBe("give up");
+    expect(normalizePhrase("look\t\nup\r\nhere")).toBe("look up here");
+    expect(normalizePhrase("")).toBe("");
+    expect(normalizePhrase(null)).toBe("");
+    expect(normalizePhrase(undefined)).toBe("");
+    expect(normalizePhrase(123)).toBe("123");
+  });
+
+  test("isValidPhrase validates word count boundaries, max length, hyphens, apostrophes, and non-strings", () => {
+    // 词数边界：1 词拒绝，2~8 词通过，9 词拒绝
+    expect(isValidPhrase("hello")).toBe(false);
+    expect(isValidPhrase("give up")).toBe(true);
+    expect(isValidPhrase("  give   up  ")).toBe(true);
+    expect(isValidPhrase("one two three four five six seven eight")).toBe(true);
+    expect(isValidPhrase("one two three four five six seven eight nine")).toBe(
+      false
+    );
+
+    // 长度上限 100 字符边界
+    expect(isValidPhrase(`${"a".repeat(50)} ${"b".repeat(49)}`)).toBe(true);
+    expect(isValidPhrase(`${"a".repeat(50)} ${"b".repeat(50)}`)).toBe(false);
+
+    // 连字符与直/弯撇号
+    expect(isValidPhrase("check-in desk")).toBe(true);
+    expect(isValidPhrase("don't give up")).toBe(true);
+    expect(isValidPhrase("can’t help it")).toBe(true);
+    expect(isValidPhrase("-leading hyphen")).toBe(false);
+    expect(isValidPhrase("trailing- hyphen")).toBe(false);
+    expect(isValidPhrase("'quoted phrase'")).toBe(false);
+
+    // 非法字符与非字符串输入
+    expect(isValidPhrase("give up!")).toBe(false);
+    expect(isValidPhrase("stage 2")).toBe(false);
+    expect(isValidPhrase("buenos días")).toBe(false);
+    expect(isValidPhrase("")).toBe(false);
+    expect(isValidPhrase("   ")).toBe(false);
+    expect(isValidPhrase(null)).toBe(false);
+    expect(isValidPhrase(undefined)).toBe(false);
+    expect(isValidPhrase(42)).toBe(false);
+    expect(isValidPhrase({})).toBe(false);
+  });
+
+  test("isValidWordOrPhrase accepts valid English words and phrases and rejects invalid inputs", () => {
+    expect(isValidWordOrPhrase("apple")).toBe(true);
+    expect(isValidWordOrPhrase("well-known")).toBe(true);
+    expect(isValidWordOrPhrase("give up")).toBe(true);
+    expect(isValidWordOrPhrase("don’t give up")).toBe(true);
+    expect(isValidWordOrPhrase("")).toBe(false);
+    expect(isValidWordOrPhrase("hello123")).toBe(false);
+    expect(isValidWordOrPhrase("This is a sentence.")).toBe(false);
+    expect(
+      isValidWordOrPhrase("one two three four five six seven eight nine")
+    ).toBe(false);
+    expect(isValidWordOrPhrase("buenos días")).toBe(false);
   });
 });

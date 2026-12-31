@@ -1,4 +1,15 @@
-import { isValidPhrase, normalizePhrase } from "../libs/utils.js";
+import { normalizePhrase } from "../libs/utils.js";
+
+// 非 CJK 字幕词元字符类（与 wordHover.js 的分词规则共享单一真源），保留组合音标 \p{M}
+export const SUBTITLE_WORD_CHAR =
+  "(?![\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}])\\p{L}\\p{M}*";
+
+// 仅剥离首尾标点与符号，避免误剥 NFD 组合重音符或阿拉伯语发音符号（\p{M}）
+const SUBTITLE_PHRASE_EDGE_PUNCT_RE = /^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu;
+const SUBTITLE_PHRASE_TOKEN_RE = new RegExp(
+  `^(?:${SUBTITLE_WORD_CHAR})+(?:['’-](?:${SUBTITLE_WORD_CHAR})+)*$`,
+  "u"
+);
 
 const MAX_VOCAB_EXAMPLES = 5;
 
@@ -67,10 +78,18 @@ export function buildSubtitleSource(subtitleContext) {
   };
 }
 
+export function isValidSubtitlePhrase(str) {
+  if (typeof str !== "string") return false;
+  const normalized = normalizePhrase(str);
+  if (!normalized || normalized.length > 100) return false;
+  const tokens = normalized.split(" ");
+  if (tokens.length < 2 || tokens.length > 8) return false;
+  return tokens.every((token) => SUBTITLE_PHRASE_TOKEN_RE.test(token));
+}
+
 export function extractSubtitlePhrase(rawText) {
-  const cleaned = normalizePhrase(rawText).replace(
-    /^[^a-zA-Z]+|[^a-zA-Z]+$/g,
-    ""
-  );
-  return isValidPhrase(cleaned) ? cleaned : "";
+  const cleaned = normalizePhrase(rawText)
+    .replace(SUBTITLE_PHRASE_EDGE_PUNCT_RE, "")
+    .trim();
+  return isValidSubtitlePhrase(cleaned) ? cleaned : "";
 }

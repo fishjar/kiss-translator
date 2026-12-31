@@ -1762,30 +1762,14 @@ export class YouTubeSubtitleList {
     textSpan.dataset.kissLine = "origin";
     textSpan.dir = "auto";
     textSpan.style.cssText = `color: var(--kt-text); font-size: 14px; line-height: 1.4; margin-bottom: 4px; unicode-bidi: plaintext;`;
-    if (this.enableHoverLookup) {
-      textSpan.innerHTML = trustedTypesHelper.createHTML(
-        wrapWordsWithSpans(sub.text || "")
-      );
-      this._wordTooltipController?.attachSpanListeners(
-        textSpan,
-        () => sub.start,
-        () => ({
-          text: sub.text || "",
-          translation: sub.translation || "",
-          start: sub.start,
-          url: this._buildVideoUrl(sub.start),
-        })
-      );
-    } else {
-      textSpan.textContent = sub.text || "";
-    }
+    this._renderSubtitleLineContent(textSpan, sub.text, sub);
 
     // 字幕译文（在翻译未返回前默认隐藏 display: none）
     const translationEl = document.createElement("div");
     translationEl.className = "kiss-youtube-translation";
     translationEl.dataset.kissLine = "translation";
     translationEl.dir = "auto";
-    translationEl.textContent = sub.translation || "";
+    this._renderSubtitleLineContent(translationEl, sub.translation, sub);
     translationEl.style.display = sub.translation ? "block" : "none";
     translationEl.style.cssText = `color: var(--kt-subtext); font-size: 13px; line-height: 1.4; font-style: italic; min-height: 18px; unicode-bidi: plaintext;`;
 
@@ -1804,6 +1788,30 @@ export class YouTubeSubtitleList {
     li._translationEl = translationEl;
 
     return li;
+  }
+
+  /**
+   * 渲染字幕列表中的单行原文或译文内容；启用悬停查词时统一包裹词元并绑定监听，
+   * 供初始渲染与流式增量更新复用，避免译文异步到达后退化为不可查词的纯文本。
+   */
+  _renderSubtitleLineContent(lineEl, text, sub) {
+    if (this.enableHoverLookup) {
+      lineEl.innerHTML = trustedTypesHelper.createHTML(
+        wrapWordsWithSpans(text || "")
+      );
+      this._wordTooltipController?.attachSpanListeners(
+        lineEl,
+        () => sub.start,
+        () => ({
+          text: sub.text || "",
+          translation: sub.translation || "",
+          start: sub.start,
+          url: this._buildVideoUrl(sub.start),
+        })
+      );
+    } else {
+      lineEl.textContent = text || "";
+    }
   }
 
   /**
@@ -1934,7 +1942,11 @@ export class YouTubeSubtitleList {
       const translationEl =
         item._translationEl || item.querySelector(".kiss-youtube-translation");
       if (translationEl) {
-        translationEl.textContent = translation || "";
+        this._renderSubtitleLineContent(
+          translationEl,
+          translation,
+          this.bilingualSubtitles[targetIndex]
+        );
         translationEl.style.display = translation ? "block" : "none";
         // 译文展示状态会改变行高，调度一次强制渲染以便重新测量可见行。
         this._scheduleVirtualRender(true);

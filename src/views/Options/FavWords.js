@@ -340,12 +340,13 @@ export default function FavWords() {
   };
 
   // Parse the first CSV column and wait for persistence before releasing the action.
+  // 先按 \r?\n 切分并在去引号前 trim，兼容 Windows CRLF 与 UTF-8 BOM 导致的引号残留。
   const handleImport = (data) =>
     persistWords(async () => {
       const newWords = data
-        .split("\n")
+        .split(/\r?\n/)
         .map((line) =>
-          normalizePhrase(line.split(",")[0].replace(/^"|"$/g, ""))
+          normalizePhrase(line.split(",")[0].trim().replace(/^"|"$/g, ""))
         )
         .filter(isValidWordOrPhrase);
       await mergeWords(newWords);

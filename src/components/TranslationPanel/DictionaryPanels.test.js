@@ -73,7 +73,14 @@ describe("getDictionaryAvailability", () => {
       false
     );
     expect(
-      probe({ text: "a sentence", enDict: "Bing" }).defaultDictAvailable
+      probe({ text: "give up", enDict: "Bing" }).defaultDictAvailable
+    ).toBe(true);
+    expect(
+      probe({ text: "  give   up  ", enDict: "Bing" }).isWordOrPhrase
+    ).toBe(true);
+    expect(
+      probe({ text: "This is a complete sentence.", enDict: "Bing" })
+        .defaultDictAvailable
     ).toBe(false);
     expect(probe({ text: "苹", enDict: "-" }).defaultDictAvailable).toBe(true);
   });
@@ -315,14 +322,70 @@ describe("DictionaryPanels rendering", () => {
     expect(ai.dataset.sourceUrl).toBe(source.url);
   });
 
-  test("does not enable favorite for non-word text in the AI dictionary", async () => {
+  test("enables default dictionary and AI favorite for English phrases while suppressing word suggestions", async () => {
+    const source = { sentence: "She has stage fright.", url: "https://e.com" };
     await render({
       text: "stage fright",
+      enDict: "Bing",
+      enSug: "Youdao",
+      transApis: openAiDict,
+      aiDictApiSlug: "openai",
+      source,
+      context: "She has stage fright.",
+    });
+
+    expect(
+      container.querySelector('[data-testid="default-dict"]').dataset.dictText
+    ).toBe("stage fright");
+    expect(container.querySelector('[data-testid="sug"]')).toBeNull();
+
+    // 切换到 AI 词典页签，验证短语启用收藏并携带上下文
+    act(() => {
+      tabs()[1].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flushEffects();
+
+    const ai = container.querySelector('[data-testid="ai-dict"]');
+    expect(ai.dataset.word).toBe("stage fright");
+    expect(ai.dataset.canFavorite).toBe("true");
+    expect(ai.dataset.context).toBe("She has stage fright.");
+
+    // 带多余空白的短语应规范化后再传给默认词典与 AI 词典，且仍可匹配上下文
+    await render({
+      text: "  stage   fright  ",
+      enDict: "Bing",
+      enSug: "Youdao",
+      transApis: openAiDict,
+      aiDictApiSlug: "openai",
+      source,
+      context: "She has stage fright.",
+    });
+    const normalizedAi = container.querySelector('[data-testid="ai-dict"]');
+    expect(normalizedAi.dataset.word).toBe("stage fright");
+    expect(normalizedAi.dataset.canFavorite).toBe("true");
+    expect(normalizedAi.dataset.context).toBe("She has stage fright.");
+    expect(container.querySelector('[data-testid="sug"]')).toBeNull();
+  });
+
+  test("does not enable favorite for non-word/non-phrase text in the AI dictionary", async () => {
+    await render({
+      text: "She has stage fright.",
       enDict: "-",
       enSug: "-",
       transApis: openAiDict,
       aiDictApiSlug: "openai",
       source: { sentence: "She has stage fright.", url: "https://e.com" },
+    });
+    expect(
+      container.querySelector('[data-testid="ai-dict"]').dataset.canFavorite
+    ).toBe("false");
+
+    await render({
+      text: "one two three four five six seven eight nine",
+      enDict: "-",
+      enSug: "-",
+      transApis: openAiDict,
+      aiDictApiSlug: "openai",
     });
     expect(
       container.querySelector('[data-testid="ai-dict"]').dataset.canFavorite

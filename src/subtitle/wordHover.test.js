@@ -490,7 +490,8 @@ test("looks up a drag-selected phrase with translation fallback and subtitle exa
   expect(apiMicrosoftDict).toHaveBeenCalledWith("hello world");
   expect(translatePhrase).toHaveBeenCalledWith(
     "hello world",
-    expect.objectContaining({ text: "hello world today" })
+    expect.objectContaining({ text: "hello world today" }),
+    expect.objectContaining({ signal: expect.any(AbortSignal) })
   );
   expect(addWordHandler).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -594,4 +595,173 @@ test("derives lineRole from selected span rather than multi-line container root 
   expect(controller.tooltipEl.textContent).toContain("good morning");
 
   selection.removeAllRanges();
+});
+
+test("refreshes tooltip examples and source when hovering the same word in another subtitle line", async () => {
+  document.body.innerHTML =
+    '<div id="line1" data-kiss-line="origin"><span class="kiss-subtitle-word" data-word="up">up</span></div>' +
+    '<div id="line2" data-kiss-line="origin"><span class="kiss-subtitle-word" data-word="up">up</span></div>';
+  const addWordHandler = jest.fn();
+  document.addEventListener("kiss-add-word", addWordHandler);
+  const controller = new WordTooltipController({});
+  controllers.push(controller);
+
+  const line1 = document.querySelector("#line1");
+  const line2 = document.querySelector("#line2");
+  controller.attachSpanListeners(
+    line1,
+    () => 1000,
+    () => ({
+      text: "Never give up.",
+      translation: "永不放弃。",
+      start: 1000,
+      url: "https://www.youtube.com/watch?v=abc&t=1s",
+    })
+  );
+  controller.attachSpanListeners(
+    line2,
+    () => 9000,
+    () => ({
+      text: "Look up the word.",
+      translation: "查一下这个词。",
+      start: 9000,
+      url: "https://www.youtube.com/watch?v=abc&t=9s",
+    })
+  );
+
+  await open(line1.querySelector("span"));
+  expect(controller.tooltipEl.textContent).toContain("Never give up.");
+
+  // 气泡仍处于打开状态时直接移到另一行字幕中的同一个单词
+  await open(line2.querySelector("span"));
+  expect(apiMicrosoftDict).toHaveBeenCalledTimes(2);
+  expect(controller.tooltipEl.textContent).toContain("Look up the word.");
+  expect(controller.tooltipEl.textContent).not.toContain("Never give up.");
+  expect(addWordHandler).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      detail: expect.objectContaining({
+        word: "up",
+        timestamp: 9000,
+        examples: [{ eng: "Look up the word.", chs: "查一下这个词。" }],
+        source: {
+          sentence: "Look up the word.",
+          url: "https://www.youtube.com/watch?v=abc&t=9s",
+        },
+      }),
+    })
+  );
+
+  document.removeEventListener("kiss-add-word", addWordHandler);
+});
+
+test("refreshes tooltip when moving across origin and translation lines for the same word", async () => {
+  document.body.innerHTML =
+    '<div id="origin" data-kiss-line="origin"><span class="kiss-subtitle-word" data-word="taxi">taxi</span></div>' +
+    '<div id="translation" data-kiss-line="translation"><span class="kiss-subtitle-word" data-word="taxi">taxi</span></div>';
+  const controller = new WordTooltipController({
+    getTranslationConfig: () => ({
+      apiSetting: { apiSlug: "google", apiType: "Google" },
+      fromLang: "en",
+      toLang: "es",
+      translateVariants: true,
+    }),
+  });
+  controllers.push(controller);
+
+  const sharedContext = () => ({
+    text: "Call a taxi.",
+    translation: "Llama a un taxi.",
+    start: 4000,
+    url: "https://www.youtube.com/watch?v=abc&t=4s",
+  });
+  controller.attachSpanListeners(
+    document.querySelector("#origin"),
+    () => 4000,
+    sharedContext
+  );
+  controller.attachSpanListeners(
+    document.querySelector("#translation"),
+    () => 4000,
+    sharedContext
+  );
+
+  apiTranslate
+    .mockResolvedValueOnce({ trText: "el taxi" })
+    .mockResolvedValueOnce({ trText: "cab" });
+
+  await open(document.querySelector("#origin span"));
+  expect(controller.tooltipEl.textContent).toContain("en → es");
+  expect(controller.tooltipEl.textContent).toContain("el taxi");
+
+  await open(document.querySelector("#translation span"));
+  expect(apiTranslate).toHaveBeenCalledTimes(2);
+  expect(apiTranslate).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      text: "taxi",
+      fromLang: "es",
+      toLang: "en",
+    })
+  );
+  expect(controller.tooltipEl.textContent).toContain("es → en");
+  expect(controller.tooltipEl.textContent).toContain("cab");
+});
+
+test("aborts in-flight translatePhrase fallback signal when closing or switching words", async () => {
+  let capturedSignal;
+  apiMicrosoftDict.mockResolvedValueOnce(null);
+  const translatePhrase = jest.fn((_word, _ctx, { signal } = {}) => {
+    capturedSignal = signal;
+    return new Promise((_resolve, reject) => {
+      signal?.addEventListener(
+        "abort",
+        () => reject(new DOMException("Aborted", "AbortError")),
+        { once: true }
+      );
+    });
+  });
+  const addWordHandler = jest.fn();
+  document.addEventListener("kiss-add-word", addWordHandler);
+
+  const { controller, words } = setup({ translatePhrase });
+  controller.lookupPhrase("give up", {
+    timestamp: 3000,
+    subtitleContext: {
+      text: "Never give up.",
+      translation: "永不放弃。",
+      start: 3000,
+    },
+  });
+  await flush();
+
+  expect(capturedSignal).toBeInstanceOf(AbortSignal);
+  expect(capturedSignal.aborted).toBe(false);
+
+  controller.hideWordTooltip();
+  await flush();
+  expect(capturedSignal.aborted).toBe(true);
+  expect(addWordHandler).not.toHaveBeenCalled();
+
+  // 切换到新词同样应中止上一个在途短语回退请求
+  let secondSignal;
+  apiMicrosoftDict.mockResolvedValueOnce(null).mockResolvedValueOnce(result);
+  translatePhrase.mockImplementationOnce((_word, _ctx, { signal } = {}) => {
+    secondSignal = signal;
+    return new Promise(() => {});
+  });
+  controller.lookupPhrase("look up", {
+    timestamp: 6000,
+    subtitleContext: {
+      text: "Look up here.",
+      translation: "看这里。",
+      start: 6000,
+    },
+  });
+  await flush();
+  expect(secondSignal.aborted).toBe(false);
+
+  await open(words[0]);
+  expect(secondSignal.aborted).toBe(true);
+  expect(controller.tooltipEl.textContent).toContain("hello");
+
+  document.removeEventListener("kiss-add-word", addWordHandler);
 });

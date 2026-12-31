@@ -280,6 +280,14 @@ test("displays saved examples and supports importing phrases", async () => {
   });
   expect(mergeWords).toHaveBeenCalledWith(["look up", "give up"]);
 
+  mergeWords.mockClear();
+  await act(async () => {
+    await mockImport(
+      '\uFEFF"give up"\r\n"look up","v. 查阅"\r\n  "take   off"  \r\ninvalid123\r\n'
+    );
+  });
+  expect(mergeWords).toHaveBeenCalledWith(["give up", "look up", "take off"]);
+
   act(() => root.unmount());
   container.remove();
 });

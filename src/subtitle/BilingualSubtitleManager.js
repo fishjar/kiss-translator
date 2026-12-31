@@ -3,6 +3,7 @@ import { truncateWords, throttle } from "../libs/utils.js";
 import { decodeHTMLEntities } from "../libs/html.js";
 import { parseMathInText } from "../libs/mathParse.js";
 import { apiTranslate } from "../apis/index.js";
+import { mergeAbortSignals } from "../libs/request.js";
 import { resolveApiPromptSettings } from "../config/prompt.js";
 import {
   availableApiForScene,
@@ -99,7 +100,8 @@ export class BilingualSubtitleManager {
           this.#setting.getTranslationConfig ||
           (() => buildHoverTranslationConfig(this.#setting)),
         getSubtitleContext: () => this.#getCurrentSubtitleContext(),
-        translatePhrase: (phrase) => this.translatePhrase(phrase),
+        translatePhrase: (phrase, subtitleContext, options) =>
+          this.translatePhrase(phrase, subtitleContext, options),
         autoFavWord: this.#setting.autoFavWord === true,
         ...(typeof this.#setting.i18n === "function"
           ? { i18n: this.#setting.i18n }
@@ -1081,9 +1083,9 @@ export class BilingualSubtitleManager {
   }
 
   // 翻译短语（当在线词典无释义时的回退方案）
-  async translatePhrase(phrase) {
+  async translatePhrase(phrase, _subtitleContext = null, { signal } = {}) {
     const text = String(phrase || "").trim();
-    if (!text) return "";
+    if (!text || signal?.aborted) return "";
     try {
       const hoverConfig = this.#setting.getTranslationConfig?.();
       const apiSetting =
@@ -1104,7 +1106,8 @@ export class BilingualSubtitleManager {
         apiSetting,
         docInfo: this.#setting.docInfo,
         translateVariants,
-        signal: this.#abortController?.signal,
+        // 合并管理器生命周期与单次查词取消信号，确保销毁或切换查词时都能中止在途请求
+        signal: mergeAbortSignals([this.#abortController?.signal, signal]),
       });
       return decodeHTMLEntities(response?.trText || "").trim();
     } catch {

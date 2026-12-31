@@ -2719,8 +2719,12 @@ export class YouTubeCaptionProvider {
       autoFavWord: this.#setting.autoFavWord === true,
       hoverLookupCloseDelay: this.#setting.hoverLookupCloseDelay,
       getTranslationConfig: () => this.#getHoverTranslationConfig(),
-      translatePhrase: (phrase) =>
-        this.#managerInstance?.translatePhrase?.(phrase) || "",
+      translatePhrase: (phrase, subtitleContext, options) =>
+        this.#managerInstance?.translatePhrase?.(
+          phrase,
+          subtitleContext,
+          options
+        ) || "",
       getSummaryConfig: () => ({
         summaryApiSlug: this.#setting.summaryApiSlug,
         summaryPromptSlug: this.#setting.summaryPromptSlug,

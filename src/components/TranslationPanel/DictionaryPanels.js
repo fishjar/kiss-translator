@@ -9,7 +9,12 @@ import {
 } from "../../config";
 import { resolveAiDictApiSetting } from "../../libs/aiDictionary";
 import { useI18n } from "../../hooks/I18n";
-import { isSingleChineseChar, isValidWord } from "../../libs/utils";
+import {
+  isSingleChineseChar,
+  isValidWord,
+  isValidWordOrPhrase,
+  normalizePhrase,
+} from "../../libs/utils";
 import AiDictCont from "../../views/Selection/AiDictCont";
 import DictCont from "../../views/Selection/DictCont";
 import SugCont from "../../views/Selection/SugCont";
@@ -29,7 +34,7 @@ export { resolveAiDictApiSetting } from "../../libs/aiDictionary";
  * @param {Array<Object>} [input.prompts]
  * @param {string} [input.aiDictApiSlug]
  * @param {string} [input.aiDictPromptSlug]
- * @returns {{isWord: boolean, defaultDictAvailable: boolean, aiDictAvailable: boolean, aiDictApiSetting: Object|null}}
+ * @returns {{isWord: boolean, isWordOrPhrase: boolean, normalizedText: string, defaultDictAvailable: boolean, aiDictAvailable: boolean, aiDictApiSetting: Object|null}}
  */
 export function getDictionaryAvailability({
   text,
@@ -43,7 +48,9 @@ export function getDictionaryAvailability({
   // so a number like 42 would otherwise reach the API as the word "42", and a
   // truthy non-string would enable the AI dictionary with no real query text.
   const hasText = typeof text === "string" && Boolean(text.trim());
+  const normalizedText = hasText ? normalizePhrase(text) : "";
   const isWord = hasText && isValidWord(text);
+  const isWordOrPhrase = hasText && isValidWordOrPhrase(normalizedText);
   const aiDictApiSetting = resolveAiDictApiSetting({
     transApis,
     prompts,
@@ -52,10 +59,13 @@ export function getDictionaryAvailability({
   });
   return {
     isWord,
-    // Use Bing/Youdao for English words and Zdic for single Chinese characters.
+    isWordOrPhrase,
+    normalizedText,
+    // Use Bing/Youdao for English words or phrases and Zdic for single Chinese characters.
     defaultDictAvailable:
       hasText &&
-      ((isWord && OPT_DICT_MAP.has(enDict)) || isSingleChineseChar(text)),
+      ((isWordOrPhrase && OPT_DICT_MAP.has(enDict)) ||
+        isSingleChineseChar(text)),
     aiDictApiSetting,
     aiDictAvailable: Boolean(hasText && aiDictApiSetting),
   };
@@ -94,19 +104,25 @@ export default function DictionaryPanels({
   const aiDictionaryPanelId = `${dictionaryTabsId}-ai-panel`;
   const [dictTab, setDictTab] = useState("default");
   const hasUserChangedDictTabRef = useRef(false);
-  const { isWord, defaultDictAvailable, aiDictAvailable, aiDictApiSetting } =
-    useMemo(
-      () =>
-        getDictionaryAvailability({
-          text,
-          enDict,
-          transApis,
-          prompts,
-          aiDictApiSlug,
-          aiDictPromptSlug,
-        }),
-      [text, enDict, transApis, prompts, aiDictApiSlug, aiDictPromptSlug]
-    );
+  const {
+    isWord,
+    isWordOrPhrase,
+    normalizedText,
+    defaultDictAvailable,
+    aiDictAvailable,
+    aiDictApiSetting,
+  } = useMemo(
+    () =>
+      getDictionaryAvailability({
+        text,
+        enDict,
+        transApis,
+        prompts,
+        aiDictApiSlug,
+        aiDictPromptSlug,
+      }),
+    [text, enDict, transApis, prompts, aiDictApiSlug, aiDictPromptSlug]
+  );
 
   useEffect(() => {
     if (hasUserChangedDictTabRef.current) {
@@ -128,9 +144,9 @@ export default function DictionaryPanels({
   // fallback branch, so both renderers keep identical conditions and props.
   const defaultDictionary = (
     <>
-      {isWord && OPT_DICT_MAP.has(enDict) && (
+      {isWordOrPhrase && OPT_DICT_MAP.has(enDict) && (
         <DictCont
-          text={text}
+          text={normalizedText}
           enDict={enDict}
           source={source}
           toLang={toLang}
@@ -222,17 +238,22 @@ export default function DictionaryPanels({
                 >
                   <AiDictCont
                     ttsApiSlug={ttsApiSlug}
-                    text={text}
+                    // 对合法单词或短语传入规范化文本，避免含多余空白的输入以非规范化键写入生词本
+                    text={isWordOrPhrase ? normalizedText : text}
                     fromLang={fromLang}
                     speechLang={fromLang === "auto" ? detectedLang : fromLang}
                     toLang={toLang}
                     apiSetting={aiDictApiSetting}
                     requestRevision={requestRevision}
                     source={source}
-                    canFavorite={isWord}
+                    canFavorite={isWordOrPhrase}
                     context={
                       // Pass context only when it contains the current text, so manual input cannot reuse stale selection context.
-                      context && context.includes(text) ? context : ""
+                      context &&
+                      (context.includes(text) ||
+                        (normalizedText && context.includes(normalizedText)))
+                        ? context
+                        : ""
                     }
                   />
                 </Box>

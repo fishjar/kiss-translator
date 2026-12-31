@@ -11,6 +11,7 @@ import {
   buildSubtitleSource,
   extractSubtitlePhrase,
   mergeVocabularyExamples,
+  SUBTITLE_WORD_CHAR,
 } from "./vocabularyUtils.js";
 
 function escapeHtml(text) {
@@ -169,10 +170,8 @@ export const addWordHoverStyles = () => {
  * @param {string} text - 原文字幕字符串
  * @returns {string} 替换为带 span 标签的 HTML 字符串
  */
-const WORD_CHAR =
-  "(?![\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}])\\p{L}\\p{M}*";
 const WORD_SPAN_RE = new RegExp(
-  `((?:${WORD_CHAR})+(?:['’](?:${WORD_CHAR})+)*)`,
+  `((?:${SUBTITLE_WORD_CHAR})+(?:['’](?:${SUBTITLE_WORD_CHAR})+)*)`,
   "gu"
 );
 
@@ -212,6 +211,7 @@ export class WordTooltipController {
     this.closeTimeout = null;
     this.activeWordEl = null;
     this.currentWord = null;
+    this.currentContextKey = null;
     this.lookupAbortController = null;
     this.inTooltip = false;
     this.isSelectingPhrase = false;
@@ -357,6 +357,24 @@ export class WordTooltipController {
     });
   }
 
+  /**
+   * 构造当前查词对应的字幕上下文键，用于判断是否可复用已打开气泡。
+   * 无字幕上下文时仅使用 lineRole，不纳入实时递增的播放时间戳，避免同一单词重复触发查词。
+   */
+  #buildContextKey(subtitleContext, lineRole) {
+    const role = lineRole || "";
+    if (!subtitleContext || typeof subtitleContext !== "object") {
+      return role;
+    }
+    return JSON.stringify([
+      role,
+      subtitleContext.start ?? null,
+      subtitleContext.text || "",
+      subtitleContext.translation || "",
+      subtitleContext.url || "",
+    ]);
+  }
+
   #handleWordHover(event, getTimestamp, getSubtitleContext) {
     if (this.isSelectingPhrase || (event.buttons && event.buttons & 1)) {
       return;
@@ -366,8 +384,19 @@ export class WordTooltipController {
     this.activeWordEl?.classList.remove("kiss-word-hover");
     target.classList.add("kiss-word-hover");
     this.activeWordEl = target;
-    if (this.isOpen && this.currentWord === target.dataset.word) return;
-    const lineRole = target.closest?.("[data-kiss-line]")?.dataset.kissLine;
+    const lineRole =
+      target.closest?.("[data-kiss-line]")?.dataset.kissLine || null;
+    const hoverContextKey = this.#buildContextKey(
+      getSubtitleContext?.() ?? null,
+      lineRole
+    );
+    if (
+      this.isOpen &&
+      this.currentWord === target.dataset.word &&
+      this.currentContextKey === hoverContextKey
+    ) {
+      return;
+    }
     this.openTimeout = setTimeout(() => {
       this.openTimeout = null;
       const subtitleContext = getSubtitleContext?.() ?? null;
@@ -399,12 +428,19 @@ export class WordTooltipController {
       );
   }
 
-  async #resolveFallbackPhraseDefinition(word, subtitleContext) {
-    if (typeof this.translatePhrase !== "function") return "";
+  async #resolveFallbackPhraseDefinition(word, subtitleContext, signal) {
+    if (typeof this.translatePhrase !== "function" || signal?.aborted) {
+      return "";
+    }
     try {
-      const translated = await this.translatePhrase(word, subtitleContext);
+      const translated = await this.translatePhrase(word, subtitleContext, {
+        signal,
+      });
+      if (signal?.aborted) return "";
       return typeof translated === "string" ? translated.trim() : "";
     } catch (err) {
+      // 查词气泡关闭或切换新词触发的主动中止属于正常流程，静默返回不打告警日志
+      if (signal?.aborted || err?.name === "AbortError") return "";
       logger
         .child("subtitle")
         .warn("Phrase translation fallback failed:", word, err);
@@ -430,6 +466,7 @@ export class WordTooltipController {
     this.tooltipEl?.remove();
     this.inTooltip = false;
     this.currentWord = word;
+    this.currentContextKey = this.#buildContextKey(subtitleContext, lineRole);
     this.tooltipEl = document.createElement("div");
     const tooltip = this.tooltipEl;
     const current = () =>
@@ -595,9 +632,10 @@ export class WordTooltipController {
       if (!definition && isPhrase) {
         definition = await this.#resolveFallbackPhraseDefinition(
           word,
-          subtitleContext
+          subtitleContext,
+          lookupController.signal
         );
-        if (!current()) return;
+        if (!current() || lookupController.signal.aborted) return;
       }
 
       const examples = mergeVocabularyExamples(
@@ -641,9 +679,13 @@ export class WordTooltipController {
       // 非中文目标语言下已直接走 apiTranslate（且译文行可能反转语言方向），失败时不应再回退到固定方向的 translatePhrase，避免方向反转或发出无法取消的重复请求。
       const fallbackDefinition =
         isPhrase && !hasNonChineseTarget
-          ? await this.#resolveFallbackPhraseDefinition(word, subtitleContext)
+          ? await this.#resolveFallbackPhraseDefinition(
+              word,
+              subtitleContext,
+              lookupController.signal
+            )
           : "";
-      if (!current()) return;
+      if (!current() || lookupController.signal.aborted) return;
 
       const examples = subtitleExample ? [subtitleExample] : [];
       const wordData = {
@@ -797,6 +839,7 @@ export class WordTooltipController {
     this.tooltipEl?.remove();
     this.tooltipEl = null;
     this.currentWord = null;
+    this.currentContextKey = null;
     this.inTooltip = false;
     if (wasOpen && !this.destroyed) this.onClose({ relatedTarget });
   }

@@ -1351,4 +1351,25 @@ describe("lookup panel playback ownership", () => {
     );
     document.removeEventListener("kiss-add-word", addWordHandler);
   });
+
+  test("forwards and merges caller AbortSignal in translatePhrase", async () => {
+    setup();
+    let capturedSignal;
+    apiTranslate.mockImplementationOnce(({ signal }) => {
+      capturedSignal = signal;
+      return Promise.resolve({ trText: "放弃" });
+    });
+
+    const callerController = new AbortController();
+    const translated = await manager.translatePhrase("give up", null, {
+      signal: callerController.signal,
+    });
+
+    expect(translated).toBe("放弃");
+    expect(capturedSignal).toBeInstanceOf(AbortSignal);
+    expect(capturedSignal.aborted).toBe(false);
+
+    callerController.abort();
+    expect(capturedSignal.aborted).toBe(true);
+  });
 });
