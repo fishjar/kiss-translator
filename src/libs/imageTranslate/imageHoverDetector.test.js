@@ -146,6 +146,143 @@ describe("page image hover", () => {
       expect(image.style.getPropertyPriority("opacity")).toBe("important");
     });
 
+    test("tracks CSS-only movement while visible and stops on restore", async () => {
+      const css = document.createElement("style");
+      css.textContent = ".slide img { transform: translateX(80px) scale(1.2) }";
+      document.head.appendChild(css);
+      const original = window.IntersectionObserver;
+      let notify, paint;
+      const disconnect = jest.fn();
+      window.IntersectionObserver = class {
+        constructor(callback) {
+          notify = (isIntersecting) => callback([{ isIntersecting }]);
+        }
+        observe() {}
+        disconnect = disconnect;
+      };
+      const request = jest
+        .spyOn(window, "requestAnimationFrame")
+        .mockImplementation((callback) => {
+          paint = callback;
+          return 123;
+        });
+      const cancel = jest.spyOn(window, "cancelAnimationFrame");
+      try {
+        await click();
+        // 仅修改祖先选择器，不触发 img 属性变化、尺寸变化或滚动。
+        document.body.classList.add("slide");
+        paint();
+        expect(layer().style.transform).toBe("translateX(80px) scale(1.2)");
+        const write = jest.spyOn(layer().style, "setProperty");
+        paint();
+        expect(write).not.toHaveBeenCalled();
+        write.mockRestore();
+        notify(false);
+        expect(cancel).toHaveBeenCalledWith(123);
+        request.mockClear();
+        notify(true);
+        expect(request).toHaveBeenCalledTimes(1);
+        document.body.classList.remove("slide");
+        paint();
+        expect(layer().style.transform).toBe("");
+        await click();
+        expect(disconnect).toHaveBeenCalledTimes(1);
+        expect(cancel).toHaveBeenCalledTimes(2);
+        request.mockClear();
+        notify(true);
+        expect(request).not.toHaveBeenCalled();
+      } finally {
+        request.mockRestore();
+        cancel.mockRestore();
+        if (original) window.IntersectionObserver = original;
+        else delete window.IntersectionObserver;
+        document.body.classList.remove("slide");
+        css.remove();
+      }
+    });
+
+    test.each(["td", "th"])(
+      "aligns a translated image in a static %s with a different offset parent",
+      async (tag) => {
+        const table = document.createElement("table");
+        const cell = document.createElement(tag);
+        document.body.appendChild(table);
+        table.insertRow().appendChild(cell);
+        cell.appendChild(image);
+        // jsdom 没有排版引擎。模拟静态表格的两级偏移和边框，外层缩放 50%。
+        const layout = (element, parent, x, y, border) => {
+          Object.defineProperties(element, {
+            offsetParent: { value: parent },
+            offsetLeft: { value: x },
+            offsetTop: { value: y },
+            clientLeft: { value: border },
+            clientTop: { value: border },
+          });
+        };
+        layout(image, cell, 18, 12, 0);
+        layout(cell, table, 89, 8, 4);
+        layout(table, null, 183, 49, 7);
+        image.style.transform = "translateX(80px)";
+        image.getBoundingClientRect = () => ({
+          left: (301 + 80) / 2,
+          top: 80 / 2,
+          width: 200,
+          height: 150,
+        });
+        const rect = jest
+          .spyOn(HTMLSpanElement.prototype, "getBoundingClientRect")
+          .mockImplementation(function () {
+            return {
+              left: (parseFloat(this.style.left) + 80) / 2,
+              top: parseFloat(this.style.top) / 2,
+            };
+          });
+        try {
+          await click();
+          expect(layer().style.left).toBe("301px");
+          expect(layer().style.top).toBe("80px");
+          expect(layer().style.transform).toBe("translateX(80px)");
+          await click();
+          expect(image.style.opacity).toBe("");
+        } finally {
+          rect.mockRestore();
+          table.remove();
+        }
+      }
+    );
+
+    test("observes a direct shadow child without passing null and preserves a single border", async () => {
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = host.attachShadow({ mode: "open" });
+      root.appendChild(image);
+      // jsdom 不会从 border-left 反推四边的计算值。
+      image.style.borderWidth = "0px 0px 0px 12px";
+      image.style.borderStyle = "none none none solid";
+      image.style.borderColor = "transparent transparent transparent red";
+      const original = window.ResizeObserver;
+      const observe = jest.fn();
+      window.ResizeObserver = class {
+        observe = observe;
+        disconnect() {}
+      };
+      try {
+        await click();
+        const preview = root.querySelector(".kt-inline-image");
+        expect(observe).toHaveBeenCalledWith(image);
+        expect(observe).not.toHaveBeenCalledWith(null);
+        expect(preview.style.borderLeftWidth).toBe("12px");
+        expect(preview.style.borderLeftStyle).toBe("solid");
+        expect(preview.style.borderLeftColor).toBe("red");
+        await click();
+        expect(image.style.opacity).toBe("");
+      } finally {
+        if (original) window.ResizeObserver = original;
+        else delete window.ResizeObserver;
+        host.remove();
+      }
+    });
+
     test("clears the hidden state if a site removes the overlay", async () => {
       await click();
       await act(async () => layer().remove());

@@ -10,6 +10,34 @@ import { automaticLayoutRegions, imageDrawingRows } from "./layoutSelection";
 import { canvasLayer } from "./canvasLayer";
 import { renderTranslatedCanvas } from "./synthesize";
 
+// 静态 td/th/table 会成为图片的 offsetParent，却不是绝对定位覆层的包含块。
+// 先在布局坐标中累加到共同的定位祖先，避免把外层缩放或图片自身的变换算两次。
+function alignLayer(image, layer, set) {
+  let left = image.offsetLeft;
+  let top = image.offsetTop;
+  const container = layer.offsetParent;
+  const parent = image.offsetParent;
+  for (
+    let node = parent;
+    node && node !== container;
+    node = node.offsetParent
+  ) {
+    left += node.offsetLeft + node.clientLeft;
+    top += node.offsetTop + node.clientTop;
+  }
+  set("left", left + "px");
+  set("top", top + "px");
+  if (parent !== container) {
+    // offset* 是整数，折叠边框在不同浏览器中的取整也不同。两边已应用
+    // 相同的变换，此时只用实际矩形的差值校准剩余偏移。
+    const source = image.getBoundingClientRect();
+    const target = layer.getBoundingClientRect();
+    set("left", left + (source.left - target.left) + "px");
+    set("top", top + (source.top - target.top) + "px");
+  }
+  return container;
+}
+
 // 直接把合成画布放在同一个定位上下文中。原图仍负责布局、响应式选源和
 // 点击/悬停，绘制不依赖 Gecko 不支持的 img content 替换，也不加载 blob: URL。
 function displayImage(image, canvas) {
@@ -18,15 +46,28 @@ function displayImage(image, canvas) {
   const originalOpacity = getComputedStyle(image).opacity;
   const layer = canvasLayer(canvas);
   layer.className = "kt-inline-image notranslate";
-  const set = (key, value) => layer.style.setProperty(key, value, "important");
+  const set = (key, value) => {
+    if (layer.style.getPropertyValue(key) !== value)
+      layer.style.setProperty(key, value, "important");
+  };
   set("overflow", "hidden");
   set("opacity", Number(originalOpacity) === 0 ? "1" : originalOpacity);
+  const syncTransform = (style) => {
+    for (const key of [
+      "transform",
+      "transform-origin",
+      "transform-box",
+      "translate",
+      "rotate",
+      "scale",
+    ])
+      set(key, style.getPropertyValue(key));
+  };
+  let container;
   const place = () => {
     const style = getComputedStyle(image);
     set("display", image.getClientRects().length ? "block" : "none");
     set("position", style.position === "fixed" ? "fixed" : "absolute");
-    set("left", image.offsetLeft + "px");
-    set("top", image.offsetTop + "px");
     // 复用图框、裁切和变换，避免 cover、圆角或缩放时错位。
     for (const key of [
       "width",
@@ -35,22 +76,53 @@ function displayImage(image, canvas) {
       "object-fit",
       "object-position",
       "padding",
-      "border",
+      "border-width",
+      "border-style",
+      "border-color",
       "border-radius",
       "box-shadow",
       "background-color",
       "clip-path",
       "filter",
-      "transform",
-      "transform-origin",
       "z-index",
       "visibility",
     ])
       set(key, style.getPropertyValue(key));
+    syncTransform(style);
+    container = alignLayer(image, layer, set);
   };
+  // :hover、祖先选择器和动画可以只改变变换矩阵，既不改 img 属性也不触发
+  // ResizeObserver。只在图片可见期间逐帧同步，静止时不写样式。
+  let frame = null;
+  const follow = () => {
+    if (!image.isConnected || layer.parentNode !== image.parentNode) {
+      frame = null;
+      return;
+    }
+    if (layer.offsetParent !== container) place();
+    else syncTransform(getComputedStyle(image));
+    frame = requestAnimationFrame(follow);
+  };
+  const track = (visible) => {
+    // disconnect 后已经排队的可见性回调不能重启已恢复的译图。
+    if (visible && frame === null && layer.isConnected)
+      frame = requestAnimationFrame(follow);
+    if (!visible && frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+  };
+  const visibility =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((entries) =>
+          track(entries[entries.length - 1].isIntersecting)
+        )
+      : null;
   const observer =
     typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
   const restore = () => {
+    visibility?.disconnect();
+    track(false);
     observer?.disconnect();
     layer.remove();
     canvas.width = canvas.height = 0;
@@ -65,7 +137,9 @@ function displayImage(image, canvas) {
     image.after(layer);
     place();
     observer?.observe(image);
-    observer?.observe(image.parentElement);
+    if (image.parentElement) observer?.observe(image.parentElement);
+    visibility?.observe(image);
+    track(true);
     image.style.setProperty("opacity", "0", "important");
     return { layer, place, restore };
   } catch (error) {
