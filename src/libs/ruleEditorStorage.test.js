@@ -99,10 +99,15 @@ test("creates a site override preserving the broader personal rule settings", as
   expect(result.effective.selector).toBe(".new");
   expect(result.effective.apiSlug).toBe("custom");
   expect(rules[1]).toEqual(seed);
-  expect(rules[0].pattern).toBe("news.example.com");
+  expect(rules[0].pattern).toBe("://news.example.com/");
 });
 
-test.each(["news.example.com", "*.example.com", "hostname:news.example.com"])(
+test.each([
+  "://news.example.com/",
+  "news.example.com",
+  "*.example.com",
+  "hostname:news.example.com",
+])(
   "loads existing personal pattern %s and updates it without creating a duplicate",
   async (pattern) => {
     rules = checkRules([
@@ -273,7 +278,7 @@ test("renames a saved domain rule in place, retains other fields and continues e
     expected: updated.site,
     patch: { pattern: created.site.pattern },
   });
-  expect(undone.site.pattern).toBe("news.example.com");
+  expect(undone.site.pattern).toBe("://news.example.com/");
   expect(undone.pageEffective).toBeNull();
   expect((await matchRule(href, {})).selector).toBe(".next");
 });

@@ -1452,7 +1452,7 @@ describe("PopupCont capability parity", () => {
           view.container.querySelector(".kt-popup-save-button").click()
         );
         expect(saveRule.mock.calls[0][0].pattern).toBe(
-          isContent ? window.location.hostname : "example.com"
+          isContent ? `://${window.location.hostname}/` : "://example.com/"
         );
         for (const name of ["tranboxSetting", "mouseHoverSetting", "inputRule"])
           expect(saveRule.mock.calls[0][0]).not.toHaveProperty(name);
@@ -2047,7 +2047,10 @@ describe("PopupCont capability parity", () => {
           : "example.com";
         expect(persist).toHaveBeenCalledWith(
           ...(extensionContent ? [MSG_SAVE_RULE] : []),
-          expect.objectContaining({ pattern: domain, transOpen: "true" })
+          expect.objectContaining({
+            pattern: `://${domain}/`,
+            transOpen: "true",
+          })
         );
         expect(action.disabled).toBe(true);
         await act(async () => completeSave({ changed: true }));
@@ -2083,18 +2086,67 @@ describe("PopupCont capability parity", () => {
     }
   );
 
-  test("recognizes an existing rule for the initially selected site", async () => {
-    getRulesWithDefault.mockResolvedValue([
+  test("recognizes a stored site rule for the initially selected site without treating broader legacy rules as saved", async () => {
+    getRulesWithDefault.mockResolvedValueOnce([
       { pattern: "*" },
-      { pattern: "example.com", apiSlug: "google" },
+      { pattern: "://example.com/", apiSlug: "google" },
     ]);
-    const view = renderPopupCont();
+    const savedView = renderPopupCont();
     try {
       await flushEffects();
-      const action = view.container.querySelector(".kt-popup-save-button");
+      const action = savedView.container.querySelector(".kt-popup-save-button");
       expect(action.getAttribute("data-dirty-count")).toBe("0");
       expect(action.textContent).toContain("popup_saved");
       expect(saveRule).not.toHaveBeenCalled();
+    } finally {
+      savedView.cleanup();
+    }
+
+    getRulesWithDefault.mockResolvedValueOnce([
+      { pattern: "*" },
+      { pattern: "example.com", apiSlug: "google" },
+    ]);
+    const legacyView = renderPopupCont();
+    try {
+      await flushEffects();
+      const action = legacyView.container.querySelector(
+        ".kt-popup-save-button"
+      );
+      expect(action.textContent).toContain("popup_save_site");
+      expect(action.disabled).toBe(false);
+    } finally {
+      legacyView.cleanup();
+    }
+  });
+
+  test("only persists popup-managed fields when saving a site rule", async () => {
+    const view = renderPopupCont({
+      rule: {
+        transOpen: "true",
+        apiSlug: "google",
+        fromLang: "auto",
+        toLang: "zh-CN",
+        selector: ".markdown-body",
+        keepSelector: "code",
+        injectCss: "body { color: red; }",
+      },
+    });
+    try {
+      await flushEffects();
+      await act(async () =>
+        view.container.querySelector(".kt-popup-save-button").click()
+      );
+      expect(saveRule).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pattern: "://example.com/",
+          transOpen: "true",
+          apiSlug: "google",
+          toLang: "zh-CN",
+        })
+      );
+      for (const name of ["selector", "keepSelector", "injectCss"]) {
+        expect(saveRule.mock.calls[0][0]).not.toHaveProperty(name);
+      }
     } finally {
       view.cleanup();
     }
@@ -2568,12 +2620,38 @@ describe("PopupCont capability parity", () => {
           action === "save"
             ? saveRule.mock.calls[0][0].pattern
             : mockUpdateSetting.mock.calls[0][0]({ blacklist: "" }).blacklist;
-        expect(pattern).toBe("*.example.com");
+        expect(pattern).toBe(
+          action === "save" ? "://*.example.com/" : "*.example.com"
+        );
       } finally {
         view.cleanup();
       }
     }
   );
+
+  test.each([
+    ["http://localhost:3000/page", "localhost:3000", "://localhost:3000/"],
+    ["http://localhost:3000/page", "localhost:*", "://localhost:*/"],
+    [
+      "file:///C:/docs/my%20notes.html",
+      "/C:/docs/my%20notes.html",
+      "/C:/docs/my%20notes.html",
+    ],
+  ])("saves the selected scope from %s (%s)", async (url, scope, pattern) => {
+    const view = renderPopupCont({ targetTab: { id: 42, url } });
+    try {
+      await flushEffects();
+      await selectScope(view.container, scope);
+      await act(async () =>
+        view.container.querySelector(".kt-popup-save-button").click()
+      );
+      expect(saveRule).toHaveBeenCalledWith(
+        expect.objectContaining({ pattern })
+      );
+    } finally {
+      view.cleanup();
+    }
+  });
 
   test("keeps child-frame translation controls without top-frame tools", async () => {
     const view = renderPopupCont({

@@ -82,9 +82,25 @@ describe("official rule URL boundaries", () => {
     ["https://go.dev/doc/install", "://go.dev/doc/", true],
     ["https://go.dev/tour/", "://go.dev/doc/", false],
     ["https://example.org/go.dev/doc/install", "://go.dev/doc/", false],
+    ["https://github.com:8443/project", "://github.com/", true],
+    ["https://example.org/path/https://github.com/", "://github.com/", false],
+    ["https://example.org/?next=https://github.com/", "://github.com/", false],
+    ["https://github.com@example.org/", "://github.com/", false],
+    ["ftp://github.com/", "://github.com/", false],
     ["https://team.notion.site/page", "://*.notion.site/", true],
     ["https://notion.site/page", "://*.notion.site/", false],
     ["https://team.notion.site.example.org/", "://*.notion.site/", false],
+    [
+      "https://example.org/?next=https://team.notion.site/",
+      "://*.notion.site/",
+      false,
+    ],
+    ["http://localhost:3000/page", "://localhost:3000/", true],
+    ["http://localhost:3001/page", "://localhost:3000/", false],
+    ["http://localhost/page", "://localhost:80/", true],
+    ["http://localhost:3001/page", "://localhost:*/", true],
+    ["http://localhost/page", "://localhost:*/", false],
+    ["http://[::1]:3000/page", "://[::1]:3000/", true],
     ["https://bugs.example.org/show_bug.cgi?id=1", "/show_bug.cgi", true],
   ])("matches %s against %s: %s", (href, pattern, expected) => {
     expect(matchesRulePattern(href, pattern)).toBe(expected);
@@ -359,6 +375,52 @@ describe("rules enabled state", () => {
     });
     expect(result[1]).toBe(other);
     expect(latest).toEqual([other, existing, GLOBLA_RULE]);
+  });
+
+  test("saves a site rule ahead of broader legacy rules and updates it by exact pattern", async () => {
+    const pattern = "://github.com/";
+    const legacy = { pattern: "github.com", transOpen: "false" };
+    const wildcard = { pattern: "*.com", transOpen: "false" };
+    const href = "https://github.com/project";
+    getRulesWithDefault.mockResolvedValue([wildcard, legacy, GLOBLA_RULE]);
+
+    await saveRule({ pattern, transOpen: "true" });
+    const firstSave = (await saveEdit.mock.results[0].value).value;
+    expect(firstSave[0]).toMatchObject({ pattern, transOpen: "true" });
+    expect(firstSave.slice(1)).toEqual([wildcard, legacy, GLOBLA_RULE]);
+    expect(
+      deriveRuleContext(href, { personalRules: firstSave }).site.pattern
+    ).toBe(pattern);
+
+    getRulesWithDefault.mockResolvedValue([
+      wildcard,
+      { ...firstSave[0], selector: "article" },
+      legacy,
+      GLOBLA_RULE,
+    ]);
+    await saveRule({ pattern, toLang: "zh-CN" });
+    const secondSave = (await saveEdit.mock.results[1].value).value;
+    expect(secondSave[0]).toMatchObject({ pattern, selector: "article" });
+    expect(secondSave.slice(1)).toEqual([wildcard, legacy, GLOBLA_RULE]);
+  });
+
+  test("preserves subscription selectors when a popup saves a new site rule", async () => {
+    const pattern = "://github.com/";
+    const href = "https://github.com/project";
+    const subRules = [
+      { pattern: "://github.com/", selector: ".markdown-body" },
+    ];
+    getRulesWithDefault.mockResolvedValue([GLOBLA_RULE]);
+
+    await saveRule({ pattern, toLang: "zh-CN" });
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules[0].selector).toBe("");
+    expect(
+      deriveRuleContext(href, { personalRules: savedRules, subRules }).effective
+    ).toMatchObject({
+      selector: ".markdown-body",
+      toLang: "zh-CN",
+    });
   });
 
   test.each([

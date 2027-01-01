@@ -180,6 +180,7 @@ YouTube 字幕模块横跨页面上下文与扩展隔离环境，支持原生字
 - **网页翻译与规则引擎**：
   - `src/libs/translatorManager.js` / `translator.js` / `domManager.js`：负责 DOM 扫描、批量聚合队列（`batchQueue.js`）、视口交叉观察与富文本/Shadow DOM 渲染。
   - `src/libs/rules.js` & `src/libs/subRules.js`：实现三层规则覆盖优先级 **个人规则 > 订阅规则 > 全局规则**。
+  - 弹窗「保存到本站」与规则编辑器新建规则均将 HTTP(S) 站点保存为 `://example.com/` 或 `://*.example.com/`。这类只指定主机的规则按网址的主机名和端口匹配，也可用 `://localhost:3000/` 限定端口。
   - `src/libs/ruleEditor*.js`：可视化元素选择器，所有编辑在草稿态完成，保存后才落盘并触发同步。
 - **存储协调与多端同步**：
   - `src/libs/storage.js` / `storageCoordination.js` / `storageSyncController.js`：统一封装扩展存储与状态一致性协调。

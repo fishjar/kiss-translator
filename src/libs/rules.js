@@ -74,12 +74,31 @@ export function mergeSelectors(defaultStr, userStr) {
   return [...finalSet].join(", ");
 }
 
-/**
- * 在给定的规则列表中，依据当前的 URL 匹配适合的规则
- * @param {Array<Object>} rules 待遍历的规则数组
- * @param {string} href 当前页面的完整 URL (如 location.href)
- * @returns {Object|undefined} 匹配到的首条规则，未匹配返回 undefined
- */
+const SITE_RULE_PATTERN =
+  /^:\/\/(\[[\da-f:.]+\]|[^/:?#@\\\s]+)(?::(\d+|\*))?\/$/i;
+
+const matchesSingleRulePattern = (href, pattern) => {
+  const site = pattern.match(SITE_RULE_PATTERN);
+  if (!site) return isMatch(href, pattern);
+
+  try {
+    const url = new URL(href);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+
+    const [, host, port] = site;
+    // 只对主机名应用通配符，避免从路径、查询参数或用户信息中匹配站点。
+    if (!isMatch(`://${url.hostname}/`, `://${host.toLowerCase()}/`)) {
+      return false;
+    }
+    if (port === "*") return Boolean(url.port);
+    const effectivePort =
+      url.port || (url.protocol === "https:" ? "443" : "80");
+    return !port || port === effectivePort;
+  } catch {
+    return false;
+  }
+};
+
 export const matchesRulePattern = (href, pattern) => {
   if (pattern.startsWith("hostname:")) {
     try {
@@ -92,7 +111,9 @@ export const matchesRulePattern = (href, pattern) => {
       return false;
     }
   }
-  return pattern.split(/\n|,/).some((p) => isMatch(href, p.trim()));
+  return pattern
+    .split(/\n|,/)
+    .some((p) => matchesSingleRulePattern(href, p.trim()));
 };
 
 export const hostnamePattern = (href) => {
@@ -103,6 +124,12 @@ export const hostnamePattern = (href) => {
   return `hostname:${url.hostname}`;
 };
 
+/**
+ * 在给定的规则列表中，依据当前的 URL 匹配适合的规则
+ * @param {Array<Object>} rules 待遍历的规则数组
+ * @param {string} href 当前页面的完整 URL (如 location.href)
+ * @returns {Object|undefined} 匹配到的首条规则，未匹配返回 undefined
+ */
 export const findMatchingRule = (rules, href) => {
   return rules.find(
     (r) =>
@@ -317,13 +344,17 @@ export const matchRule = async (href, setting) =>
 
 /** Apply a popup edit without mutating either the request or stored rules. */
 const applySavedRule = (rules, curRule) => {
+  // 新格式以完整范围为键，保存时不会覆盖范围更宽的旧规则。
+  const isSiteRule = SITE_RULE_PATTERN.test(curRule.pattern);
   const index = rules.findIndex(
     (item) =>
       item.pattern !== GLOBAL_KEY &&
       (item.pattern === curRule.pattern ||
-        (item.pattern.startsWith("hostname:")
-          ? matchesRulePattern(`https://${curRule.pattern}`, item.pattern)
-          : isMatch(curRule.pattern, item.pattern)))
+        (!isSiteRule &&
+          !SITE_RULE_PATTERN.test(item.pattern) &&
+          (item.pattern.startsWith("hostname:")
+            ? matchesRulePattern(`https://${curRule.pattern}`, item.pattern)
+            : isMatch(curRule.pattern, item.pattern))))
   );
 
   const remaining = rules.filter((_, ruleIndex) => ruleIndex !== index);

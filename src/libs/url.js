@@ -169,3 +169,19 @@ export const getDomainOptions = (href) => {
     return [];
   }
 };
+
+/**
+ * 将弹窗或规则编辑器中的站点范围转换为规则存储格式。
+ * HTTP(S) 站点统一保存为 `://host[:port]/`，本地文件等非 HTTP(S) 范围保持原样。
+ * @param {string} href - 当前页面完整 URL
+ * @param {string} scope - 选中的范围项（来自 getDomainOptions）
+ * @returns {string}
+ */
+export const toSiteRulePattern = (href, scope) => {
+  if (!scope || typeof scope !== "string") {
+    return "";
+  }
+  return typeof href === "string" && /^https?:\/\//i.test(href)
+    ? `://${scope}/`
+    : scope;
+};

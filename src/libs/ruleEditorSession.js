@@ -6,7 +6,7 @@ import {
   mergeRules,
   resolveRuleContext,
 } from "./rules";
-import { getDomainOptions } from "./url";
+import { getDomainOptions, toSiteRulePattern } from "./url";
 import { getRulesWithDefault } from "./storage";
 import {
   EMPTY_SELECTOR,
@@ -304,7 +304,9 @@ export class RuleEditorSession {
         context,
         loading: false,
         pattern: this.draft.pattern,
-        domainOptions: getDomainOptions(href),
+        domainOptions: getDomainOptions(href).map((scope) =>
+          toSiteRulePattern(href, scope)
+        ),
       });
       this.refresh();
     } catch (error) {
@@ -317,7 +319,9 @@ export class RuleEditorSession {
     this.baseline = {
       ...DEFAULT_RULE,
       ...(context.site || context.personal),
-      pattern: context.site?.pattern || getDomainOptions(this.href)[0],
+      pattern:
+        context.site?.pattern ||
+        toSiteRulePattern(this.href, getDomainOptions(this.href)[0]),
     };
     this.draft = { ...this.baseline };
   }
