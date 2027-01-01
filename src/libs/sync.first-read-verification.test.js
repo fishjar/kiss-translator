@@ -147,7 +147,10 @@ async function createRemote() {
       async (path) => !path.endsWith(".json") || path.endsWith(KV_WORDS_KEY)
     ),
     getFileContents: read,
-    putFileContents: jest.fn(async (_path, value) => write(value)),
+    putFileContents: jest.fn(async (_path, value) => {
+      write(value);
+      return true;
+    }),
   });
   apiGetGist.mockImplementation(async () => ({
     files: { [GIST_FILENAME]: { content: await read() } },

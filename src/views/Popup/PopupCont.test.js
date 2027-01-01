@@ -740,7 +740,7 @@ describe("PopupCont capability parity", () => {
     expect(onPageUnavailable).not.toHaveBeenCalled();
   });
 
-  test("real touch controls share the three-column rule action row and use the page receiver", async () => {
+  test("real touch controls stay in the settings grid and use the page receiver", async () => {
     mockRealTouchControl = true;
     window.PointerEvent = MouseEvent;
     Object.defineProperty(navigator, "maxTouchPoints", {
@@ -758,27 +758,16 @@ describe("PopupCont capability parity", () => {
     try {
       await flushEffects();
       const control = view.container.querySelector("[data-kiss-touch-ui]");
-      const hero = view.container.querySelector(".kt-popup-hero");
-      const row = view.container.querySelector(".kt-popup-rule-actions--touch");
-      expect(row).not.toBeNull();
-      expect(
-        Array.from(row.children).map(
-          (child) => child.className || child.getAttribute("data-kiss-touch-ui")
-        )
-      ).toEqual([
-        "kt-popup-editor-button",
-        "kt-popup-save-button",
-        expect.any(String),
-      ]);
-      expect(control.closest(".kt-popup-rule-actions--touch")).toBe(row);
+      const settingsGrid = view.container.querySelector(
+        ".kt-popup-settings-grid"
+      );
+      expect(control.parentElement).toBe(settingsGrid);
+      expect(settingsGrid.lastElementChild).toBe(control);
       expect(control.querySelector("label")).toBeNull();
       expect(
         view.container.querySelectorAll("[data-kiss-touch-ui]")
       ).toHaveLength(1);
 
-      expect(
-        hero.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy();
       act(() =>
         control
           .querySelector('[role="combobox"]')
@@ -1002,12 +991,16 @@ describe("PopupCont capability parity", () => {
         "richtext_alt",
         "plain_text_translate",
       ]);
+      const actions = view.container.querySelector(
+        ".kt-popup-hero > .kt-popup-hero-actions"
+      );
       expect(
-        view.container.querySelector(".kt-popup-editor-button")
-      ).not.toBeNull();
-      expect(
-        view.container.querySelector(".kt-popup-save-button")
-      ).not.toBeNull();
+        Array.from(actions.children, (button) => button.className)
+      ).toEqual([
+        "kt-popup-area-select-button",
+        "kt-popup-editor-button",
+        "kt-popup-save-button",
+      ]);
       expect(
         view.container.querySelector(".kt-popup-cache-button")
       ).not.toBeNull();
@@ -1452,7 +1445,7 @@ describe("PopupCont capability parity", () => {
           view.container.querySelector(".kt-popup-save-button").click()
         );
         expect(saveRule.mock.calls[0][0].pattern).toBe(
-          isContent ? window.location.hostname : "example.com"
+          isContent ? `://${window.location.hostname}/` : "://example.com/"
         );
         for (const name of ["tranboxSetting", "mouseHoverSetting", "inputRule"])
           expect(saveRule.mock.calls[0][0]).not.toHaveProperty(name);
@@ -2047,7 +2040,10 @@ describe("PopupCont capability parity", () => {
           : "example.com";
         expect(persist).toHaveBeenCalledWith(
           ...(extensionContent ? [MSG_SAVE_RULE] : []),
-          expect.objectContaining({ pattern: domain, transOpen: "true" })
+          expect.objectContaining({
+            pattern: `://${domain}/`,
+            transOpen: "true",
+          })
         );
         expect(action.disabled).toBe(true);
         await act(async () => completeSave({ changed: true }));
@@ -2083,18 +2079,54 @@ describe("PopupCont capability parity", () => {
     }
   );
 
-  test("recognizes an existing rule for the initially selected site", async () => {
-    getRulesWithDefault.mockResolvedValue([
-      { pattern: "*" },
-      { pattern: "example.com", apiSlug: "google" },
-    ]);
-    const view = renderPopupCont();
+  test.each(["example.com", "://example.com/"])(
+    "recognizes a stored rule for the initially selected site: %s",
+    async (pattern) => {
+      getRulesWithDefault.mockResolvedValue([
+        { pattern: "*" },
+        { pattern, apiSlug: "google" },
+      ]);
+      const view = renderPopupCont();
+      try {
+        await flushEffects();
+        const action = view.container.querySelector(".kt-popup-save-button");
+        expect(action.getAttribute("data-dirty-count")).toBe("0");
+        expect(action.textContent).toContain("popup_saved");
+        expect(saveRule).not.toHaveBeenCalled();
+      } finally {
+        view.cleanup();
+      }
+    }
+  );
+
+  test("only persists popup-managed fields when saving a site rule", async () => {
+    const view = renderPopupCont({
+      rule: {
+        transOpen: "true",
+        apiSlug: "google",
+        fromLang: "auto",
+        toLang: "zh-CN",
+        selector: ".markdown-body",
+        keepSelector: "code",
+        injectCss: "body { color: red; }",
+      },
+    });
     try {
       await flushEffects();
-      const action = view.container.querySelector(".kt-popup-save-button");
-      expect(action.getAttribute("data-dirty-count")).toBe("0");
-      expect(action.textContent).toContain("popup_saved");
-      expect(saveRule).not.toHaveBeenCalled();
+      await act(async () =>
+        view.container.querySelector(".kt-popup-save-button").click()
+      );
+      expect(saveRule).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pattern: "://example.com/",
+          transOpen: "true",
+          apiSlug: "google",
+          toLang: "zh-CN",
+        })
+      );
+      for (const name of ["selector", "keepSelector", "injectCss"]) {
+        expect(saveRule.mock.calls[0][0]).not.toHaveProperty(name);
+      }
     } finally {
       view.cleanup();
     }
@@ -2544,7 +2576,7 @@ describe("PopupCont capability parity", () => {
     async (action) => {
       const targetTab = {
         id: 42,
-        url: "https://example.com/page",
+        url: "https://docs.example.com/page",
         status: "loading",
       };
       const view = renderPopupCont({ targetTab });
@@ -2568,12 +2600,38 @@ describe("PopupCont capability parity", () => {
           action === "save"
             ? saveRule.mock.calls[0][0].pattern
             : mockUpdateSetting.mock.calls[0][0]({ blacklist: "" }).blacklist;
-        expect(pattern).toBe("*.example.com");
+        expect(pattern).toBe(
+          action === "save" ? "://*.example.com/" : "*.example.com"
+        );
       } finally {
         view.cleanup();
       }
     }
   );
+
+  test.each([
+    ["http://localhost:3000/page", "localhost:3000", "://localhost:3000/"],
+    ["http://localhost:3000/page", "localhost:*", "://localhost:*/"],
+    [
+      "file:///C:/docs/my%20notes.html",
+      "/C:/docs/my%20notes.html",
+      "/C:/docs/my%20notes.html",
+    ],
+  ])("saves the selected scope from %s (%s)", async (url, scope, pattern) => {
+    const view = renderPopupCont({ targetTab: { id: 42, url } });
+    try {
+      await flushEffects();
+      await selectScope(view.container, scope);
+      await act(async () =>
+        view.container.querySelector(".kt-popup-save-button").click()
+      );
+      expect(saveRule).toHaveBeenCalledWith(
+        expect.objectContaining({ pattern })
+      );
+    } finally {
+      view.cleanup();
+    }
+  });
 
   test("keeps child-frame translation controls without top-frame tools", async () => {
     const view = renderPopupCont({
@@ -2801,7 +2859,7 @@ describe("PopupCont capability parity", () => {
       );
       expect(saveRule).toHaveBeenCalledTimes(1);
       expect(saveRule.mock.calls[0][0]).toMatchObject({
-        pattern: "example.com",
+        pattern: "://example.com/",
         apiSlug: "deepl",
         transOpen: "false",
       });
@@ -2818,7 +2876,7 @@ describe("PopupCont capability parity", () => {
       await act(async () => saveButton.click());
       expect(saveRule).toHaveBeenCalledTimes(2);
       expect(saveRule.mock.calls[1][0]).toMatchObject({
-        pattern: "example.com",
+        pattern: "://example.com/",
         transOpen: "false",
         explicitTransOpen: true,
       });

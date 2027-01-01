@@ -40,6 +40,37 @@ test("plugin adapter maps stable IDs back to BatchQueue indexes regardless of or
   expect(cancel).toHaveBeenCalledTimes(1);
 });
 
+test("plugin adapter prefers per-item sourceLanguage and falls back to batch sourceLanguage", async () => {
+  invokePlugin.mockReturnValue({
+    cancel: jest.fn(),
+    events: [],
+    result: Promise.resolve({
+      items: [
+        { id: "0", text: "17.7K次查看", sourceLanguage: "en" },
+        { id: "1", text: "中文推文", sourceLanguage: "zh-CN" },
+        { id: "2", text: "未知语种", sourceLanguage: "" },
+        { id: "3", text: "回退项" },
+      ],
+      sourceLanguage: "en",
+    }),
+  });
+  const results = [];
+  for await (const result of translatePlugin(
+    ["17.7KViews", "中文推文", "...", "fallback"],
+    {
+      apiSetting: { apiSlug: "mixed", provider },
+      toLang: "zh-CN",
+    }
+  ))
+    results.push(result);
+  expect(results).toEqual([
+    { id: 0, result: ["17.7K次查看", "en"] },
+    { id: 1, result: ["中文推文", "zh-CN"] },
+    { id: 2, result: ["未知语种", ""] },
+    { id: 3, result: ["回退项", "en"] },
+  ]);
+});
+
 test("a row completion before a failed/truncated final response never reaches the cache as result", async () => {
   let failBatch;
   invokePlugin.mockReturnValue({
@@ -202,6 +233,12 @@ describe("plugin translation batch validation", () => {
     ["duplicate ID", [], [first, first], invalid],
     ["missing ID", [], [first], "Missing translation result."],
     ["non-string text", [], [first, { ...second, text: null }], invalid],
+    [
+      "non-string item sourceLanguage",
+      [],
+      [first, { ...second, sourceLanguage: 42 }],
+      invalid,
+    ],
     [
       "rewritten completion",
       [],

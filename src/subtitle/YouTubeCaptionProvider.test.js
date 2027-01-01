@@ -159,6 +159,8 @@ jest.mock("./youtubePlayerUi.js", () => ({
   VIDEO_SELECTOR: "video",
   YT_AD_SELECTOR: ".ad",
   YT_SUBTITLE_BUTTON_SELECTOR: ".ytp-subtitles-button",
+  findYoutubeCcButton: (...args) =>
+    jest.requireActual("./youtubePlayerUi.js").findYoutubeCcButton(...args),
   waitForElement: jest.fn(),
   YouTubePlayerUi: class {
     constructor(options) {
@@ -1970,6 +1972,79 @@ describe("YouTubeCaptionProvider acquisition lifecycle", () => {
     await act(async () => flushPromises());
     expect(mockAcquire).toHaveBeenCalledTimes(1);
     expect(props().acquisition.phase).toBe("ready");
+  });
+
+  test("mobile: finds the CC button in the sibling control bar and respects its off state", async () => {
+    const original = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: new URL("https://m.youtube.com/watch?v=video-1"),
+    });
+    try {
+      document.body.innerHTML = `
+        <div id="player-container-id" class="player-container">
+          <div id="player"><div class="html5-video-player"><video></video></div></div>
+          <div id="player-control-container">
+            <button class="ytmClosedCaptioningButtonButton" aria-pressed="false" aria-label="Subtitles/CC turned off"></button>
+          </div>
+        </div>`;
+      create();
+      await act(async () => flushPromises());
+      expect(mockAcquire).not.toHaveBeenCalled();
+      expect(props().acquisition.phase).toBe("idle");
+      const cc = document.querySelector(".ytmClosedCaptioningButtonButton");
+      cc.setAttribute("aria-pressed", "true");
+      await act(async () => flushPromises());
+      expect(mockAcquire).toHaveBeenCalledTimes(1);
+      expect(props().acquisition.phase).toBe("ready");
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        writable: true,
+        value: original,
+      });
+    }
+  });
+
+  test("mobile: sustained CC off in sibling control bar stops translation after confirmation", async () => {
+    const original = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: new URL("https://m.youtube.com/watch?v=video-1"),
+    });
+    jest.useFakeTimers();
+    try {
+      document.body.innerHTML = `
+        <div id="player-container-id" class="player-container">
+          <div id="player"><div class="html5-video-player"><video></video></div></div>
+          <div id="player-control-container">
+            <button class="ytmClosedCaptioningButtonButton" aria-pressed="true" aria-label="Subtitles/CC turned on"></button>
+          </div>
+        </div>`;
+      await act(async () => {
+        create();
+      });
+      expect(props().acquisition.phase).toBe("ready");
+      const cc = document.querySelector(".ytmClosedCaptioningButtonButton");
+      await act(async () => {
+        cc.setAttribute("aria-pressed", "false");
+      });
+      jest.advanceTimersByTime(999);
+      expect(props().acquisition.phase).toBe("ready");
+      jest.advanceTimersByTime(1);
+      // CC 在兄弟控制栏内，延迟确认也必须跨节点找到同一按钮。
+      expect(props().acquisition.phase).toBe("cc_off");
+      expect(mockManagers[0].destroy).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        writable: true,
+        value: original,
+      });
+    }
   });
 
   test("stops an acquisition which started before the CC button appeared", async () => {

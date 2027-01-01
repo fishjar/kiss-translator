@@ -31,6 +31,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   getSyncDataTypes,
+  needsWebdavVerification,
   SYNC_DATA_KEYS,
   SYNC_DATA_TYPES,
 } from "../../libs/syncScope";
@@ -101,6 +102,9 @@ export default function SyncSetting() {
   const syncType = sync?.syncType ?? OPT_SYNCTYPE_WORKER;
   const meta = sync?.syncMeta;
   const selected = getSyncDataTypes(sync);
+  const needsVerification = selected.some((type) =>
+    needsWebdavVerification(syncType, meta?.[SYNC_DATA_KEYS[type]])
+  );
   const syncStatus = useSyncStatus({
     sync,
     isSyncLoading: Boolean(isSyncLoading),
@@ -215,6 +219,14 @@ export default function SyncSetting() {
     e.preventDefault();
     try {
       setLoading(true);
+      if (needsVerification) {
+        const accepted = await confirm({
+          title: i18n("sync_now"),
+          message: i18n("sync_webdav_recovery"),
+          focusCancel: true,
+        });
+        if (!accepted) return;
+      }
       const results = await syncSelectedData();
       if (results.setting) await reloadSetting();
       alert.success(i18n("sync_success"));
@@ -665,6 +677,9 @@ export default function SyncSetting() {
           <FormHelperText id="sync-scope-description" sx={{ mb: 1 }}>
             {i18n("sync_scope_description")}
           </FormHelperText>
+          {needsVerification && (
+            <Alert severity="warning">{i18n("sync_webdav_recovery")}</Alert>
+          )}
           <Box
             sx={{ border: 1, borderColor: "divider", borderRadius: 2, px: 1 }}
           >
@@ -713,7 +728,10 @@ export default function SyncSetting() {
               />
             )}
             {SYNC_DATA_TYPES.map((group) => {
-              const syncAt = meta?.[SYNC_DATA_KEYS[group]]?.syncAt;
+              const itemMeta = meta?.[SYNC_DATA_KEYS[group]];
+              const syncAt = needsWebdavVerification(syncType, itemMeta)
+                ? 0
+                : itemMeta?.syncAt;
               const statusItem = syncStatus.inspectable
                 ? syncStatus.itemsByKind[group]
                 : undefined;

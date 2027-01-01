@@ -1,4 +1,4 @@
-import { parseAITerms, stripMarkdownCodeBlock } from "./utils";
+import { parseAITerms, stripMarkdownCodeBlock, truncateWords } from "./utils";
 import { parseTerms } from "./terms";
 
 // parseAITerms 纯函数单元测试
@@ -125,5 +125,30 @@ describe("stripMarkdownCodeBlock", () => {
     expect(stripMarkdownCodeBlock("```c++\nint x = 1;\n```", true)).toBe(
       "int x = 1;\n```"
     );
+  });
+});
+
+describe("truncateWords", () => {
+  test("ends at a word boundary for space-separated text", () => {
+    expect(truncateWords("The quick brown fox jumps", 12)).toBe("The quick …");
+    expect(truncateWords("short text", 12)).toBe("short text");
+  });
+
+  test.each([
+    [
+      "Chinese",
+      "KISS 是一款双语对照翻译扩展，" + "支持多种翻译服务。".repeat(60),
+    ],
+    [
+      "Japanese",
+      "概要 このページでは" + "翻訳の仕組みを説明します。".repeat(40),
+    ],
+  ])("keeps %s text after an early space", (_language, text) => {
+    expect(truncateWords(text)).toBe(text.slice(0, 300) + " …");
+  });
+
+  test("keeps all complete characters of text without spaces", () => {
+    expect(truncateWords("一二三四五", 3)).toBe("一二三 …");
+    expect(truncateWords("一二😀四五", 3)).toBe("一二 …");
   });
 });

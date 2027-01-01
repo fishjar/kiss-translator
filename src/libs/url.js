@@ -82,7 +82,7 @@ const getFileOptions = (href) => {
  * @returns {string[]} 匹配選項陣列，由精確到寬鬆排序
  * @example
  * "localhost" -> ["localhost"]
- * "example.com" -> ["example.com", "*.example.com"]
+ * "example.com" -> ["example.com"]
  * "foo.example.com" -> ["foo.example.com", "*.example.com"]
  * "foo.bar.example.com" -> ["foo.bar.example.com", "*.bar.example.com", "*.*.example.com"]
  * "a.b.c.example.com" -> ["a.b.c.example.com", "*.b.c.example.com", "*.*.c.example.com", "*.*.*.example.com"]
@@ -95,12 +95,9 @@ const getWildcardOptions = (hostname) => {
 
   const parts = hostname.split(".");
 
-  if (parts.length <= 1) {
+  // 两段主域不再提供 *.example.com，避免保存后无法命中当前主域页面。
+  if (parts.length <= 2) {
     return [hostname];
-  }
-
-  if (parts.length === 2) {
-    return [hostname, `*.${hostname}`];
   }
 
   // 逐層往上替換成 *
@@ -125,7 +122,7 @@ const getWildcardOptions = (hostname) => {
  * @param {string} href - 完整 URL
  * @returns {string[]} 可選的匹配模式陣列，由精確到寬鬆排序
  * @example
- * "https://example.com/page" -> ["example.com", "*.example.com"]
+ * "https://example.com/page" -> ["example.com"]
  * "http://localhost:3000/" -> ["localhost:3000", "localhost:*", "localhost"]
  * "http://192.168.1.1:8080/" -> ["192.168.1.1:8080", "192.168.1.1:*", "192.168.1.1"]
  * "https://foo.bar.example.com/" -> ["foo.bar.example.com", "*.bar.example.com", "*.*.example.com"]
@@ -168,4 +165,20 @@ export const getDomainOptions = (href) => {
   } catch {
     return [];
   }
+};
+
+/**
+ * 将弹窗或规则编辑器中的站点范围转换为规则存储格式。
+ * HTTP(S) 站点统一保存为 `://host[:port]/`，本地文件等非 HTTP(S) 范围保持原样。
+ * @param {string} href - 当前页面完整 URL
+ * @param {string} scope - 选中的范围项（来自 getDomainOptions）
+ * @returns {string}
+ */
+export const toSiteRulePattern = (href, scope) => {
+  if (!scope || typeof scope !== "string") {
+    return "";
+  }
+  return typeof href === "string" && /^https?:\/\//i.test(href)
+    ? `://${scope}/`
+    : scope;
 };

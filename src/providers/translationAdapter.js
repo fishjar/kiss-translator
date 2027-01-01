@@ -105,17 +105,24 @@ export async function* translatePlugin(
       if (
         id === undefined ||
         translations.has(id) ||
-        typeof item.text !== "string"
+        typeof item.text !== "string" ||
+        (item.sourceLanguage !== undefined &&
+          typeof item.sourceLanguage !== "string")
       )
         throw new Error("Invalid translation result.");
       if (completed.has(id) && completed.get(id) !== item.text)
         throw new Error("Final translation rewrote a completed item.");
-      translations.set(id, item.text);
+      translations.set(id, {
+        text: item.text,
+        // Prefer per-item detected language; fall back to batch-level sourceLanguage
+        // for external plugins that only report a single language for the response.
+        sourceLanguage: item.sourceLanguage ?? final.sourceLanguage ?? "",
+      });
     }
     if (translations.size !== items.length)
       throw new Error("Missing translation result.");
-    for (const [id, text] of translations) {
-      yield { id, result: [text, final.sourceLanguage || ""] };
+    for (const [id, { text, sourceLanguage }] of translations) {
+      yield { id, result: [text, sourceLanguage] };
     }
   } finally {
     invocation.cancel();

@@ -11,9 +11,11 @@ import { saveEdit } from "../libs/storage.js";
 import { setIconStyleSnapshot } from "../styles/iconStyleStore.js";
 
 // 各视频平台对应的字幕初始化拦截器配置
-// 目前仅配置了 YouTube 的匹配规则 (pattern) 及其对应的初始化引导器 (YouTubeInitializer)
-const providers = [
+// YouTube 桌面版与手机版（m.youtube.com）共用同一 provider：字幕数据层
+// （timedtext 拦截/抓取）一致，播放器 DOM 差异在 provider/UI 层适配。
+export const providers = [
   { pattern: "https://www.youtube.com", start: YouTubeInitializer },
+  { pattern: "https://m.youtube.com", start: YouTubeInitializer },
 ];
 
 /** Persist only the subtitle position against the latest stored settings. */

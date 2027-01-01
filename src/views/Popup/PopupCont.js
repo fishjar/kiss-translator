@@ -1,4 +1,3 @@
-import { supportsTouch } from "../../libs/touchCapability";
 import TouchTranslateControl from "../../components/TouchTranslateControl";
 import { scriptFocus } from "../../hooks/focusModality";
 import {
@@ -51,7 +50,7 @@ import {
 import { saveRule } from "../../libs/rules";
 import { getRulesWithDefault } from "../../libs/storage";
 import { logger } from "../../libs/log";
-import { getDomainOptions } from "../../libs/url";
+import { getDomainOptions, toSiteRulePattern } from "../../libs/url";
 import {
   getCompactStylePreviewCode,
   useAllTextStyles,
@@ -652,9 +651,11 @@ export default function PopupCont({
       if (activeRef.current) setEditorOpening(false);
     }
   }, [canEditRule, processActions, sendPageMessage, resetLater]);
+  const siteRulePattern = toSiteRulePattern(currentHref, selectedDomain);
+
   const handleSaveRule = useCallback(async () => {
     if (
-      !selectedDomain ||
+      !siteRulePattern ||
       savePendingRef.current ||
       ruleUpdatePendingRef.current ||
       translationTogglePendingRef.current
@@ -662,7 +663,13 @@ export default function PopupCont({
       return;
     savePendingRef.current = true;
     setSaveStatus("saving");
-    const savedRule = { ...ruleRef.current, pattern: selectedDomain };
+    // 仅持久化弹窗自身管理的字段，避免新建站点规则时将订阅/全局合并后的选择器等高级字段固化进个人规则。
+    const savedRule = { pattern: siteRulePattern };
+    for (const name of ["transOpen", ...POPUP_RULE_FIELDS]) {
+      if (ruleRef.current?.[name] !== undefined) {
+        savedRule[name] = ruleRef.current[name];
+      }
+    }
     // 仅当用户在当前弹窗中显式关闭过翻译且当前仍为关闭态时，向保存逻辑声明显式关闭
     const ruleToSave =
       transOpenToggledRef.current && savedRule.transOpen === "false"
@@ -688,7 +695,7 @@ export default function PopupCont({
     } finally {
       savePendingRef.current = false;
     }
-  }, [selectedDomain, isContent]);
+  }, [siteRulePattern, isContent]);
 
   useEffect(() => {
     let active = true;
@@ -798,7 +805,9 @@ export default function PopupCont({
       normalizedValue(name, baselineRule?.[name])
   );
   const isDirty = (name) => dirtyFields.includes(name);
-  const hasSavedRule = savedPatterns.includes(selectedDomain);
+  const hasSavedRule =
+    savedPatterns.includes(siteRulePattern) ||
+    savedPatterns.includes(selectedDomain);
   const saved = hasSavedRule && !dirtyFields.length && !transOpenToggled;
   const blockedControls = isInCurrentBlacklist || !canTranslatePage;
   const fieldLabels = {
@@ -1005,18 +1014,80 @@ export default function PopupCont({
               )}
           </span>
         </div>
-        {canAreaSelect && (
+        <div className="kt-popup-hero-actions" aria-disabled={blockedControls}>
+          {canAreaSelect && (
+            <button
+              type="button"
+              className="kt-popup-area-select-button"
+              disabled={blockedControls || !hasEnabledServices}
+              title={i18n("popup_area_select_hint")}
+              onClick={() => void handleAreaSelect()}
+            >
+              <SelectAllRoundedIcon aria-hidden="true" />
+              <span>{i18n("area_select_translate")}</span>
+            </button>
+          )}
+          {(canEditRule || isDisabledPage) && (
+            <button
+              type="button"
+              className="kt-popup-editor-button"
+              title={i18n(
+                editorOpening
+                  ? "popup_editor_opening"
+                  : editorError
+                    ? "popup_editor_failed"
+                    : "popup_edit_rule"
+              )}
+              aria-busy={editorOpening}
+              data-error={editorError}
+              disabled={blockedControls || editorOpening}
+              onClick={() => void handleOpenRuleEditor()}
+            >
+              {editorOpening ? (
+                <OpenInNewRoundedIcon aria-hidden="true" />
+              ) : (
+                <HighlightAltRoundedIcon aria-hidden="true" />
+              )}
+              <span>
+                {i18n(
+                  editorOpening
+                    ? "popup_editor_opening"
+                    : editorError
+                      ? "popup_editor_failed"
+                      : "popup_edit_rule"
+                )}
+              </span>
+            </button>
+          )}
           <button
             type="button"
-            className="kt-popup-area-select-button"
-            disabled={blockedControls || !hasEnabledServices}
-            title={i18n("popup_area_select_hint")}
-            onClick={() => void handleAreaSelect()}
+            className={`kt-popup-save-button${saveStatus === "error" ? " kt-popup-save-button--error" : dirtyFields.length ? " kt-popup-save-button--dirty" : saved ? " kt-popup-save-button--saved" : ""}`}
+            disabled={
+              blockedControls ||
+              !selectedDomain ||
+              saveStatus === "saving" ||
+              Boolean(ruleUpdatePending) ||
+              translationTogglePending ||
+              (saved && saveStatus !== "error")
+            }
+            aria-busy={saveStatus === "saving"}
+            data-dirty-count={dirtyFields.length}
+            data-save-status={saveStatus}
+            title={(dirtyFields.length
+              ? i18n("popup_save_changes_hint").replace(
+                  "{fields}",
+                  dirtyFields
+                    .map((name) => fieldLabels[name])
+                    .join(i18n("popup_list_separator"))
+                )
+              : i18n("popup_save_site_hint")
+            ).replace("{domain}", selectedDomain)}
+            onClick={() => void handleSaveRule()}
           >
-            <SelectAllRoundedIcon aria-hidden="true" />
-            <span>{i18n("area_select_translate")}</span>
+            <SaveIcon aria-hidden="true" />
+            <span>{saveLabel}</span>
           </button>
-        )}
+        </div>
       </div>
       <div className="kt-popup-settings-grid" aria-disabled={blockedControls}>
         <div className="kt-popup-services-block">
@@ -1172,79 +1243,13 @@ export default function PopupCont({
             />
           </button>
         ))}
-        <div
-          className={`kt-popup-rule-actions${supportsTouch() && !blockedControls ? " kt-popup-rule-actions--touch" : ""}`}
-        >
-          {canEditRule || isDisabledPage ? (
-            <button
-              type="button"
-              className="kt-popup-editor-button"
-              title={i18n(
-                editorOpening
-                  ? "popup_editor_opening"
-                  : editorError
-                    ? "popup_editor_failed"
-                    : "popup_edit_rule"
-              )}
-              aria-busy={editorOpening}
-              data-error={editorError}
-              disabled={blockedControls || editorOpening}
-              onClick={() => void handleOpenRuleEditor()}
-            >
-              <span>
-                {i18n(
-                  editorOpening
-                    ? "popup_editor_opening"
-                    : editorError
-                      ? "popup_editor_failed"
-                      : "popup_edit_rule"
-                )}
-              </span>
-              {editorOpening ? (
-                <OpenInNewRoundedIcon aria-hidden="true" />
-              ) : (
-                <HighlightAltRoundedIcon aria-hidden="true" />
-              )}
-            </button>
-          ) : (
-            <span />
-          )}
-          <button
-            type="button"
-            className={`kt-popup-save-button${saveStatus === "error" ? " kt-popup-save-button--error" : dirtyFields.length ? " kt-popup-save-button--dirty" : saved ? " kt-popup-save-button--saved" : ""}`}
-            disabled={
-              blockedControls ||
-              !selectedDomain ||
-              saveStatus === "saving" ||
-              Boolean(ruleUpdatePending) ||
-              translationTogglePending ||
-              (saved && saveStatus !== "error")
-            }
-            aria-busy={saveStatus === "saving"}
-            data-dirty-count={dirtyFields.length}
-            data-save-status={saveStatus}
-            title={(dirtyFields.length
-              ? i18n("popup_save_changes_hint").replace(
-                  "{fields}",
-                  dirtyFields
-                    .map((name) => fieldLabels[name])
-                    .join(i18n("popup_list_separator"))
-                )
-              : i18n("popup_save_site_hint")
-            ).replace("{domain}", selectedDomain)}
-            onClick={() => void handleSaveRule()}
-          >
-            <SaveIcon aria-hidden="true" />
-            <span>{saveLabel}</span>
-          </button>
-          {!blockedControls && (
-            <TouchTranslateControl
-              processActions={dispatchTouchAction}
-              inlineFeedback
-              compact
-            />
-          )}
-        </div>
+        {!blockedControls && (
+          <TouchTranslateControl
+            processActions={dispatchTouchAction}
+            inlineFeedback
+            compact
+          />
+        )}
       </div>
       <GlobalFeatures
         setting={setting}

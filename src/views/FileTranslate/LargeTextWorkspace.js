@@ -197,6 +197,7 @@ const LargeTextWorkspace = forwardRef(function LargeTextWorkspace(
             const context = {
               kind: markdown ? "markdown" : "txt",
               cacheMode: refresh ? "refresh" : undefined,
+              continuation: index > 0,
             };
             const translated =
               source.raw || !source.text.trim()
@@ -414,7 +415,10 @@ const LargeTextWorkspace = forwardRef(function LargeTextWorkspace(
 
 function markdownHtml(text) {
   return DOMPurify.sanitize(
-    renderMarkdownBlocksToHtml(splitMarkdownBlocks(text), { mode: "source" })
+    // readTextSections already returns front matter as a raw section
+    renderMarkdownBlocksToHtml(splitMarkdownBlocks(text, false), {
+      mode: "source",
+    })
   );
 }
 

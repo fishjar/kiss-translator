@@ -558,6 +558,48 @@ test("filters native Gemini thinking efforts by model capability", () => {
   expect(
     getGeminiThinkingEfforts({
       apiType: OPT_TRANS_GEMINI,
+      model: "gemini-4-carbon",
+    })
+  ).toEqual([
+    { value: "high", label: "High" },
+    { value: "medium", label: "Medium" },
+    { value: "low", label: "Low" },
+  ]);
+  expect(
+    getGeminiThinkingEfforts({
+      apiType: OPT_TRANS_GEMINI,
+      model: "gemini-4-argon",
+    })
+  ).toEqual([
+    { value: "high", label: "High" },
+    { value: "medium", label: "Medium" },
+    { value: "low", label: "Low" },
+  ]);
+  expect(
+    getGeminiThinkingEfforts({
+      apiType: OPT_TRANS_GEMINI,
+      model: "gemini-4-neon",
+    })
+  ).toEqual([
+    { value: "xhigh", label: "X-High" },
+    { value: "high", label: "High" },
+    { value: "medium", label: "Medium" },
+    { value: "low", label: "Low" },
+  ]);
+  expect(
+    getGeminiThinkingEfforts({
+      apiType: OPT_TRANS_GEMINI,
+      model: "gemini-4-hydrogen",
+    })
+  ).toEqual([
+    { value: "xhigh", label: "X-High" },
+    { value: "high", label: "High" },
+    { value: "medium", label: "Medium" },
+    { value: "low", label: "Low" },
+  ]);
+  expect(
+    getGeminiThinkingEfforts({
+      apiType: OPT_TRANS_GEMINI,
       model: "gemini-3.1-pro-preview",
     }).map((item) => item.value)
   ).toEqual(["high", "medium", "low"]);
@@ -580,6 +622,60 @@ test("filters native Gemini thinking efforts by model capability", () => {
     }).map((item) => item.value)
   ).toEqual(["high", "medium", "low", "minimal"]);
 });
+
+test.each([
+  ["gemini-4-carbon", "medium", "high"],
+  ["gemini-4-argon", "medium", "high"],
+  ["gemini-4-neon", "high", "xhigh"],
+  ["gemini-4-hydrogen", "high", "xhigh"],
+])(
+  "normalizes Gemini 4 %s thinking settings and minimum fallback",
+  (model, defaultEffort, xhighEffort) => {
+    const capability = getThinkingCapability({
+      apiType: OPT_TRANS_GEMINI,
+      url: GEMINI_INTERACTIONS_URL,
+      model,
+    });
+    expect(
+      isThinkingMinimumFallback({ capability, thinkingMode: "disabled" })
+    ).toBe(true);
+    expect(
+      normalizeThinkingSettings({
+        apiType: OPT_TRANS_GEMINI,
+        url: GEMINI_INTERACTIONS_URL,
+        model,
+        thinkingMode: "enabled",
+      })
+    ).toEqual({ thinkingMode: "enabled", thinkingEffort: defaultEffort });
+    expect(
+      normalizeThinkingSettings({
+        apiType: OPT_TRANS_GEMINI,
+        url: GEMINI_INTERACTIONS_URL,
+        model,
+        thinkingMode: "enabled",
+        thinkingEffort: "xhigh",
+      })
+    ).toEqual({ thinkingMode: "enabled", thinkingEffort: xhighEffort });
+    expect(
+      normalizeThinkingSettings({
+        apiType: OPT_TRANS_GEMINI,
+        url: GEMINI_INTERACTIONS_URL,
+        model,
+        thinkingMode: "disabled",
+        thinkingEffort: "xhigh",
+      })
+    ).toEqual({ thinkingMode: "disabled", thinkingEffort: "low" });
+    expect(
+      normalizeThinkingSettings({
+        apiType: OPT_TRANS_GEMINI,
+        url: GEMINI_INTERACTIONS_URL,
+        model,
+        thinkingMode: "auto",
+        thinkingEffort: "xhigh",
+      })
+    ).toEqual({ thinkingMode: "auto", thinkingEffort: "_default" });
+  }
+);
 
 describe("normalizeApiModelListUrls", () => {
   test("旧数据缺少 modelListUrl 时按接口类型补充默认模型列表 URL", () => {

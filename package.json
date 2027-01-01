@@ -71,7 +71,7 @@
     "build:rules": "babel-node src/rules.js",
     "format": "prettier --write \"**/*.{js,json,html}\"",
     "check:pr": "pnpm run test:file-translation-imports && pnpm run format && pnpm run test:icons-gen && pnpm run gen:icons && git diff --exit-code -- src/components/icons/index.js src/components/icons/lucide/index.js public/icons-license.txt && cross-env CI=true pnpm run check:pr:build",
-    "check:pr:build": "pnpm run build:web && pnpm run build:rules && pnpm run build:chrome",
+    "check:pr:build": "pnpm run build:web && node --test src/scripts/userscript-webdav-build.test.mjs && pnpm run build:rules && pnpm run build:chrome",
     "build": "pnpm sync-version && pnpm format && pnpm build:chrome && pnpm build:edge && pnpm build:thunderbird && pnpm build:firefox && pnpm build:web && pnpm build:rules",
     "zip": "zx src/scripts/archive.mjs",
     "build:lite": "pnpm build:chrome --lite && pnpm build:edge --lite && pnpm build:firefox --lite && pnpm zip --lite",
