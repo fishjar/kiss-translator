@@ -61,7 +61,11 @@ import {
 import { parseMathInText } from "./mathParse";
 import { apiMicrosoftDict, apiTranslate, apiYoudaoDict } from "../apis";
 import { logger } from "./log";
-import { genTextClass } from "./style";
+import {
+  genTextClass,
+  HIDDEN_ORIGINAL_ATTR,
+  HIDDEN_ORIGINAL_SELECTOR,
+} from "./style";
 import { createLoadingSVG, createRetrySVG } from "./svg";
 import { shortcutRegister } from "./shortcut";
 import { tryDetectLang } from "./detect";
@@ -107,6 +111,14 @@ const EMPTY_TRANSLATION_WRAPPERS = Object.freeze([]);
 // 看到译文之后才移动（本意就是翻译）。取 3px 以排除像素级抖动噪声。
 const MOUSE_HOLD_MOVING_FLOOR = 3;
 
+// 自动启动在文档尚未 complete 时的最大等待上限 (ms)：优先等 window load 完成 SSR hydrate，
+// 同时设置兜底超时，避免慢图片或第三方资源阻塞翻译启动。
+const HYDRATION_WAIT_CAP_MS = 1500;
+
+// 同一事件循环内单 wrapper 允许自动重挂 normalize() 清理文本的次数上限，
+// 防止宿主 MutationObserver 在每次 childList 变更后反复调用 normalize() 形成死循环。
+const MAX_NORMALIZE_RECOVERIES_PER_TICK = 4;
+
 /**
  * @class Translator
  * @description 翻译核心逻辑封装
@@ -115,6 +127,14 @@ const MOUSE_HOLD_MOVING_FLOOR = 3;
 const touchTranslationOwners = new WeakMap();
 const translatedLinkSources = new WeakMap();
 const temporarySourceMoves = new WeakMap();
+// 仅译文模式下就地隐藏的文本节点原文缓存（不移出父节点，防止 React/Vue/Next 报 NotFoundError）
+const hiddenOriginalText = new WeakMap();
+// 记录就地隐藏文本节点所属的译文 wrapper，供 normalize() 清理检测与原位重挂归属
+const hiddenTextOwners = new WeakMap();
+// 仅译文隐藏裸文本时挂载在 wrapper 内的空文本哨兵：
+// 宿主调用 parent.normalize() 会连同该哨兵一并移除，而框架显式 removeChild 原文节点不会触碰它，
+// 借此在隔离世界（content script）下也能准确区分 normalize() 清理与框架主动卸载。
+const normalizeCanaries = new WeakMap();
 const TRANSLATED_LINK_EVENTS = ["click", "auxclick", "contextmenu"];
 
 function isCustomElement(node) {
@@ -355,6 +375,7 @@ export class Translator {
   #transOnlyRevertTimer = null;
   #transOnlyRevertTarget = null;
   #transOnlyRevertEnabled = false;
+  #hydrationCleanup = null;
   #boundTransOnlyMouseOver = null;
   #boundTransOnlyMouseOut = null;
   #termEntries = []; // 排序后的术语条目（parseTerms 输出，供 applyTermReplace 使用）
@@ -378,6 +399,7 @@ export class Translator {
   #textClass = {}; // 译文样式class
   #textSheet = null; // CSSStyleSheet 实例（Firefox 内容脚本中不可用时为 null）
   #textStylesRaw = ""; // 原始 CSS 文本（Firefox adoptedStyleSheets 回退备用）
+  #hasTextStyles = false; // 延迟注入标记：仅在需要渲染/初始化译文时才向 document.head 注入样式
   #useSheetFallback = false; // Firefox 跨作用域限制标记：adoptedStyleSheets 不可用时直接走内联 <style>
   #apisMap = new Map(); // 用于接口快速查找
   #favWords = []; // 收藏词汇
@@ -395,6 +417,7 @@ export class Translator {
   #rootNodes = new Set(); // 已监控的根节点
   #skipMoNodes = new WeakSet(); // 忽略变化的节点
   #ignoredMutationTargets = new WeakSet(); // 临时忽略扩展自身 DOM 调整产生的变化
+  #normalizeRecoveryCounts = new WeakMap(); // 单轮事件循环内 normalize() 自动重挂计数
   #plainTextPreprocessingNodes = new Map();
 
   #removeKeydownHandler; // 快捷键清理函数
@@ -1052,7 +1075,6 @@ export class Translator {
     this.#parseTerms(this.#rule.terms);
     // this.#parseAITerms(this.#rule.aiTerms);
     this.#glossary = parseAITerms(this.#rule.aiTerms);
-    this.#createTextStyles();
 
     this.#boundMouseMoveHandler = this.#handleMouseMove.bind(this);
     this.#boundKeyDownHandler = this.#handleKeyDown.bind(this);
@@ -1090,10 +1112,69 @@ export class Translator {
       this.#enableTransOnlyRevert();
     }
 
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", this.#run, { once: true });
-    } else {
+    this.#scheduleAutoRun();
+  }
+
+  // 自动启动时若文档尚未 complete（正处于解析或框架 hydrate 窗口），
+  // 等待 window load（设最大超时兜底）后再执行挂载，避免在 React/Vue/Next hydrate 期间篡改 DOM。
+  // 不使用 requestIdleCallback：在异步 hydrate 脚本下载期间主线程空闲，会过早触发。
+  #scheduleAutoRun() {
+    this.#cancelScheduledAutoRun();
+    if (this.#rule.transOpen !== "true" && !this.#setting.preInit) {
+      return;
+    }
+
+    const needsHydrationWait = this.#rule.transOpen === "true";
+    if (
+      document.readyState === "complete" ||
+      (!needsHydrationWait && document.readyState !== "loading")
+    ) {
       this.#run();
+      return;
+    }
+
+    let settled = false;
+    let timeoutId = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      this.#cancelScheduledAutoRun();
+      this.#run();
+    };
+    const waitAfterDomReady = () => {
+      if (settled) return;
+      if (!needsHydrationWait || document.readyState === "complete") {
+        finish();
+        return;
+      }
+      window.addEventListener("load", finish, { once: true });
+      timeoutId = setTimeout(finish, HYDRATION_WAIT_CAP_MS);
+    };
+
+    this.#hydrationCleanup = () => {
+      settled = true;
+      document.removeEventListener("DOMContentLoaded", waitAfterDomReady);
+      window.removeEventListener("load", finish);
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", waitAfterDomReady, {
+        once: true,
+      });
+    } else {
+      waitAfterDomReady();
+    }
+  }
+
+  #cancelScheduledAutoRun() {
+    if (this.#hydrationCleanup) {
+      const cleanup = this.#hydrationCleanup;
+      this.#hydrationCleanup = null;
+      cleanup();
     }
   }
 
@@ -1110,6 +1191,7 @@ export class Translator {
   // 初始化
   #init() {
     this.#isInitialized = true;
+    this.#ensureTextStyles();
     // 重新初始化意味着规则/DOM 都可能变化，按住翻译的区域单元缓存全部失效
     this.#holdUnitsCache = new WeakMap();
 
@@ -1168,11 +1250,17 @@ export class Translator {
     }
   }
 
+  #ensureTextStyles() {
+    if (this.#hasTextStyles) return;
+    this.#createTextStyles();
+  }
+
   // 创建样式
   #createTextStyles() {
     const [textClass, textStyles] = genTextClass(this.#setting.customStyles);
     this.#textClass = textClass;
     this.#textStylesRaw = textStyles;
+    this.#hasTextStyles = true;
 
     try {
       const textSheet = new CSSStyleSheet();
@@ -1189,6 +1277,7 @@ export class Translator {
 
   // 注入样式（优先 adoptedStyleSheets，失败时回退到 <style>）
   #injectSheet(shadowRoot) {
+    this.#ensureTextStyles();
     if (this.#useSheetFallback || !this.#textSheet) {
       this.#injectSheetFallback(shadowRoot);
       return;
@@ -1337,14 +1426,53 @@ export class Translator {
       const removedParents = new Map();
       const insertedBeforeRemoval = new Set();
       const changedTargets = new Set();
+      const externalHiddenTextMutations = new Set();
+      const normalizedRemovedNodes = new Set();
+      const normalizedWrappers = new Map();
       for (const mutation of mutations) {
         if (this.#isIgnoredMutation(mutation, scanContext)) continue;
         if (mutation.type === "characterData") {
-          if (mutation.oldValue !== mutation.target.nodeValue) {
+          const isExternalHiddenEdit =
+            this.#isExternalHiddenTextMutation(mutation);
+          if (isExternalHiddenEdit) {
+            externalHiddenTextMutations.add(mutation.target);
+          }
+          if (
+            mutation.oldValue !== mutation.target.nodeValue ||
+            isExternalHiddenEdit
+          ) {
             changedTargets.add(mutation.target);
           }
         } else if (mutation.type === "childList") {
           for (const node of mutation.removedNodes) {
+            const normalizedOwner = this.#getNormalizedHiddenTextOwner(
+              node,
+              mutation.target,
+              externalHiddenTextMutations
+            );
+            if (normalizedOwner) {
+              normalizedRemovedNodes.add(node);
+              let hints = normalizedWrappers.get(normalizedOwner);
+              if (!hints) {
+                hints = new Map();
+                normalizedWrappers.set(normalizedOwner, hints);
+              }
+              hints.set(node, {
+                previousSibling: mutation.previousSibling,
+                nextSibling: mutation.nextSibling,
+              });
+              continue;
+            }
+            // 框架主动移除已就地隐藏的文本节点（哨兵仍在 wrapper 内或 wrapper 一并被移除）：
+            // 清理缓存与归属，防止后续 normalize() 或还原将其复活。
+            if (
+              node.nodeType === Node.TEXT_NODE &&
+              node.parentNode === null &&
+              hiddenOriginalText.has(node)
+            ) {
+              hiddenOriginalText.delete(node);
+              hiddenTextOwners.delete(node);
+            }
             if (!removedParents.has(node)) removedParents.set(node, new Set());
             removedParents.get(node).add(mutation.target);
           }
@@ -1357,12 +1485,29 @@ export class Translator {
             ) ||
             // An externally removed wrapper also makes its host stale.
             Array.from(mutation.removedNodes).some(
-              (node) => !this.#skipMoNodes.has(node)
+              (node) =>
+                !this.#skipMoNodes.has(node) &&
+                !normalizedRemovedNodes.has(node)
             )
           ) {
             changedTargets.add(mutation.target);
           }
         }
+      }
+
+      if (normalizedWrappers.size) {
+        normalizedWrappers.forEach((hints, wrapper) => {
+          const data = this.#translationNodes.get(wrapper);
+          if (!data) return;
+          const count = this.#normalizeRecoveryCounts.get(wrapper) || 0;
+          if (count >= MAX_NORMALIZE_RECOVERIES_PER_TICK) return;
+          this.#normalizeRecoveryCounts.set(wrapper, count + 1);
+          if (count === 0) {
+            setTimeout(() => this.#normalizeRecoveryCounts.delete(wrapper), 0);
+          }
+          this.#reattachNormalizedTextNodes(wrapper, data, hints);
+          this.#armNormalizeCanary(wrapper);
+        });
       }
 
       if (removedParents.size && this.#favoriteHighlightScopes.size) {
@@ -1373,13 +1518,35 @@ export class Translator {
         if (this.#isIgnoredMutation(mutation, scanContext)) continue;
 
         if (mutation.type === "characterData") {
+          const isExternalHiddenEdit =
+            this.#isExternalHiddenTextMutation(mutation);
+          if (isExternalHiddenEdit) {
+            // 宿主框架更新或清空了就地隐藏的文本节点：丢弃旧原文缓存，防止还原时写回旧值
+            hiddenOriginalText.delete(mutation.target);
+            hiddenTextOwners.delete(mutation.target);
+          }
+          const isInsideHiddenOriginal =
+            isExternalHiddenEdit ||
+            Boolean(
+              mutation.target.parentElement?.closest?.(HIDDEN_ORIGINAL_SELECTOR)
+            );
           if (
-            mutation.oldValue !== mutation.target.nodeValue &&
-            !this.#combinedSkipsRegex.test(mutation.target.nodeValue)
+            isExternalHiddenEdit ||
+            (mutation.oldValue !== mutation.target.nodeValue &&
+              (isInsideHiddenOriginal ||
+                !this.#combinedSkipsRegex.test(mutation.target.nodeValue)))
           ) {
             this.#queueForRescan(mutation.target.parentElement, false, true);
           }
         } else if (mutation.type === "childList") {
+          if (
+            !mutation.addedNodes.length &&
+            Array.from(mutation.removedNodes).every((node) =>
+              normalizedRemovedNodes.has(node)
+            )
+          ) {
+            continue;
+          }
           if (
             getPreservedInlineAncestor(
               mutation.target,
@@ -1393,6 +1560,7 @@ export class Translator {
           let hasText = false;
           if (
             Array.from(mutation.removedNodes).some((node) => {
+              if (normalizedRemovedNodes.has(node)) return false;
               if (this.#isTranslationInsertion(node)) {
                 return (
                   !node.isConnected &&
@@ -1451,8 +1619,25 @@ export class Translator {
     );
   }
 
+  // 判断 characterData 变更是否来自宿主框架对已就地隐藏文本节点的写入（包括显式清空为 ""）
+  #isExternalHiddenTextMutation(mutation) {
+    if (
+      mutation.type !== "characterData" ||
+      !hiddenOriginalText.has(mutation.target)
+    ) {
+      return false;
+    }
+    return (
+      mutation.target.nodeValue !== "" ||
+      !this.#ignoredMutationTargets.has(mutation.target)
+    );
+  }
+
   #isIgnoredMutation(mutation, scanContext) {
     const target = mutation.target;
+    if (this.#isExternalHiddenTextMutation(mutation)) {
+      return false;
+    }
     const moves = temporarySourceMoves.get(target);
     if (
       moves &&
@@ -2562,11 +2747,29 @@ export class Translator {
     return Boolean(data?.isHide && data.nodes?.length);
   }
 
-  // 原文节点已被移入 wrapper 内的 template 备份，读取 textContent 不会改变页面布局。
+  // 递归读取节点原文：对就地隐藏的文本节点返回缓存值，对元素节点读取其子树原文。
+  #readOriginalNodeText(node) {
+    if (!node) return "";
+    if (node.nodeType === Node.TEXT_NODE) {
+      return hiddenOriginalText.has(node)
+        ? hiddenOriginalText.get(node)
+        : node.nodeValue || "";
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      let text = "";
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        text += this.#readOriginalNodeText(child);
+      }
+      return text;
+    }
+    return node.textContent || "";
+  }
+
+  // 读取当前译文对应的原文内容，不改变页面布局。
   #getOriginalText(wrapper) {
     const { nodes = [] } = this.#translationNodes.get(wrapper) || {};
     return nodes
-      .map((node) => node.textContent || "")
+      .map((node) => this.#readOriginalNodeText(node))
       .join("")
       .trim();
   }
@@ -3330,7 +3533,7 @@ export class Translator {
 
   #releaseDetachedFavoriteScopes(removedParents) {
     // Check final connectivity after same-batch moves. Internal moves into
-    // translation backups have already been excluded by #isIgnoredMutation.
+    // legacy template backups have already been excluded by #isIgnoredMutation.
     const stack = [];
     for (const node of removedParents.keys()) {
       if (node.nodeType === Node.ELEMENT_NODE && !node.isConnected) {
@@ -3387,21 +3590,46 @@ export class Translator {
     if (!hasFavoriteHighlights(this.#rule.highlightWords)) return;
 
     const scopes = new Set(this.#favoriteHighlightScopes);
+    const hiddenWrappers = [];
     this.#favoriteHighlightScopes.forEach((scope) => {
       this.#findTranslationWrappers(scope).forEach((wrapper) => {
         const backup = this.#getTranslationBackup(wrapper);
-        if (backup?.content.childNodes.length) scopes.add(backup.content);
+        if (backup?.content.childNodes.length) {
+          scopes.add(backup.content);
+          return;
+        }
+        const data = this.#translationNodes.get(wrapper);
+        // 悬浮临时还原中的原文当前可见且译文已隐藏，不可再次就地隐藏导致双向不可见
+        if (data?.isHide && wrapper !== this.#transOnlyRevertTarget) {
+          hiddenWrappers.push([wrapper, data]);
+        }
       });
     });
 
-    if (isFavorite) {
-      // Share one cache key across scopes without compiling the full list.
-      const addedWords = [word.trim()];
-      scopes.forEach((scope) => {
-        this.#highlightWordsDeeply(scope, addedWords);
+    // 就地隐藏的文本节点当前值为空，更新收藏词高亮前临时还原，更新后再就地隐藏
+    hiddenWrappers.forEach(([wrapper, data]) => {
+      this.#restoreOriginal(wrapper, data);
+    });
+    try {
+      if (isFavorite) {
+        // Share one cache key across scopes without compiling the full list.
+        const addedWords = [word.trim()];
+        scopes.forEach((scope) => {
+          this.#highlightWordsDeeply(scope, addedWords);
+        });
+      } else {
+        this.#removeFavoriteWordHighlights(normalized, scopes);
+      }
+    } finally {
+      hiddenWrappers.forEach(([wrapper, data]) => {
+        if (
+          wrapper.isConnected &&
+          this.#translationNodes.get(wrapper)?.isHide &&
+          wrapper !== this.#transOnlyRevertTarget
+        ) {
+          this.#removeOriginal(data, wrapper);
+        }
       });
-    } else {
-      this.#removeFavoriteWordHighlights(normalized, scopes);
     }
   }
 
@@ -3575,13 +3803,18 @@ export class Translator {
           }
         }
         // normalize() also descends into independent paragraphs and can change
-        // their saved source nodes. Merge only this unit's inline source.
+        // their saved source nodes. Merge only this unit's inline source, and
+        // never merge hidden Text nodes so sibling groups keep their identity and cache.
         for (const child of Array.from(current.childNodes)) {
           if (
             child.nodeType === Node.TEXT_NODE &&
-            child.parentNode === current
+            child.parentNode === current &&
+            !hiddenOriginalText.has(child)
           ) {
-            while (child.nextSibling?.nodeType === Node.TEXT_NODE) {
+            while (
+              child.nextSibling?.nodeType === Node.TEXT_NODE &&
+              !hiddenOriginalText.has(child.nextSibling)
+            ) {
               const next = child.nextSibling;
               child.nodeValue += next.nodeValue;
               next.remove();
@@ -4134,8 +4367,8 @@ export class Translator {
       if (sourceLinks.length) {
         const branches = getLinkBranches(sourceLinks, hostNode);
         if (branches.size) {
-          // Moving a custom element to the original-text backup can run its
-          // disconnectedCallback and destroy the link or its page state.
+          // Wrapping a custom element (e.g. wrapOriginal) or moving it across
+          // parents can trigger disconnectedCallback and reset its page state.
           branches.forEach((node) => this.#linkBoundaries.add(node));
           this.#translateChildGroups(nodes, hostNode, deLang, options);
           return;
@@ -4361,8 +4594,8 @@ export class Translator {
       }
 
       // 还原/清理（如区域模式按住第二次）可能已把本译文容器从文档移除，
-      // 此时丢弃过期结果：继续执行会把包裹/隐藏原文等 DOM 变更作用到已还原的
-      // 原文上（仅译文模式下原文会被搬走消失），并把脱离文档的 wrapper 重新
+      // 此时丢弃过期结果：继续执行会把包裹/就地隐藏原文等 DOM 变更作用到已还原的
+      // 原文上（仅译文模式下原文会被错误隐藏），并把脱离文档的 wrapper 重新
       // 登记进 #translationNodes 造成状态泄漏。
       if (!wrapper.isConnected || (options.valid && !options.valid())) return;
 
@@ -4399,6 +4632,13 @@ export class Translator {
             isHide: hideOrigin,
           };
           this.#translationNodes.set(wrapper, translationData);
+
+          // 高亮词汇需在就地隐藏之前执行，避免文本节点置空后无法匹配收藏词
+          if (highlightWords === OPT_HIGHLIGHT_WORDS_AFTERTRANS) {
+            this.#favoriteHighlightScopes.add(hostNode);
+            [...nodes].forEach((node) => this.#highlightWordsDeeply(node));
+          }
+
           if (hideOrigin) {
             this.#removeOriginal(translationData, wrapper);
           }
@@ -4411,12 +4651,6 @@ export class Translator {
             grandStyle,
             "grandStyle"
           );
-
-          // 高亮词汇
-          if (highlightWords === OPT_HIGHLIGHT_WORDS_AFTERTRANS) {
-            this.#favoriteHighlightScopes.add(hostNode);
-            [...nodes].forEach((node) => this.#highlightWordsDeeply(node));
-          }
           // 依据 Chrome MV3 合规要求，已移除 transEndHook 动态脚本执行；保留兼容读取不报错。
         },
         nodes
@@ -5406,6 +5640,7 @@ overflow-wrap: anywhere !important;`;
     return nodes;
   }
 
+  // 仅用于兼容历史版本或 Turbo 缓存残留的 <template> 原文备份
   #getTranslationBackup(wrapper) {
     return wrapper.querySelector(
       `:scope > template.${Translator.KISS_CLASS.backup}`
@@ -5487,6 +5722,11 @@ overflow-wrap: anywhere !important;`;
       return;
     }
 
+    if (data.isHide || Boolean(source.closest?.(HIDDEN_ORIGINAL_SELECTOR))) {
+      this.#activateConnectedSourceLink(host, source, link, url, event);
+      return;
+    }
+
     // Let the site's listeners cancel navigation on the original anchor,
     // including when the link would otherwise open another tab.
     if (!host.contains(source) || source.href !== url.href) return;
@@ -5495,6 +5735,70 @@ overflow-wrap: anywhere !important;`;
     source.click();
   }
 
+  #dispatchSourceLinkActivation(host, source, event) {
+    const targetWindow = host.ownerDocument?.defaultView || window;
+    const sourceEvent = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: event.view ?? null,
+      detail: event.detail,
+      screenX: event.screenX,
+      screenY: event.screenY,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      button: event.button,
+      buttons: event.buttons,
+    });
+
+    let reachedWindow = false;
+    let handledBySite = false;
+    // Listen on targetWindow in the bubble phase so site handlers run first;
+    // record whether they cancelled the event, then suppress the synthetic
+    // click's default action so only the original trusted click navigates.
+    const suppressSourceDefault = (e) => {
+      if (e !== sourceEvent) return;
+      reachedWindow = true;
+      handledBySite = e.defaultPrevented;
+      e.preventDefault();
+    };
+    targetWindow.addEventListener("click", suppressSourceDefault);
+    let notCancelled = true;
+    try {
+      notCancelled = source.dispatchEvent(sourceEvent);
+    } finally {
+      targetWindow.removeEventListener("click", suppressSourceDefault);
+    }
+
+    const sourceNavigated = !reachedWindow && notCancelled;
+    if (!reachedWindow) {
+      handledBySite = !notCancelled;
+    }
+    return { handledBySite, sourceNavigated };
+  }
+
+  // 对就地隐藏或已接回宿主的原链接派发合成点击：让站点事件监听先运行并同步动态 href/download，
+  // 若站点未拦截则放行原可信点击完成导航（保留用户手势与原生下载能力）。
+  #activateConnectedSourceLink(host, source, link, url, event) {
+    if (!host.contains(source) || source.href !== url.href) {
+      return { sourceNavigated: false };
+    }
+    const { handledBySite, sourceNavigated } =
+      this.#dispatchSourceLinkActivation(host, source, event);
+
+    event.stopImmediatePropagation();
+    const updatedUrl =
+      !handledBySite && !sourceNavigated && host.contains(source)
+        ? this.#syncTranslatedLinkAttributes(source, link, host.baseURI)
+        : null;
+
+    if (handledBySite || sourceNavigated || !updatedUrl) {
+      event.preventDefault();
+    }
+    return { sourceNavigated };
+  }
+
+  // 兼容历史 <template> 原文备份中的链接激活（新译文均走就地隐藏路径）
   #activateBackedUpLink(wrapper, backup, source, link, url, event) {
     const host = wrapper.parentNode;
     const { content } = backup;
@@ -5542,56 +5846,13 @@ overflow-wrap: anywhere !important;`;
       if (this.#rule.transOrder === "translation-first") wrapper.after(content);
       else wrapper.before(content);
 
-      if (!host.contains(source) || source.href !== url.href) return;
-
-      const targetWindow = host.ownerDocument?.defaultView || window;
-      const sourceEvent = new MouseEvent("click", {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        view: event.view ?? null,
-        detail: event.detail,
-        screenX: event.screenX,
-        screenY: event.screenY,
-        clientX: event.clientX,
-        clientY: event.clientY,
-        button: event.button,
-        buttons: event.buttons,
-      });
-
-      let reachedWindow = false;
-      let handledBySite = false;
-      // Listen on targetWindow in the bubble phase so site handlers run first;
-      // record whether they cancelled the event, then suppress the synthetic
-      // click's default action so only the original trusted click navigates.
-      const suppressSourceDefault = (e) => {
-        if (e !== sourceEvent) return;
-        reachedWindow = true;
-        handledBySite = e.defaultPrevented;
-        e.preventDefault();
-      };
-      targetWindow.addEventListener("click", suppressSourceDefault);
-      let notCancelled = true;
-      try {
-        notCancelled = source.dispatchEvent(sourceEvent);
-      } finally {
-        targetWindow.removeEventListener("click", suppressSourceDefault);
-      }
-
-      const sourceNavigated = !reachedWindow && notCancelled;
-      if (!reachedWindow) {
-        handledBySite = !notCancelled;
-      }
-
-      event.stopImmediatePropagation();
-      const updatedUrl =
-        !handledBySite && !sourceNavigated && host.contains(source)
-          ? this.#syncTranslatedLinkAttributes(source, link, host.baseURI)
-          : null;
-
-      if (handledBySite || sourceNavigated || !updatedUrl) {
-        event.preventDefault();
-      }
+      const { sourceNavigated } = this.#activateConnectedSourceLink(
+        host,
+        source,
+        link,
+        url,
+        event
+      );
       if (sourceNavigated) {
         deferRestore = true;
       }
@@ -5605,16 +5866,6 @@ overflow-wrap: anywhere !important;`;
         restoreBackup();
       }
     }
-  }
-
-  #getOrCreateTranslationBackup(wrapper) {
-    let backup = this.#getTranslationBackup(wrapper);
-    if (!backup) {
-      backup = document.createElement("template");
-      backup.className = Translator.KISS_CLASS.backup;
-      wrapper.appendChild(backup);
-    }
-    return backup;
   }
 
   #getOriginalStyleClass(style) {
@@ -5667,6 +5918,17 @@ overflow-wrap: anywhere !important;`;
     if (newClass) originalWrapper.classList.add(newClass);
   }
 
+  #isHiddenOriginalNode(node) {
+    if (!node) return false;
+    if (node.nodeType === Node.TEXT_NODE) {
+      return hiddenOriginalText.has(node);
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      return node.getAttribute(HIDDEN_ORIGINAL_ATTR) === "true";
+    }
+    return false;
+  }
+
   #tryAdoptExistingTranslationHost(hostNode) {
     if (!Translator.isElementOrFragment(hostNode)) return false;
 
@@ -5690,11 +5952,29 @@ overflow-wrap: anywhere !important;`;
       const nodes = originalWrapper
         ? Array.from(originalWrapper.childNodes)
         : collectedNodes;
+      const isHide =
+        hasBackupNodes ||
+        collectedNodes.some((node) => this.#isHiddenOriginalNode(node));
       this.#translationNodes.set(wrapper, {
         nodes,
         originalWrapper,
-        isHide: hasBackupNodes,
+        isHide,
       });
+      if (isHide && !originalWrapper) {
+        let hasHiddenText = false;
+        nodes.forEach((node) => {
+          if (
+            node.nodeType === Node.TEXT_NODE &&
+            hiddenOriginalText.has(node)
+          ) {
+            hiddenTextOwners.set(node, wrapper);
+            hasHiddenText = true;
+          }
+        });
+        if (hasHiddenText && !this.#wasNormalized(wrapper)) {
+          this.#armNormalizeCanary(wrapper);
+        }
+      }
       if (hasFavoriteHighlights(this.#rule.highlightWords)) {
         nodes.forEach((node) => this.#favoriteSourceGroups.set(node, nodes));
       }
@@ -5716,10 +5996,18 @@ overflow-wrap: anywhere !important;`;
     const parentElement = el.parentElement;
     this.#processedNodes.delete(parentElement);
 
+    // 若待清理译文正处于悬浮临时还原态，同步清理引用避免后续 mouseout 死锁
+    if (el === this.#transOnlyRevertTarget) {
+      this.#clearTransOnlyRevertTimer();
+      this.#transOnlyRevertTarget = null;
+    }
+
     // 如果是仅显示译文模式，先恢复原文
     const data = this.#translationNodes.get(el);
     if (data?.isHide) {
       this.#restoreOriginal(el, data);
+    } else {
+      this.#clearNormalizeCanary(el);
     }
     if (data?.originalWrapper) {
       this.#unwrapOriginal(data.originalWrapper);
@@ -5732,26 +6020,24 @@ overflow-wrap: anywhere !important;`;
     this.#cleanupSourceArtifacts(parentElement);
   }
 
-  // 恢复原文
+  // 恢复原文（优先兼容历史 template 备份，默认就地恢复文本与元素可见性）
   #restoreOriginal(el, data) {
     const content = this.#getTranslationBackup(el)?.content;
-    const originalUnits = content
-      ? Array.from(content.childNodes)
-      : this.#getOriginalUnits(data);
-    if (content?.hasChildNodes() && el !== this.#transOnlyRevertTarget) {
-      // Restore the live backup in DOM order. A site may have already moved
-      // individual source nodes to another position while the group was hidden.
-      const { originalWrapper } = data;
-      if (originalWrapper?.parentNode === content) {
-        data.nodes = Array.from(originalWrapper.childNodes);
-      } else {
-        data.nodes = originalUnits;
-        data.originalWrapper = null;
+    if (content?.hasChildNodes()) {
+      const originalUnits = Array.from(content.childNodes);
+      if (el !== this.#transOnlyRevertTarget) {
+        // Restore the live backup in DOM order. A site may have already moved
+        // individual source nodes to another position while the group was hidden.
+        const { originalWrapper } = data;
+        if (originalWrapper?.parentNode === content) {
+          data.nodes = Array.from(originalWrapper.childNodes);
+        } else {
+          data.nodes = originalUnits;
+          data.originalWrapper = null;
+        }
       }
-    }
-    if (originalUnits.length) {
       const parent = el.parentElement;
-      if (parent) {
+      if (parent && originalUnits.length) {
         const sourceParents = originalUnits.map((node) => node.parentNode);
         this.#withIgnoredMutations([...sourceParents, parent], () => {
           const frag = document.createDocumentFragment();
@@ -5771,18 +6057,235 @@ overflow-wrap: anywhere !important;`;
           }
         });
       }
+      return;
+    }
+
+    const originalUnits = this.#getOriginalUnits(data);
+    if (!originalUnits.length) {
+      this.#clearNormalizeCanary(el);
+      return;
+    }
+
+    // 若宿主在仅译文隐藏期间调用了 parent.normalize()，浏览器会移除被置空的文本节点与哨兵；
+    // 在还原原文前先将它们按原位重挂回宿主父容器，避免写回已脱离节点导致页面留白。
+    if (this.#wasNormalized(el)) {
+      this.#reattachNormalizedTextNodes(el, data, null, {
+        suppressRemoved: true,
+      });
+    }
+    this.#clearNormalizeCanary(el);
+
+    const textTargets = originalUnits.filter(
+      (node) => node.nodeType === Node.TEXT_NODE && hiddenOriginalText.has(node)
+    );
+    const restore = () => {
+      originalUnits.forEach((node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          if (hiddenOriginalText.has(node)) {
+            const saved = hiddenOriginalText.get(node);
+            hiddenOriginalText.delete(node);
+            hiddenTextOwners.delete(node);
+            // 若宿主框架已在隐藏期间写入新文本，保留新值不被旧原文覆盖
+            if (node.nodeValue === "") {
+              node.nodeValue = saved;
+            }
+          }
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          node.removeAttribute(HIDDEN_ORIGINAL_ATTR);
+        }
+      });
+    };
+
+    if (textTargets.length) {
+      this.#withIgnoredMutations(textTargets, restore);
+    } else {
+      restore();
     }
   }
 
-  // 隐藏原文显示单元
-  #removeOriginal(data, wrapper) {
-    const originalUnits = this.#getOriginalUnits(data);
-    if (originalUnits.length && wrapper) {
-      const backup = this.#getOrCreateTranslationBackup(wrapper);
-      const parent = originalUnits[0].parentNode;
-      this.#withIgnoredMutations([parent], () => {
-        originalUnits.forEach((node) => backup.content.appendChild(node));
+  // 在译文 wrapper 内放置空文本哨兵，用于识别宿主对父容器调用 normalize()
+  #armNormalizeCanary(wrapper) {
+    if (!wrapper) return;
+    let canary = normalizeCanaries.get(wrapper);
+    if (!canary) {
+      canary = document.createTextNode("");
+      normalizeCanaries.set(wrapper, canary);
+    }
+    if (canary.parentNode !== wrapper) {
+      wrapper.appendChild(canary);
+    }
+  }
+
+  #clearNormalizeCanary(wrapper) {
+    if (!wrapper) return;
+    const canary = normalizeCanaries.get(wrapper);
+    if (canary) {
+      normalizeCanaries.delete(wrapper);
+      canary.remove();
+    }
+  }
+
+  #wasNormalized(wrapper) {
+    if (!wrapper) return false;
+    const canary = normalizeCanaries.get(wrapper);
+    return Boolean(canary && canary.parentNode === null);
+  }
+
+  // 判断被移除的空文本节点是否属于 normalize() 误清（而非框架主动 removeChild 或清空容器）
+  #getNormalizedHiddenTextOwner(node, parent, externalHiddenTextMutations) {
+    if (
+      node.nodeType !== Node.TEXT_NODE ||
+      node.parentNode !== null ||
+      node.nodeValue !== "" ||
+      externalHiddenTextMutations.has(node) ||
+      !hiddenOriginalText.has(node)
+    ) {
+      return null;
+    }
+    const wrapper = hiddenTextOwners.get(node);
+    if (!wrapper || wrapper === this.#transOnlyRevertTarget) return null;
+    if (wrapper.parentNode !== parent || !parent?.isConnected) return null;
+    const data = this.#translationNodes.get(wrapper);
+    if (
+      !data?.isHide ||
+      data.originalWrapper ||
+      !data.nodes?.includes(node) ||
+      !this.#wasNormalized(wrapper)
+    ) {
+      return null;
+    }
+    return wrapper;
+  }
+
+  #recordTemporarySourceMove(parent, { added = [], removed = [] }) {
+    if (!parent || (!added.length && !removed.length)) return;
+    const pending = temporarySourceMoves.get(parent);
+    const moves = pending || { added: new Set(), removed: new Set() };
+    if (!pending) temporarySourceMoves.set(parent, moves);
+    added.forEach((node) => moves.added.add(node));
+    removed.forEach((node) => moves.removed.add(node));
+    queueMicrotask(() => {
+      added.forEach((node) => moves.added.delete(node));
+      removed.forEach((node) => moves.removed.delete(node));
+      if (
+        !moves.added.size &&
+        !moves.removed.size &&
+        temporarySourceMoves.get(parent) === moves
+      ) {
+        temporarySourceMoves.delete(parent);
+      }
+    });
+  }
+
+  // 将因 parent.normalize() 被浏览器清理的就地隐藏空文本节点按原位重新挂回父容器
+  #reattachNormalizedTextNodes(
+    wrapper,
+    data,
+    hints = null,
+    { suppressRemoved = false } = {}
+  ) {
+    const parent = wrapper?.parentNode;
+    if (!parent || data?.originalWrapper || !data?.nodes?.length) return [];
+
+    const nodes = data.nodes;
+    const reattached = [];
+    // 自右向左恢复：同一批次多个相邻空文本均被 normalize() 移除时，
+    // 右侧节点先落位后，左侧节点可直接以其为 nextSibling 锚点，精确保持原始 DOM 顺序。
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const node = nodes[i];
+      if (
+        node.nodeType !== Node.TEXT_NODE ||
+        node.parentNode !== null ||
+        node.nodeValue !== "" ||
+        !hiddenOriginalText.has(node)
+      ) {
+        continue;
+      }
+
+      const hint = hints?.get(node);
+      let inserted = false;
+      if (hint?.nextSibling?.parentNode === parent) {
+        parent.insertBefore(node, hint.nextSibling);
+        inserted = true;
+      } else if (hint?.previousSibling?.parentNode === parent) {
+        parent.insertBefore(node, hint.previousSibling.nextSibling);
+        inserted = true;
+      }
+
+      if (!inserted) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          if (nodes[j].parentNode === parent) {
+            parent.insertBefore(node, nodes[j]);
+            inserted = true;
+            break;
+          }
+        }
+      }
+
+      if (!inserted) {
+        for (let j = i - 1; j >= 0; j--) {
+          if (nodes[j].parentNode === parent) {
+            parent.insertBefore(node, nodes[j].nextSibling);
+            inserted = true;
+            break;
+          }
+        }
+      }
+
+      if (!inserted) {
+        if (this.#rule.transOrder === "translation-first") {
+          parent.insertBefore(node, wrapper.nextSibling);
+        } else {
+          parent.insertBefore(node, wrapper);
+        }
+      }
+
+      reattached.push(node);
+    }
+
+    if (reattached.length) {
+      this.#recordTemporarySourceMove(parent, {
+        added: reattached,
+        removed: suppressRemoved ? reattached : [],
       });
+    }
+    return reattached;
+  }
+
+  // 隐藏原文显示单元（就地隐藏：文本节点置空缓存，元素加隐藏属性，不改变 parentNode）
+  #removeOriginal(data, wrapper = null) {
+    const originalUnits = this.#getOriginalUnits(data);
+    if (!originalUnits.length) return;
+
+    const textTargets = originalUnits.filter(
+      (node) => node.nodeType === Node.TEXT_NODE
+    );
+    const hide = () => {
+      originalUnits.forEach((node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          if (!hiddenOriginalText.has(node)) {
+            hiddenOriginalText.set(node, node.nodeValue ?? "");
+          }
+          if (wrapper) {
+            hiddenTextOwners.set(node, wrapper);
+          }
+          if (node.nodeValue !== "") {
+            node.nodeValue = "";
+          }
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          node.setAttribute(HIDDEN_ORIGINAL_ATTR, "true");
+        }
+      });
+    };
+
+    if (textTargets.length) {
+      this.#withIgnoredMutations(textTargets, hide);
+      if (wrapper && !data?.originalWrapper) {
+        this.#armNormalizeCanary(wrapper);
+      }
+    } else {
+      hide();
+      this.#clearNormalizeCanary(wrapper);
     }
   }
 
@@ -5808,6 +6311,14 @@ overflow-wrap: anywhere !important;`;
         this.#withViewportAnchor(() => {
           if (br) br.hidden = false;
           if (space) space.hidden = false;
+          if (el === this.#transOnlyRevertTarget) {
+            // 悬浮还原期间译文 .inner 被临时隐藏；切回双语时必须恢复显示并清空追踪状态
+            const inner = el.querySelector(
+              `:scope > .${Translator.KISS_CLASS.inner}`
+            );
+            if (inner) inner.style.display = "";
+            this.#transOnlyRevertTarget = null;
+          }
           this.#restoreOriginal(el, data);
         });
         this.#translationNodes.set(el, { ...data, isHide: false });
@@ -5866,23 +6377,31 @@ overflow-wrap: anywhere !important;`;
       const data = this.#translationNodes.get(wrapper);
       if (!data) return;
 
+      // 在包裹/解包前先还原再重隐藏，确保隐藏状态在内部节点与 originalWrapper 之间干净迁移；
+      // 悬浮临时还原中的条目保持可见，不重隐藏以免译文与原文同时消失。
+      const isActivelyHidden = Boolean(
+        data.isHide && wrapper !== this.#transOnlyRevertTarget
+      );
       if (wrapOriginal === "true" && !data.originalWrapper) {
+        if (isActivelyHidden) this.#restoreOriginal(wrapper, data);
         const originalWrapper = this.#wrapOriginalNodes(
           data.nodes,
           originalTextStyle
         );
+        const nextData = originalWrapper ? { ...data, originalWrapper } : data;
         if (originalWrapper) {
-          this.#translationNodes.set(wrapper, {
-            ...data,
-            originalWrapper,
-          });
+          this.#translationNodes.set(wrapper, nextData);
         }
+        if (isActivelyHidden) this.#removeOriginal(nextData, wrapper);
       } else if (wrapOriginal !== "true" && data.originalWrapper) {
+        if (isActivelyHidden) this.#restoreOriginal(wrapper, data);
         this.#unwrapOriginal(data.originalWrapper);
-        this.#translationNodes.set(wrapper, {
+        const nextData = {
           ...data,
           originalWrapper: null,
-        });
+        };
+        this.#translationNodes.set(wrapper, nextData);
+        if (isActivelyHidden) this.#removeOriginal(nextData, wrapper);
       }
     });
   }
@@ -6016,6 +6535,7 @@ overflow-wrap: anywhere !important;`;
     this.#holdProcessGenerations = new WeakMap();
     this.#plainTextPreprocessingNodes = new Map();
     this.#ignoredMutationTargets = new WeakSet();
+    this.#normalizeRecoveryCounts = new WeakMap();
     this.#io = this.#createIntersectionObserver();
   }
 
@@ -6184,6 +6704,9 @@ overflow-wrap: anywhere !important;`;
 
   #hideOriginalTemporarily(wrapper) {
     const data = this.#translationNodes.get(wrapper);
+    if (this.#transOnlyRevertTarget === wrapper) {
+      this.#transOnlyRevertTarget = null;
+    }
     if (!data) return;
     this.#withViewportAnchor(() => {
       this.#removeOriginal(data, wrapper);
@@ -6192,7 +6715,6 @@ overflow-wrap: anywhere !important;`;
       );
       if (inner) inner.style.display = "";
     });
-    this.#transOnlyRevertTarget = null;
   }
 
   // 注入JS/CSS
@@ -6508,6 +7030,7 @@ overflow-wrap: anywhere !important;`;
   // 开启翻译
   enable() {
     if (this.#editorPaused) return;
+    this.#cancelScheduledAutoRun();
     // SPA restarts and popup replies read the switch while terminology is still loading.
     this.#rule.transOpen = "true";
 
@@ -6592,6 +7115,7 @@ overflow-wrap: anywhere !important;`;
 
   // Explicitly switching off also cancels a start still waiting for the DOM or terminology.
   disable() {
+    this.#cancelScheduledAutoRun();
     this.#rule.transOpen = "false";
     if (this.#enabled || this.#terminologyLoading)
       this.#deactivateTranslation();
@@ -6636,7 +7160,11 @@ overflow-wrap: anywhere !important;`;
 
   // 切换是否翻译
   toggle() {
-    this.#enabled || this.#terminologyLoading ? this.disable() : this.enable();
+    this.#enabled ||
+    this.#terminologyLoading ||
+    (this.#hydrationCleanup && this.#rule.transOpen === "true")
+      ? this.disable()
+      : this.enable();
   }
 
   toggleTransOnly() {
@@ -6672,7 +7200,7 @@ overflow-wrap: anywhere !important;`;
 
   // 停止运行
   stop({ preserveInjector = false } = {}) {
-    document.removeEventListener("DOMContentLoaded", this.#run);
+    this.#cancelScheduledAutoRun();
     this.#deactivateTranslation();
     this.setTouchMode("off");
     document.removeEventListener(
