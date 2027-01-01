@@ -4,7 +4,7 @@ import { resolveRuleContext } from "./rules";
 import { saveSiteRule } from "./ruleEditorStorage";
 import { DEFAULT_RULE, GLOBLA_RULE } from "../config";
 import { getRulesWithDefault } from "./storage";
-import { getDomainOptions } from "./url";
+import { getDomainOptions, toSiteRulePattern } from "./url";
 
 jest.mock("./storage", () => ({ getRulesWithDefault: jest.fn() }));
 jest.mock("./subRules", () => ({ loadOrFetchSubRules: jest.fn() }));
@@ -61,7 +61,7 @@ beforeEach(async () => {
       effective: { ...context.effective, ...patch },
       site: {
         ...DEFAULT_RULE,
-        pattern: "localhost",
+        pattern: "://localhost/",
         ...context.site,
         ...patch,
       },
@@ -77,7 +77,10 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
-test.each([null, { ...DEFAULT_RULE, pattern: "localhost", autoScan: "true" }])(
+test.each([
+  null,
+  { ...DEFAULT_RULE, pattern: "://localhost/", autoScan: "true" },
+])(
   "opening preserves inherited or saved scanning without writing a rule: %p",
   async (site) => {
     session.dispose();
@@ -114,7 +117,7 @@ test("adds selectors to the draft and persists only on explicit save", async () 
   await session.save();
   expect(saveSiteRule).toHaveBeenCalledWith(
     expect.objectContaining({
-      patch: { selector: ".story, main > p", pattern: "localhost" },
+      patch: { selector: ".story, main > p", pattern: "://localhost/" },
     })
   );
   expect(session.state.dirty).toBe(false);
@@ -466,7 +469,7 @@ test("route changes keep the draft until the reload decision is made", async () 
     expect(saveSiteRule).toHaveBeenCalledWith(
       expect.objectContaining({
         href: "http://localhost/",
-        patch: { pattern: "localhost", selector: "main" },
+        patch: { pattern: "://localhost/", selector: "main" },
       })
     );
     expect(session.href).toContain("other-page");
@@ -483,8 +486,12 @@ test.each([
 ])("new rule domains match popup options for %s", async (href) => {
   session.href = href;
   await session.load();
-  expect(session.state.pattern).toBe(getDomainOptions(href)[0]);
-  expect(session.state.domainOptions).toEqual(getDomainOptions(href));
+  expect(session.state.pattern).toBe(
+    toSiteRulePattern(href, getDomainOptions(href)[0])
+  );
+  expect(session.state.domainOptions).toEqual(
+    getDomainOptions(href).map((scope) => toSiteRulePattern(href, scope))
+  );
   expect(saveSiteRule).not.toHaveBeenCalled();
 });
 
@@ -652,8 +659,12 @@ test("right-click cancels picking and suppresses the page context menu", () => {
 });
 
 test("pattern defaults to the popup domain and draft renaming can be undone and redone", async () => {
-  expect(session.state.pattern).toBe("localhost");
-  expect(session.state.domainOptions).toEqual(getDomainOptions(session.href));
+  expect(session.state.pattern).toBe("://localhost/");
+  expect(session.state.domainOptions).toEqual(
+    getDomainOptions(session.href).map((scope) =>
+      toSiteRulePattern(session.href, scope)
+    )
+  );
   session.setPattern(" https://localhost/article/* ");
   await session.commitPattern();
   expect(session.state.pattern).toBe("https://localhost/article/*");
@@ -662,7 +673,7 @@ test("pattern defaults to the popup domain and draft renaming can be undone and 
   expect(saveSiteRule).not.toHaveBeenCalled();
   await session.history();
   await session.history();
-  expect(session.state.pattern).toBe("localhost");
+  expect(session.state.pattern).toBe("://localhost/");
   await session.history(true);
   expect(session.state.pattern).toBe("https://localhost/article/*");
   await session.save();

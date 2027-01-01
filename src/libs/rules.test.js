@@ -5,6 +5,7 @@ import {
   matchRule,
   saveRule,
 } from "./rules";
+import { getDomainOptions, toSiteRulePattern } from "./url";
 import { getDisabledSubRules, getRulesWithDefault, saveEdit } from "./storage";
 import { loadOrFetchSubRules } from "./subRules";
 import { BUILTIN_RULES, GLOBLA_RULE } from "../config/rules";
@@ -82,9 +83,25 @@ describe("official rule URL boundaries", () => {
     ["https://go.dev/doc/install", "://go.dev/doc/", true],
     ["https://go.dev/tour/", "://go.dev/doc/", false],
     ["https://example.org/go.dev/doc/install", "://go.dev/doc/", false],
+    ["https://github.com:8443/project", "://github.com/", true],
+    ["https://example.org/path/https://github.com/", "://github.com/", false],
+    ["https://example.org/?next=https://github.com/", "://github.com/", false],
+    ["https://github.com@example.org/", "://github.com/", false],
+    ["ftp://github.com/", "://github.com/", false],
     ["https://team.notion.site/page", "://*.notion.site/", true],
     ["https://notion.site/page", "://*.notion.site/", false],
     ["https://team.notion.site.example.org/", "://*.notion.site/", false],
+    [
+      "https://example.org/?next=https://team.notion.site/",
+      "://*.notion.site/",
+      false,
+    ],
+    ["http://localhost:3000/page", "://localhost:3000/", true],
+    ["http://localhost:3001/page", "://localhost:3000/", false],
+    ["http://localhost/page", "://localhost:80/", true],
+    ["http://localhost:3001/page", "://localhost:*/", true],
+    ["http://localhost/page", "://localhost:*/", false],
+    ["http://[::1]:3000/page", "://[::1]:3000/", true],
     ["https://bugs.example.org/show_bug.cgi?id=1", "/show_bug.cgi", true],
   ])("matches %s against %s: %s", (href, pattern, expected) => {
     expect(matchesRulePattern(href, pattern)).toBe(expected);
@@ -359,6 +376,123 @@ describe("rules enabled state", () => {
     });
     expect(result[1]).toBe(other);
     expect(latest).toEqual([other, existing, GLOBLA_RULE]);
+  });
+
+  test("saves a new site rule ahead of broader wildcard rules and updates existing rules in place", async () => {
+    const pattern = "://github.com/";
+    const wildcard = { pattern: "*.com", transOpen: "false" };
+    const href = "https://github.com/project";
+    getRulesWithDefault.mockResolvedValue([wildcard, GLOBLA_RULE]);
+
+    await saveRule({ pattern, transOpen: "true" });
+    const firstSave = (await saveEdit.mock.results[0].value).value;
+    expect(firstSave[0]).toMatchObject({ pattern, transOpen: "true" });
+    expect(firstSave.slice(1)).toEqual([wildcard, GLOBLA_RULE]);
+    expect(
+      deriveRuleContext(href, { personalRules: firstSave }).site.pattern
+    ).toBe(pattern);
+
+    // 即使全局规则 * 和路径规则排在前面，精确更新已有整站规则也原位更新，不重排顺序。
+    const guideRule = { pattern: "github.com/guide/", selector: ".guide" };
+    getRulesWithDefault.mockResolvedValue([
+      GLOBLA_RULE,
+      guideRule,
+      { ...firstSave[0], selector: "article" },
+    ]);
+    await saveRule({ pattern, toLang: "ja" });
+    const secondSave = (await saveEdit.mock.results[1].value).value;
+    expect(secondSave.map((item) => item.pattern)).toEqual([
+      "*",
+      guideRule.pattern,
+      pattern,
+    ]);
+    expect(secondSave[2]).toMatchObject({
+      pattern,
+      selector: "article",
+      toLang: "ja",
+    });
+  });
+
+  test.each([
+    ["https://example.com/page", ["://example.com/"]],
+    [
+      "https://docs.example.com/page",
+      ["://docs.example.com/", "://*.example.com/"],
+    ],
+    [
+      "https://a.b.example.com/page",
+      ["://a.b.example.com/", "://*.b.example.com/"],
+    ],
+    [
+      "http://localhost:3000/page",
+      ["://localhost:3000/", "://localhost:*/", "://localhost/"],
+    ],
+    ["http://[::1]:3000/page", ["://[::1]:3000/", "://[::1]:*/", "://[::1]/"]],
+    [
+      "file:///C:/docs/my%20notes.html",
+      ["/C:/docs/my%20notes.html", "/C:/docs/*", "*.html", "my%20notes.html"],
+    ],
+  ])(
+    "every generated site rule option matches its source page: %s",
+    (href, expectedPatterns) => {
+      const patterns = getDomainOptions(href).map((scope) =>
+        toSiteRulePattern(href, scope)
+      );
+      expect(patterns).toEqual(expectedPatterns);
+      for (const pattern of patterns) {
+        expect(matchesRulePattern(href, pattern)).toBe(true);
+      }
+    }
+  );
+
+  test("preserves subscription selectors when a popup saves a new site rule", async () => {
+    const pattern = "://github.com/";
+    const href = "https://github.com/project";
+    const subRules = [
+      { pattern: "://github.com/", selector: ".markdown-body" },
+    ];
+    getRulesWithDefault.mockResolvedValue([GLOBLA_RULE]);
+
+    await saveRule({ pattern, toLang: "ja" });
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules[0].selector).toBe("");
+    expect(
+      deriveRuleContext(href, { personalRules: savedRules, subRules }).effective
+    ).toMatchObject({
+      selector: ".markdown-body",
+      toLang: "ja",
+    });
+  });
+
+  test("updates an existing same-host legacy rule in place without losing its advanced fields", async () => {
+    const href = "https://example.com/post";
+    const legacy = {
+      pattern: "example.com",
+      selector: "+.article",
+      keepSelector: ".keep",
+      terms: "foo=bar",
+    };
+    const subRules = [{ pattern: "://example.com/", selector: ".sub-main" }];
+    getRulesWithDefault.mockResolvedValue([GLOBLA_RULE, legacy]);
+
+    await saveRule({ pattern: "://example.com/", toLang: "ja" });
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules).toHaveLength(2);
+    expect(savedRules[1]).toMatchObject({
+      pattern: "example.com",
+      selector: "+.article",
+      keepSelector: ".keep",
+      terms: "foo=bar",
+      toLang: "ja",
+    });
+    expect(
+      deriveRuleContext(href, { personalRules: savedRules, subRules }).effective
+    ).toMatchObject({
+      selector: ".sub-main, .article",
+      keepSelector: ".keep",
+      terms: "foo=bar",
+      toLang: "ja",
+    });
   });
 
   test.each([

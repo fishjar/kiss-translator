@@ -50,7 +50,7 @@ import {
 import { saveRule } from "../../libs/rules";
 import { getRulesWithDefault } from "../../libs/storage";
 import { logger } from "../../libs/log";
-import { getDomainOptions } from "../../libs/url";
+import { getDomainOptions, toSiteRulePattern } from "../../libs/url";
 import {
   getCompactStylePreviewCode,
   useAllTextStyles,
@@ -641,9 +641,11 @@ export default function PopupCont({
       if (activeRef.current) setEditorOpening(false);
     }
   }, [canEditRule, processActions, sendPageMessage, resetLater]);
+  const siteRulePattern = toSiteRulePattern(currentHref, selectedDomain);
+
   const handleSaveRule = useCallback(async () => {
     if (
-      !selectedDomain ||
+      !siteRulePattern ||
       savePendingRef.current ||
       ruleUpdatePendingRef.current ||
       translationTogglePendingRef.current
@@ -651,7 +653,13 @@ export default function PopupCont({
       return;
     savePendingRef.current = true;
     setSaveStatus("saving");
-    const savedRule = { ...ruleRef.current, pattern: selectedDomain };
+    // 仅持久化弹窗自身管理的字段，避免新建站点规则时将订阅/全局合并后的选择器等高级字段固化进个人规则。
+    const savedRule = { pattern: siteRulePattern };
+    for (const name of ["transOpen", ...POPUP_RULE_FIELDS]) {
+      if (ruleRef.current?.[name] !== undefined) {
+        savedRule[name] = ruleRef.current[name];
+      }
+    }
     try {
       const response =
         isExt && isContent
@@ -670,7 +678,7 @@ export default function PopupCont({
     } finally {
       savePendingRef.current = false;
     }
-  }, [selectedDomain, isContent]);
+  }, [siteRulePattern, isContent]);
 
   useEffect(() => {
     let active = true;
@@ -780,7 +788,9 @@ export default function PopupCont({
       normalizedValue(name, baselineRule?.[name])
   );
   const isDirty = (name) => dirtyFields.includes(name);
-  const hasSavedRule = savedPatterns.includes(selectedDomain);
+  const hasSavedRule =
+    savedPatterns.includes(siteRulePattern) ||
+    savedPatterns.includes(selectedDomain);
   const saved = hasSavedRule && !dirtyFields.length;
   const blockedControls = isInCurrentBlacklist || !canTranslatePage;
   const fieldLabels = {

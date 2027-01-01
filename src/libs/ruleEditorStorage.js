@@ -25,7 +25,7 @@ import { logger } from "./log";
 import { trySyncRules } from "./sync";
 import { isExt } from "./client";
 import { sendBgMsg } from "./msg";
-import { getDomainOptions } from "./url";
+import { getDomainOptions, toSiteRulePattern } from "./url";
 
 const EDITABLE_FIELDS = [...SELECTOR_FIELDS, "autoScan", "pattern"];
 let writeQueue = Promise.resolve();
@@ -46,7 +46,7 @@ export function writeSiteRule({
   const timestamp = Date.now();
   const write = async () => {
     hostnamePattern(href);
-    const defaultPattern = getDomainOptions(href)[0];
+    const defaultPattern = toSiteRulePattern(href, getDomainOptions(href)[0]);
     const previousPattern = expected?.pattern || defaultPattern;
     if (previousPattern === "*") throw new Error("invalid-pattern");
     const rawPattern = patch?.pattern ?? previousPattern;
