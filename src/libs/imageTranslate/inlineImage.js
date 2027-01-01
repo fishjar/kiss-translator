@@ -8,6 +8,7 @@ import { sendBgMsg } from "../msg";
 import { blobToDataUrl, readImageAsBlob } from "./imageReader";
 import { automaticLayoutRegions, imageDrawingRows } from "./layoutSelection";
 import { canvasLayer } from "./canvasLayer";
+import { createImageTaskId } from "./taskId";
 import { renderTranslatedCanvas } from "./synthesize";
 
 // 静态 td/th/table 会成为图片的 offsetParent，却不是绝对定位覆层的包含块。
@@ -230,10 +231,7 @@ export class InlineImages {
       if (!current()) return;
       const dataUrl = await blobToDataUrl(blob);
       if (!current()) return;
-      // 普通 HTTP 网页上可能没有 randomUUID。
-      entry.taskId =
-        crypto.randomUUID?.() ||
-        crypto.getRandomValues(new Uint32Array(4)).join("-");
+      entry.taskId = createImageTaskId();
       const response = await sendBgMsg(MSG_IMAGE_TRANSLATE_EXECUTE, {
         taskId: entry.taskId,
         action: "inline",

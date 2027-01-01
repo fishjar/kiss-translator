@@ -4,7 +4,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import DraggableResizable from "../../views/Selection/DraggableResizable";
 import { ScreenshotOverlay } from "./screenshotOverlay";
-import { APP_CONSTS, MSG_CAPTURE_VISIBLE_TAB } from "../../config";
+import {
+  APP_CONSTS,
+  MSG_CAPTURE_VISIBLE_TAB,
+  MSG_IMAGE_TRANSLATE_CANCEL,
+} from "../../config";
 import { sendBgMsg } from "../msg";
 import { cropAndCompressImage } from "./imageReader";
 import { downloadImageBlob } from "./downloadImage";
@@ -531,6 +535,35 @@ describe("ScreenshotOverlay", () => {
     );
     expect(callbacks.onLayoutChange).toHaveBeenLastCalledWith(automatic);
     expect(automaticLayoutRegions.has(automatic)).toBe(false);
+  });
+
+  test("cancels screenshot layout analysis by its task ID without randomUUID", async () => {
+    const original = globalThis.crypto;
+    globalThis.crypto = {
+      getRandomValues: original.getRandomValues.bind(original),
+    };
+    try {
+      let finish;
+      sendBgMsg.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      await act(async () => button("layout").click());
+      const { taskId } = sendBgMsg.mock.calls.slice(-1)[0][1];
+      expect(taskId).toEqual(expect.stringMatching(/.+/));
+      act(() => button("layout").click());
+      expect(sendBgMsg).toHaveBeenLastCalledWith(MSG_IMAGE_TRANSLATE_CANCEL, {
+        taskId,
+      });
+      await act(async () =>
+        finish({ success: true, result: { layout: { regions } } })
+      );
+      expect(callbacks.onLayoutChange).not.toHaveBeenCalled();
+      expect(button("download").disabled).toBe(false);
+    } finally {
+      globalThis.crypto = original;
+    }
   });
 
   test("locks new selection, movement and resize during analysis and external tasks only", async () => {

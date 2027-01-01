@@ -19,6 +19,7 @@ import {
 } from "../../config";
 import { readImageAsBlob, blobToDataUrl } from "./imageReader";
 import { downloadImageBlob } from "./downloadImage";
+import { createImageTaskId } from "./taskId";
 import { InlineImages } from "./inlineImage";
 import {
   isApiConfigured,
@@ -354,7 +355,7 @@ export class ImageHoverDetector {
       this.#isPinned = true;
       this.#renderButtons();
 
-      const taskId = crypto.randomUUID();
+      const taskId = createImageTaskId();
       this.#layoutTaskId = taskId;
       this.#abortController = new AbortController();
       try {

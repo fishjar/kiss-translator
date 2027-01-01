@@ -85,6 +85,34 @@ describe("ImageTranslateBox staged actions", () => {
     sendBgMsg.mockClear();
   });
 
+  test("translation and single-line retry get distinct task IDs without randomUUID", async () => {
+    const original = globalThis.crypto;
+    globalThis.crypto = {
+      getRandomValues: original.getRandomValues.bind(original),
+    };
+    try {
+      sendBgMsg.mockResolvedValueOnce({
+        success: true,
+        result: { items: [{ original: "hello", error: "timeout" }] },
+      });
+      await act(async () => header().onRunAction("all"));
+      sendBgMsg.mockResolvedValueOnce({
+        success: true,
+        result: { items: [{ translation: "你好" }] },
+      });
+      await act(async () => content().onRetryItem(0));
+      const [first, retry] = sendBgMsg.mock.calls.map(
+        ([, args]) => args.taskId
+      );
+      expect(first).toEqual(expect.stringMatching(/.+/));
+      expect(retry).toEqual(expect.stringMatching(/.+/));
+      expect(retry).not.toBe(first);
+      expect(content().items[0].translation).toBe("你好");
+    } finally {
+      globalThis.crypto = original;
+    }
+  });
+
   test("screenshots reuse translated lines and discard late previews after a new crop", async () => {
     const onScreenshotPreview = jest.fn();
     const imageBlob = new Blob(["original"]);

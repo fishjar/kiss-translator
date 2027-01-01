@@ -20,6 +20,7 @@ import {
 } from "../../config";
 import { cropAndCompressImage, blobToDataUrl } from "./imageReader";
 import { downloadImageBlob } from "./downloadImage";
+import { createImageTaskId } from "./taskId";
 import DualActionButton from "../../views/ImageTranslate/DualActionButton";
 import ImageLayoutOverlay from "../../views/ImageTranslate/ImageLayoutOverlay";
 import {
@@ -693,7 +694,7 @@ export class ScreenshotOverlay {
       this.#onLocalBusyChange?.(true);
       this.#render();
 
-      const taskId = crypto.randomUUID();
+      const taskId = createImageTaskId();
       this.#layoutTaskId = taskId;
       this.#abortController = new AbortController();
       try {

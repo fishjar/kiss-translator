@@ -25,6 +25,7 @@ import {
   recognitionFeature,
 } from "../../fileTranslation/recognition";
 import { renderTranslatedCanvas } from "../../libs/imageTranslate/synthesize";
+import { createImageTaskId } from "../../libs/imageTranslate/taskId";
 import {
   automaticLayoutRegions,
   imageDrawingRows,
@@ -315,7 +316,7 @@ export default function ImageTranslateBox({
         return;
       }
 
-      const taskId = crypto.randomUUID();
+      const taskId = createImageTaskId();
       currentTaskIdRef.current = taskId;
       progressSequenceRef.current = 0;
       setRecognitionProgress(null);
@@ -465,7 +466,7 @@ export default function ImageTranslateBox({
       const sourceText = targetItem.original || targetItem.text;
       if (!sourceText) return;
 
-      const taskId = crypto.randomUUID();
+      const taskId = createImageTaskId();
       currentTaskIdRef.current = taskId;
       progressSequenceRef.current = 0;
       setRecognitionProgress(null);
