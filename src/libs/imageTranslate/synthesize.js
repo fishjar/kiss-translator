@@ -252,6 +252,9 @@ export async function renderTranslatedCanvas(imageBlob, rows, options = {}) {
       });
     }
 
+    // 框全部越界或过小时保留原图和文字面板，避免把未改动的画布误报为译图。
+    if (!labels.length) return null;
+
     for (const {
       minX,
       minY,
@@ -306,8 +309,16 @@ export async function renderTranslatedCanvas(imageBlob, rows, options = {}) {
       ctx.save();
       ctx.beginPath();
       for (const poly of preservePolygons) {
+        // clip 默认使用非零环绕规则。统一各区域的方向，避免相反方向的
+        // 禁用分区和失败行在交叠处彼此抵消，同时保留原始 OCR 坐标顺序。
+        const signedArea = poly.reduce((area, [x, y], i) => {
+          const [nx, ny] = poly[(i + 1) % poly.length];
+          return area + x * ny - nx * y;
+        }, 0);
+        const rest = poly.slice(1);
+        if (signedArea < 0) rest.reverse();
         ctx.moveTo(...poly[0]);
-        poly.slice(1).forEach((point) => ctx.lineTo(...point));
+        rest.forEach((point) => ctx.lineTo(...point));
         ctx.closePath();
       }
       ctx.clip();

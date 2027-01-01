@@ -9,6 +9,7 @@ import {
   layoutImageText,
 } from "./fileTranslate";
 import { apiTranslate } from "../apis";
+import { renderTranslatedCanvas } from "./imageTranslate/synthesize";
 
 jest.mock("../fileTranslation/client", () =>
   jest.requireActual("./fileTranslationService")
@@ -67,12 +68,19 @@ test("image synthesis restores excluded polygons after drawing neighboring trans
     [40, 30],
     [25, 30],
   ];
+  // 识别失败的行与禁用分区有交集，两者的顶点顺序相反。
+  const failed = Object.freeze([
+    [20, 15],
+    [20, 25],
+    [30, 25],
+    [30, 15],
+  ]);
   try {
     const result = await synthesizeTranslatedImage(
       new Blob(["image"]),
       [{ source: "selected", target: "translated", poly }],
       {
-        preservePolygons: [excluded],
+        preservePolygons: [excluded, failed],
       }
     );
     expect(result.type).toBe("image/png");
@@ -84,11 +92,17 @@ test("image synthesis restores excluded polygons after drawing neighboring trans
       "clip",
       "draw",
     ]);
-    expect(context.moveTo).toHaveBeenCalledWith(25, 10);
+    expect(context.moveTo.mock.calls).toEqual([
+      [25, 10],
+      [20, 15],
+    ]);
     expect(context.lineTo.mock.calls).toEqual([
       [40, 10],
       [40, 30],
       [25, 30],
+      [30, 15],
+      [30, 25],
+      [20, 25],
     ]);
     expect(context.clearRect).toHaveBeenCalledWith(0, 0, 100, 100);
     expect(context.drawImage).toHaveBeenLastCalledWith(image, 0, 0, 100, 100);
@@ -97,6 +111,45 @@ test("image synthesis restores excluded polygons after drawing neighboring trans
     expect(image.close).toHaveBeenCalledTimes(1);
   } finally {
     create.mockRestore();
+    globalThis.createImageBitmap = originalBitmap;
+  }
+});
+
+test("returns no preview and releases the canvas when no OCR box can be drawn", async () => {
+  const originalBitmap = globalThis.createImageBitmap;
+  const image = { width: 100, height: 80, close: jest.fn() };
+  globalThis.createImageBitmap = jest.fn(async () => image);
+  const context = { drawImage: jest.fn(), getImageData: jest.fn() };
+  const getContext = jest
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue(context);
+  try {
+    const preview = await renderTranslatedCanvas(new Blob(["image"]), [
+      {
+        target: "outside",
+        poly: [
+          [120, 10],
+          [150, 10],
+          [150, 40],
+          [120, 40],
+        ],
+      },
+      {
+        target: "too small",
+        poly: [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ],
+      },
+    ]);
+    expect(preview).toBeNull();
+    expect(context.getImageData).not.toHaveBeenCalled();
+    expect(getContext.mock.instances[0].width).toBe(0);
+    expect(image.close).toHaveBeenCalledTimes(1);
+  } finally {
+    getContext.mockRestore();
     globalThis.createImageBitmap = originalBitmap;
   }
 });
