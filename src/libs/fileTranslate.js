@@ -41,6 +41,7 @@ import {
   updateNcxDocument,
   extractTitleMapFromChapterStates,
 } from "./epub/epubPacker";
+import { matchFrontMatter } from "./frontMatter";
 
 export { translateFileText } from "../fileTranslation/client";
 
@@ -211,11 +212,24 @@ const joinTableRow = (cells) =>
 /**
  * 解析并切分 Markdown 结构块（代码块、公式块、标题、列表项、表格、引用块、段落等）
  */
-export function splitMarkdownBlocks(content) {
+export function splitMarkdownBlocks(content, frontMatter = true) {
   if (!content) return [];
   const lines = content.split(/\r?\n/);
   const blocks = [];
   let i = 0;
+
+  // 0. 文首的 front matter 是元数据，整段原样保留
+  const meta = frontMatter && matchFrontMatter(content);
+  if (meta) {
+    i = meta.raw.split(/\r?\n/).length;
+    blocks.push({
+      type: "code",
+      raw: lines.slice(0, i).join("\n"),
+      codeLang: meta.lang,
+      quoteDepth: 0,
+      translatable: false,
+    });
+  }
 
   while (i < lines.length) {
     const line = lines[i];
@@ -617,7 +631,8 @@ export function renderMarkdownBlocksToHtml(
       continue;
     }
 
-    const srcText = block.text || block.raw;
+    // 引用内的空行、空标题和空列表项正文为空串，不能回退到带标记的原始行
+    const srcText = block.text ?? block.raw;
     const tgtText = block.targetText || srcText;
 
     if (block.type === "heading") {
@@ -862,7 +877,8 @@ export async function translateMarkdown(
   onProgress,
   localContext
 ) {
-  const blocks = splitMarkdownBlocks(content);
+  // 大文件的后续分段不是文首
+  const blocks = splitMarkdownBlocks(content, !localContext?.continuation);
   const comparisons = [];
 
   // 统计总共待翻译的单元数量
@@ -1013,6 +1029,13 @@ export async function translateMarkdown(
       continue;
     }
 
+    // 没有正文的行（如引用内的空行 ">"）原样保留，拼接前缀会重复标记
+    if (!block.text.trim()) {
+      translatedMdParts.push(block.raw);
+      bilingualMdParts.push(block.raw);
+      continue;
+    }
+
     const prefix = block.prefix || "";
     const srcText = block.text || block.raw;
     const tgtText = block.targetText || srcText;
@@ -1062,6 +1085,11 @@ export async function translateMarkdown(
 export function maskCodeAndMathBlocks(content) {
   if (!content) return { masked: "", masks: [] };
   const masks = [];
+  const meta = matchFrontMatter(content);
+  if (meta) {
+    masks.push({ key: "__KTFRONTMATTER_0__", original: meta.raw });
+    content = masks[0].key + content.slice(meta.raw.length);
+  }
   // 保护多行代码块 ```...``` 或 ~~~...~~~
   let masked = content.replace(
     /(^|\n)(\s*(?:`{3,}|~{3,})[\s\S]*?\n\s*(?:`{3,}|~{3,})\s*)/g,

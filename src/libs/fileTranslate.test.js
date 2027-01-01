@@ -4,6 +4,10 @@ import {
   translateTxt,
   generateStandaloneHtml,
   escapeHtmlText,
+  splitMarkdownBlocks,
+  translateMarkdown,
+  maskCodeAndMathBlocks,
+  unmaskCodeAndMathBlocks,
   renderInlineHtml,
   synthesizeTranslatedImage,
   layoutImageText,
@@ -691,6 +695,22 @@ describe("Markdown file translation", () => {
     expect(progressBlocksList.every((p) => p.hasBlocks)).toBe(true);
   });
 
+  test("leaves quote, heading and list lines without text unchanged", async () => {
+    apiTranslate.mockImplementation(async ({ text }) => ({
+      trText: `T:${text}`,
+    }));
+    const md = "> one\n>\n> two\n\n## \n\n- ";
+    const result = await translateMarkdown(md, scene, setting);
+
+    expect(result.translatedMd).toBe("> T:one\n>\n> T:two\n\n## \n\n- ");
+    expect(result.bilingualMd).toBe(
+      "> one\n> T:one\n>\n> two\n> T:two\n\n## \n\n- "
+    );
+    for (const html of [result.sourceHtml, result.translatedHtml]) {
+      expect(html).not.toMatch(/>(&gt;|## |- )</);
+    }
+  });
+
   test("generateStandaloneHtml produces valid HTML with style and body content", () => {
     const { generateStandaloneHtml } = require("./fileTranslate");
     const html = generateStandaloneHtml("<p>Hello</p>", "Doc Title");
@@ -1115,5 +1135,64 @@ describe("renderInlineHtml", () => {
     expect(renderInlineHtml("$x + `foo`$")).toBe(
       '<span class="kt-md-math">x + `foo`</span>'
     );
+  });
+});
+
+describe("Markdown front matter", () => {
+  test.each([
+    ["---", "title: My Post\ntags:\n  - travel", "yaml"],
+    ["---", "# meta\n标题: 你好", "yaml"],
+    ["+++", 'title = "My Post"\n[params]', "toml"],
+    ["---", '\n"full title": My Post', "yaml"],
+    ["+++", '\n"my key" = "v"', "toml"],
+  ])("keeps %s front matter verbatim", (fence, body, lang) => {
+    const raw = `${fence}\n${body}\n${fence}`;
+    const [first, ...rest] = splitMarkdownBlocks(`${raw}\n\nHello`);
+    expect(first).toMatchObject({
+      type: "code",
+      raw,
+      codeLang: lang,
+      translatable: false,
+    });
+    expect(rest.filter((b) => b.translatable).map((b) => b.text)).toEqual([
+      "Hello",
+    ]);
+  });
+
+  test.each([
+    "---\n\nThis is plain prose.\n\n---",
+    "---\n[Home](/) | [Docs](/d)\n---",
+    "---\ntitle: never closed",
+    "Intro\n\n---\nnote: text\n---",
+  ])("does not treat %j as front matter", (md) => {
+    expect(splitMarkdownBlocks(md).some((b) => b.type === "code")).toBe(false);
+  });
+
+  const post = "---\ntitle: My Post\n---\n\nHello";
+
+  test("detects front matter with CRLF line endings", () => {
+    const [first] = splitMarkdownBlocks(post.replace(/\n/g, "\r\n"));
+    expect(first).toMatchObject({ type: "code", codeLang: "yaml" });
+  });
+
+  test("keeps it verbatim when the entire document is translated", () => {
+    const { masked, masks } = maskCodeAndMathBlocks(post);
+    expect(masked).not.toContain("title");
+    expect(unmaskCodeAndMathBlocks(masked, masks)).toBe(post);
+  });
+
+  test("skips detection for later sections of a large file", async () => {
+    apiTranslate.mockImplementation(async ({ text }) => ({
+      trText: `T:${text}`,
+    }));
+    const result = await translateMarkdown(
+      "---\nWarning: back up first.\n---",
+      scene,
+      setting,
+      undefined,
+      undefined,
+      { continuation: true }
+    );
+    expect(result.translatedMd).toContain("T:Warning");
   });
 });

@@ -281,7 +281,10 @@ test("Sonnet 5.5 turns off only up-front thinking", () => {
 });
 
 test.each([
+  ["gemini-4-carbon", "low"],
   ["gemini-4-argon", "low"],
+  ["gemini-4-neon", "low"],
+  ["gemini-4-hydrogen", "low"],
   ["gemini-3.8-flash", "low"],
   ["gemini-3.6-flash", "minimal"],
   ["gemini-3.5-flash-lite", "minimal"],
@@ -303,6 +306,83 @@ test.each([
   expect(build("Gemini2", model, "auto")).not.toHaveProperty(
     "reasoning_effort"
   );
+});
+
+test.each([
+  ["gemini-4-carbon", "medium", "high"],
+  ["gemini-4-argon", "medium", "high"],
+  ["gemini-4-neon", "high", "xhigh"],
+  ["gemini-4-hydrogen", "high", "xhigh"],
+])(
+  "Gemini 4 %s resolves default, xhigh, and minimal efforts across protocols",
+  (model, defaultEffort, xhighEffort) => {
+    expect(
+      build("Gemini", model, "enabled").generation_config.thinking_level
+    ).toBe(defaultEffort);
+    expect(
+      build("Gemini", model, "enabled", { url: GEMINI_GENERATE_CONTENT_URL })
+        .generationConfig.thinkingConfig.thinkingLevel
+    ).toBe(defaultEffort);
+    expect(build("Gemini2", model, "enabled").reasoning_effort).toBe(
+      defaultEffort
+    );
+
+    expect(
+      build("Gemini", model, "enabled", { thinkingEffort: "xhigh" })
+        .generation_config.thinking_level
+    ).toBe(xhighEffort);
+    expect(
+      build("Gemini", model, "enabled", {
+        url: GEMINI_GENERATE_CONTENT_URL,
+        thinkingEffort: "xhigh",
+      }).generationConfig.thinkingConfig.thinkingLevel
+    ).toBe(xhighEffort);
+    expect(
+      build("Gemini2", model, "enabled", { thinkingEffort: "xhigh" })
+        .reasoning_effort
+    ).toBe(xhighEffort);
+
+    expect(
+      build("Gemini", model, "enabled", { thinkingEffort: "minimal" })
+        .generation_config.thinking_level
+    ).toBe("low");
+    expect(
+      build("Gemini", model, "enabled", {
+        url: GEMINI_GENERATE_CONTENT_URL,
+        thinkingEffort: "minimal",
+      }).generationConfig.thinkingConfig.thinkingLevel
+    ).toBe("low");
+    expect(
+      build("Gemini2", model, "enabled", { thinkingEffort: "minimal" })
+        .reasoning_effort
+    ).toBe("low");
+
+    expect(build("Gemini", model, "auto").generation_config).not.toHaveProperty(
+      "thinking_level"
+    );
+    expect(
+      build("Gemini", model, "auto", { url: GEMINI_GENERATE_CONTENT_URL })
+        .generationConfig
+    ).not.toHaveProperty("thinkingConfig");
+    expect(build("Gemini2", model, "auto")).not.toHaveProperty(
+      "reasoning_effort"
+    );
+  }
+);
+
+test("Gemini 4 resolves resource-prefixed model names identically", () => {
+  expect(
+    build("Gemini", "models/gemini-4-hydrogen", "enabled", {
+      thinkingEffort: "xhigh",
+    }).generation_config.thinking_level
+  ).toBe("xhigh");
+  expect(
+    build("Gemini", "models/gemini-4-hydrogen", "disabled").generation_config
+      .thinking_level
+  ).toBe("low");
+  expect(
+    build("Gemini", "models/gemini-4-hydrogen", "auto").generation_config
+  ).not.toHaveProperty("thinking_level");
 });
 
 test.each([

@@ -15,7 +15,7 @@ jest.mock("./log", () =>
 const id = "kiss-youtube-subtitle-bridge";
 const definition = {
   id,
-  matches: ["https://www.youtube.com/*"],
+  matches: ["https://www.youtube.com/*", "https://m.youtube.com/*"],
   js: ["injector-subtitle.js"],
   runAt: "document_start",
   allFrames: false,
@@ -40,7 +40,7 @@ afterAll(() => {
 });
 
 test.each(["chrome", "edge"])(
-  "%s registers only the top www.youtube.com frame at document_start",
+  "%s registers top-level www and m.youtube.com frames at document_start",
   async (client) => {
     process.env.REACT_APP_CLIENT = client;
     await expect(ensureYoutubeBridgeRegistered()).resolves.toBe(true);

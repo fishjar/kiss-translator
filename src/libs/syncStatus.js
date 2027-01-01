@@ -10,7 +10,12 @@ import { scrub } from "./diagnostics/privacy";
 import { getS3Object } from "./s3";
 import { ensureWebdavRequestPatched, loadWebdav } from "./sync";
 import { parseSyncValueEnvelope } from "./syncCrypto";
-import { getSyncDataTypes, SYNC_DATA_KEYS, SYNC_DATA_TYPES } from "./syncScope";
+import {
+  getSyncDataTypes,
+  needsWebdavVerification,
+  SYNC_DATA_KEYS,
+  SYNC_DATA_TYPES,
+} from "./syncScope";
 
 export const INSPECTABLE_SYNC_TYPES = [OPT_SYNCTYPE_WEBDAV, OPT_SYNCTYPE_S3];
 export const CLOCK_SKEW_THRESHOLD_MS = 5 * 60 * 1000;
@@ -199,9 +204,10 @@ export const evaluateSyncStatus = ({
     const key = SYNC_DATA_KEYS[kind];
     const meta = syncMeta?.[key] || {};
     const localUpdateAt = normalizeTimestamp(meta.updateAt);
-    const localSyncAt = normalizeTimestamp(meta.syncAt);
+    const unverified = needsWebdavVerification(syncType, meta);
+    const localSyncAt = unverified ? 0 : normalizeTimestamp(meta.syncAt);
     const pendingUpload = Boolean(meta.pendingUpload);
-    const firstSync = localSyncAt === 0;
+    const firstSync = localSyncAt === 0 && !unverified;
     const remote = remoteByKey?.[key];
 
     const remoteState =
@@ -218,7 +224,10 @@ export const evaluateSyncStatus = ({
       status = "unknown";
     } else if (remoteState === "missing") {
       status = "remote_missing";
-    } else if (firstSync && !pendingUpload) {
+    } else if (
+      (firstSync && !pendingUpload) ||
+      (unverified && localUpdateAt === remoteUpdateAt)
+    ) {
       // 首次同步且无待上传标记时，syncData 会把本地有效时间视为 0 并优先拉取云端。
       status = "first_sync_remote_preferred";
     } else if (remoteUpdateAt > localUpdateAt) {

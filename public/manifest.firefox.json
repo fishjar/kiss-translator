@@ -9,7 +9,7 @@
   "background": {
     "page": "local-ai-background.html"
   },
-  "content_security_policy": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+  "content_security_policy": "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'self'",
   "content_scripts": [
     {
       "js": [

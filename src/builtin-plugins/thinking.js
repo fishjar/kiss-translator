@@ -89,14 +89,21 @@ const applyClaudeThinking = (
   if (thinkingEffort) body.output_config = { effort: thinkingEffort };
 };
 
+// 将超出目标 Gemini 模型能力上下界的强度（xhigh / minimal）收束到最近的受支持边界。
 const clampGeminiEffort = (model, effort) => {
-  if (effort !== "minimal" || typeof model !== "string") {
+  if (
+    (effort !== "minimal" && effort !== "xhigh") ||
+    typeof model !== "string"
+  ) {
     return effort;
   }
   const normalizedModel = normalizeGeminiModelName(model);
   const efforts = getGeminiThinkingEfforts({ model: normalizedModel });
-  if (efforts && !efforts.some((item) => item.value === effort))
-    return efforts[efforts.length - 1].value;
+  if (efforts && !efforts.some((item) => item.value === effort)) {
+    return effort === "xhigh"
+      ? efforts[0].value
+      : efforts[efforts.length - 1].value;
+  }
   return effort;
 };
 

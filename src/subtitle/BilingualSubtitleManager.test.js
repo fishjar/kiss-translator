@@ -1352,6 +1352,83 @@ describe("lookup panel playback ownership", () => {
     document.removeEventListener("kiss-add-word", addWordHandler);
   });
 
+  test("mouse pointerdown followed by mousedown still selects a phrase horizontally without moving captions", async () => {
+    const addWordHandler = jest.fn();
+    document.addEventListener("kiss-add-word", addWordHandler);
+    apiMicrosoftDict.mockResolvedValue({
+      trs: [{ pos: "int.", def: "你好世界" }],
+    });
+    setup(true);
+    const words = Array.from(caption.querySelectorAll(".kiss-subtitle-word"));
+    const initialBottom = getCaptionBottom();
+
+    const makePointer = (type, clientX, clientY) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      Object.defineProperty(event, "pointerType", { value: "mouse" });
+      Object.defineProperty(event, "button", { value: 0 });
+      Object.defineProperty(event, "clientX", { value: clientX });
+      Object.defineProperty(event, "clientY", { value: clientY });
+      return event;
+    };
+
+    words[0].dispatchEvent(makePointer("pointerdown", 10, 100));
+    words[0].dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        button: 0,
+        clientX: 10,
+        clientY: 100,
+      })
+    );
+    words[1].dispatchEvent(makePointer("pointermove", 60, 100));
+    expect(words[0].classList.contains("kiss-word-phrase-select")).toBe(true);
+    expect(words[1].classList.contains("kiss-word-phrase-select")).toBe(true);
+
+    document.dispatchEvent(makePointer("pointerup", 60, 100));
+    document.dispatchEvent(
+      new MouseEvent("mouseup", { clientX: 60, clientY: 100 })
+    );
+    await tick(0);
+
+    expect(getCaptionBottom()).toBe(initialBottom);
+    expect(apiMicrosoftDict).toHaveBeenCalledTimes(1);
+    expect(apiMicrosoftDict).toHaveBeenCalledWith("hello world");
+    expect(addWordHandler).toHaveBeenCalledTimes(1);
+    document.removeEventListener("kiss-add-word", addWordHandler);
+  });
+
+  test("touch pointer gesture on subtitle word keeps vertical drag and never triggers phrase selection", async () => {
+    apiMicrosoftDict.mockClear();
+    setup(true);
+    const paper = document.querySelector(".kiss-caption-paper");
+    const container = document.querySelector(".kiss-caption-container");
+    Object.defineProperty(container, "clientHeight", { value: 400 });
+    Object.defineProperty(paper, "offsetHeight", { value: 40 });
+    container.getBoundingClientRect = () => ({ bottom: 400 });
+    paper.getBoundingClientRect = () => ({ bottom: 400 - getCaptionBottom() });
+    const words = Array.from(caption.querySelectorAll(".kiss-subtitle-word"));
+    const initialBottom = getCaptionBottom();
+
+    const makeTouchPointer = (type, clientX, clientY) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "pointerId", { value: 2 });
+      Object.defineProperty(event, "pointerType", { value: "touch" });
+      Object.defineProperty(event, "clientX", { value: clientX });
+      Object.defineProperty(event, "clientY", { value: clientY });
+      return event;
+    };
+
+    words[0].dispatchEvent(makeTouchPointer("pointerdown", 10, 200));
+    words[1].dispatchEvent(makeTouchPointer("pointermove", 60, 150));
+    document.dispatchEvent(makeTouchPointer("pointerup", 60, 150));
+    await tick(0);
+
+    expect(words[0].classList.contains("kiss-word-phrase-select")).toBe(false);
+    expect(getCaptionBottom()).toBe(initialBottom + 50);
+    expect(apiMicrosoftDict).not.toHaveBeenCalled();
+  });
+
   test("forwards and merges caller AbortSignal in translatePhrase", async () => {
     setup();
     let capturedSignal;

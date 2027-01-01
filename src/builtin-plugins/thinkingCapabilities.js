@@ -305,6 +305,7 @@ const resolveGeminiCapability = ({ apiType, url = "", model = "" }) => {
       defaultEffort = -1;
     }
   } else if (
+    normalizedModel === "gemini-4-carbon" ||
     normalizedModel === "gemini-4-argon" ||
     normalizedModel === "gemini-3.8-flash" ||
     normalizedModel.startsWith("gemini-3.6-flash") ||
@@ -318,6 +319,8 @@ const resolveGeminiCapability = ({ apiType, url = "", model = "" }) => {
   ) {
     defaultEffort = "minimal";
   } else if (
+    normalizedModel === "gemini-4-neon" ||
+    normalizedModel === "gemini-4-hydrogen" ||
     isGemini31Pro(normalizedModel) ||
     isGemini3Pro(normalizedModel) ||
     normalizedModel.startsWith("gemini-3-flash")
@@ -810,6 +813,7 @@ export const isGeminiInteractionsUrl = (url = "") =>
   /\/v1(?:beta\d*)?\/interactions(?:[/?]|$)/i.test(url);
 
 const GEMINI_EFFORT_OPTIONS = {
+  xhigh: { value: "xhigh", label: "X-High" },
   high: { value: "high", label: "High" },
   medium: { value: "medium", label: "Medium" },
   low: { value: "low", label: "Low" },
@@ -853,7 +857,10 @@ export const getGeminiThinkingEfforts = ({ apiType, model = "" }) => {
   if (!isGemini25(normalizedModel)) {
     // https://ai.google.dev/gemini-api/docs/thinking
     const efforts = {
+      "gemini-4-carbon": ["high", "medium", "low"],
       "gemini-4-argon": ["high", "medium", "low"],
+      "gemini-4-neon": ["xhigh", "high", "medium", "low"],
+      "gemini-4-hydrogen": ["xhigh", "high", "medium", "low"],
       "gemini-3.8-flash": ["high", "medium", "low"],
       "gemini-3.6-flash": ["high", "medium", "low", "minimal"],
       "gemini-3.5-flash": ["high", "medium", "low"],

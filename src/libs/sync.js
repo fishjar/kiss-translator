@@ -39,7 +39,13 @@ import {
   findStorageState,
 } from "./storageState";
 
-import { canSyncDataset, getSyncDataTypes, SYNC_DATA_TYPES } from "./syncScope";
+import { isGm } from "./client";
+import {
+  canSyncDataset,
+  getSyncDataTypes,
+  needsWebdavVerification,
+  SYNC_DATA_TYPES,
+} from "./syncScope";
 import { syncTerminology } from "./terminologySync";
 
 let webdavRequestPatched = false;
@@ -142,7 +148,12 @@ const syncByWebdav = async (
 
   // 3. 若云端没有该文件或本地数据更新，则把本地最新数据上传覆盖云端文件
   if (!(await canRequest())) return;
-  await client.putFileContents(filename, JSON.stringify(data, null, 2));
+  const uploaded = await client.putFileContents(
+    filename,
+    JSON.stringify(data, null, 2)
+  );
+  // Only a confirmed PUT may advance syncAt. The old userscript stub returned undefined.
+  if (uploaded !== true) throw new Error("WebDAV upload was not confirmed");
   return data;
 };
 
@@ -499,6 +510,7 @@ export const syncData = async (
   }
 
   const originalMeta = { ...(syncMeta[key] || {}) };
+  const unverified = needsWebdavVerification(syncType, originalMeta);
   let { updateAt = 0, syncAt = 0 } = originalMeta;
   const isFirstSync = syncAt === 0;
   if (isFirstSync && !originalMeta.pendingUpload) {
@@ -553,8 +565,16 @@ export const syncData = async (
   // A prior successful sync does not prove the key is still current. Verify
   // the actual remote file before replacing it, including after offline edits.
   let inspected;
+  let needsConfirmation = false;
   const prepareUpload = async (remote) => {
     const decoded = await decryptSyncData(remote, syncEncryptKey);
+    // An old userscript may have diverged from another device for weeks.
+    // Allow automatic creation of missing files, but never overwrite either
+    // copy on the first conflicting read without a manual sync.
+    if (unverified && automatic && decoded.data.value !== data.value) {
+      needsConfirmation = true;
+      return null;
+    }
     if (decoded.data.updateAt >= updateAt) {
       inspected = { remote, decoded };
       return null;
@@ -582,6 +602,7 @@ export const syncData = async (
     { prepareUpload }
   );
 
+  if (needsConfirmation) return;
   if (!encryptedOrLegacyRes) {
     if (!isRequestCurrent() || !(await canSync())) return;
     throw new Error("sync data got err", key);
@@ -603,7 +624,9 @@ export const syncData = async (
   // 首次同步时本地与远端时间戳可能同为 0；此时内容不同仍需应用远端数据。
   const isNew =
     res.updateAt > updateAt ||
-    (isFirstSync && res.updateAt === updateAt && res.value !== data.value);
+    ((isFirstSync || unverified) &&
+      res.updateAt === updateAt &&
+      res.value !== data.value);
 
   // A deferred consumer accepts the value and its metadata under one guard.
   // Never hold this metadata queue while waiting for another controller queue.
@@ -653,7 +676,14 @@ export const syncData = async (
         ...current,
         syncMeta: {
           ...current.syncMeta,
-          [key]: { updateAt: res.updateAt, syncAt: Date.now() },
+          [key]: {
+            updateAt: res.updateAt,
+            syncAt: Date.now(),
+            ...(isGm &&
+              syncType === OPT_SYNCTYPE_WEBDAV && {
+                webdavVerified: true,
+              }),
+          },
         },
       };
     });

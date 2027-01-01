@@ -888,6 +888,18 @@ export const SETTINGS_I18N = {
     ru: "Последняя синхронизация",
     ar: "آخر مزامنة",
   },
+  sync_webdav_recovery: {
+    zh: "旧版脚本可能误报 WebDAV 同步成功。请先导出本机备份，再点「立即同步」。如有差异，较新的整组数据会覆盖旧版，修改时间相同时采用云端数据。",
+    en: "Older userscripts may have reported a WebDAV sync that never happened. Export a local backup before selecting Sync now. If copies differ, the newer category replaces the older one. Cloud data wins a tie.",
+    zh_TW:
+      "舊版腳本可能誤報 WebDAV 同步成功。請先匯出本機備份，再按「立即同步」。如有差異，較新的整組資料會覆蓋舊版，修改時間相同時採用雲端資料。",
+    ja: "旧版のスクリプトでは WebDAV 同期の成功が誤って表示される場合がありました。端末のバックアップをエクスポートしてから「今すぐ同期」を押してください。差異がある場合はカテゴリごとに新しい方を使い、更新時刻が同じ場合はクラウドを優先します。",
+    ko: "이전 스크립트에서 WebDAV 동기화가 잘못 성공으로 표시되었을 수 있습니다. 로컬 백업을 내보낸 뒤 지금 동기화하세요. 차이가 있으면 범주 전체를 최신 버전으로 바꾸며 수정 시간이 같으면 클라우드 데이터를 사용합니다.",
+    tr: "Eski betikler WebDAV eşitlemesini yanlışlıkla başarılı göstermiş olabilir. Şimdi eşitlemeden önce yerel yedeği dışa aktarın. Fark varsa tüm kategori için yeni sürüm, zamanlar eşitse bulut verisi kullanılır.",
+    vi: "Tập lệnh cũ có thể đã báo nhầm đồng bộ WebDAV thành công. Hãy xuất bản sao lưu cục bộ trước khi đồng bộ ngay. Nếu có khác biệt, bản mới hơn sẽ thay thế cả nhóm. Nếu trùng thời gian sửa đổi, dữ liệu đám mây được ưu tiên.",
+    ru: "Старый скрипт мог ошибочно сообщить об успешной синхронизации WebDAV. Перед синхронизацией экспортируйте локальную копию. При различиях берётся более новая версия всей категории, при равном времени изменения — облачная.",
+    ar: "قد تكون الإصدارات السابقة من السكربت قد أبلغت خطأً عن نجاح مزامنة WebDAV. صدّر نسخة احتياطية محلية قبل المزامنة الآن. عند الاختلاف تُستخدم النسخة الأحدث للفئة بأكملها، وعند تساوي وقت التعديل تُفضّل بيانات السحابة.",
+  },
   sync_scope_enable_warning: {
     zh: "首次同步时，云端已有的数据会覆盖本机数据。再次同步时，较新的整组数据会覆盖较旧的版本。建议先在概览中导出备份。要启用所选类别吗？",
     en: "On first sync, existing cloud data replaces local data. Later, the newer copy replaces the entire older category. Consider exporting a backup in Overview first. Enable these categories?",

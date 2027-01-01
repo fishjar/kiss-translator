@@ -14,6 +14,7 @@ import {
 import SyncSetting from "./SyncSetting";
 import { kissLog } from "../../libs/log";
 import { syncSelectedData } from "../../libs/sync";
+import * as syncScope from "../../libs/syncScope";
 import { changeSyncEncryptKey } from "../../libs/syncKeyRotation";
 import { fetchRemoteSyncSnapshots } from "../../libs/syncStatus";
 import SettingsSearchTarget from "./SettingsSearchTarget";
@@ -219,6 +220,36 @@ describe("SyncSetting automatic sync", () => {
       });
       expect(syncButton.disabled).toBe(false);
     } finally {
+      view.unmount();
+    }
+  });
+
+  test("cancelling WebDAV recovery leaves both copies untouched", async () => {
+    const verification = jest
+      .spyOn(syncScope, "needsWebdavVerification")
+      .mockReturnValue(true);
+    const view = renderSyncSetting(OPT_SYNCTYPE_WEBDAV, "", {
+      syncUrl: "https://dav.example.invalid",
+      syncUser: "user",
+      syncKey: "token",
+      syncEncryptKey: "passphrase",
+    });
+    try {
+      mockConfirm.mockResolvedValueOnce(false);
+      const button = [...view.container.querySelectorAll("button")].find(
+        (element) => element.textContent.trim() === "sync_now"
+      );
+      await act(async () => button.click());
+      expect(mockConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: "sync_webdav_recovery",
+          focusCancel: true,
+        })
+      );
+      expect(syncSelectedData).not.toHaveBeenCalled();
+      expect(mockAlertSuccess).not.toHaveBeenCalled();
+    } finally {
+      verification.mockRestore();
       view.unmount();
     }
   });

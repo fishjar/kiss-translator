@@ -53,6 +53,87 @@ test.each(["items", "translations"])(
   }
 );
 
+test.each([
+  [
+    "unescaped quotes",
+    '[{"id":"a","text":"他说"你好",然后走了"},{"id":"b","text":"第二段"}]',
+    '他说"你好",然后走了',
+  ],
+  [
+    "quotes that touch the item boundary",
+    '[{"id":"a","text":""你好""}, {"id":"b","text":"第二段"}]',
+    '"你好"',
+  ],
+  [
+    "missing array brackets",
+    '{"id":"a","text":"第一段"},{"id":"b","text":"第二段"}',
+    "第一段",
+  ],
+  [
+    "one array per item",
+    '[{"id":"a","text":"第一段"}],[{"id":"b","text":"第二段"}]',
+    "第一段",
+  ],
+  [
+    "extra closing brackets",
+    '[{"id":"a","text":"第一段"},{"id":"b","text":"第二段"}]]}',
+    "第一段",
+  ],
+  [
+    "raw newlines and backslashes next to valid escapes",
+    '[{"id":"a","text":"C:\\Work\\\\d\\n\\"甲"\n乙\\u4e19"},{"id":"b","text":"第二段"}]',
+    'C:\\Work\\d\n"甲"\n乙丙',
+  ],
+])("JSON segments recover items from %s", (_name, response, text) => {
+  expect(() => JSON.parse(response)).toThrow(SyntaxError);
+  expect(parseSegments(response, { items })).toEqual({
+    items: [
+      { id: "a", text },
+      { id: "b", text: "第二段" },
+    ],
+  });
+});
+
+test.each([
+  ["a truncated last item", '[{"id":"a","text":"一"},{"id":"b","text":"二'],
+  [
+    "a truncated item with quoted braces",
+    '[{"id":"a","text":"一"},{"id":"b","text":"见 {"x":"y"} 之后',
+  ],
+  [
+    "a last item truncated after quoted array brackets",
+    '[{"id":"a","text":"一"},{"id":"b","text":"See {"x":"y"}] before continuing',
+  ],
+  [
+    "a last item truncated right after quoted array brackets",
+    '[{"id":"a","text":"一"},{"id":"b","text":"See {"x":"y"}]',
+  ],
+  [
+    "text after the array",
+    '[{"id":"a","text":"一"},{"id":"b","text":"二"}]} 以上是译文',
+  ],
+  [
+    "an ambiguous extra field",
+    '[{"id":"a","text":"一","lang":"en"},{"id":"b","text":"二"}],',
+  ],
+  ["unrelated text", "Service unavailable"],
+])("JSON segments still reject %s", (_name, response) => {
+  expect(() => parseSegments(response, { items })).toThrow(SyntaxError);
+});
+
+test("recovered JSON segments keep the ID contract", () => {
+  const code = (value) => expect.objectContaining({ code: value });
+  expect(() => parseSegments('{"id":"a","text":"一"},', { items })).toThrow(
+    SyntaxError
+  );
+  expect(() => parseSegments('[{"id":"a","text":"一"}]]', { items })).toThrow(
+    code("INCOMPLETE_RESPONSE")
+  );
+  expect(() =>
+    parseSegments('{"id":"a","text":"一"},{"id":"a","text":"二"}', { items })
+  ).toThrow(code("INVALID_RESPONSE"));
+});
+
 test("XML incrementally emits only complete elements and refuses malformed final content", () => {
   const parser = createXmlSegmentParser({ items });
   expect(parser.push('<root><t id="b">sec')).toEqual([]);

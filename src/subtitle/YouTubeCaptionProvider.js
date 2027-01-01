@@ -38,6 +38,7 @@ import { isSameLang } from "./youtubeCaptionTracks.js";
 import { YoutubeAsrController, youtubeAsrSupported } from "./asr/controller";
 import {
   activeYoutubePlayer,
+  isMobileYoutube,
   youtubeVideoId,
   captionTrackId,
   selectCaptionTrack,
@@ -59,7 +60,7 @@ import {
 import {
   CONTROLS_SELECTOR,
   YT_AD_SELECTOR,
-  YT_SUBTITLE_BUTTON_SELECTOR,
+  findYoutubeCcButton,
   YouTubePlayerUi,
 } from "./youtubePlayerUi.js";
 
@@ -553,11 +554,17 @@ export class YouTubeCaptionProvider {
       const ads = player.querySelector(YT_AD_SELECTOR);
       if (ads) this.#moAds(ads);
     }
+    // 手机版和桌面 Shorts 都没有桌面版右侧控制栏；UI 会再按 hostname
+    // 判断哪些是移动端、哪些是桌面 Shorts，避免 Shorts 走移动端查找。
     const controls =
       player.querySelector(CONTROLS_SELECTOR) ||
-      (window.location.pathname.startsWith("/shorts/") ? player : null);
+      (window.location.pathname.startsWith("/shorts/") || isMobileYoutube()
+        ? player
+        : null);
     this.#playerUi.injectToggleButton(controls);
-    const cc = player.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
+    // 手机版 CC 按钮位于播放器的兄弟控制栏内，必须跨节点查找；
+    // 播放器切换时即使按钮节点相同，也要解除旧绑定后重新观察。
+    const cc = findYoutubeCcButton(player);
     if (playerChanged || cc !== this.#boundCc) {
       this.#unbindCc();
       this.#boundCc = cc;
@@ -851,7 +858,7 @@ export class YouTubeCaptionProvider {
     this.#playerUi.resetTaskFeedback();
     this.#ccBlocked = false;
     if (enableCc) {
-      this.#boundPlayer?.querySelector(YT_SUBTITLE_BUTTON_SELECTOR)?.click();
+      findYoutubeCcButton(this.#boundPlayer)?.click();
     }
     const version = ++this.#acquisitionVersion;
     const videoId = this.#videoId;
@@ -1029,7 +1036,9 @@ export class YouTubeCaptionProvider {
     const timer = setTimeout(() => {
       this.#pendingCcOff = null;
       const player = activeYoutubePlayer();
-      if (player?.querySelector(YT_SUBTITLE_BUTTON_SELECTOR) !== btn) {
+      // 手机版 CC 在兄弟控制栏内，只查 player 内部会恒为 null，
+      // 导致关 CC 的延迟确认误判并停不下翻译。
+      if (findYoutubeCcButton(player) !== btn) {
         // 控件暂时离开页面后，即使重新挂载同一节点也要重新读取初始状态。
         this.#unbindCc();
         return;
@@ -1113,9 +1122,7 @@ export class YouTubeCaptionProvider {
    * @returns {boolean} 开启返回 true，未开启或找不到按钮返回 false。
    */
   #isYtSubtitleEnabled() {
-    const ytSubtitleBtn = this.#boundPlayer?.querySelector(
-      YT_SUBTITLE_BUTTON_SELECTOR
-    );
+    const ytSubtitleBtn = findYoutubeCcButton(this.#boundPlayer);
     return (
       !this.#ccBlocked &&
       (!ytSubtitleBtn ||
@@ -1371,7 +1378,11 @@ export class YouTubeCaptionProvider {
         this.#playerUi.removeToggleButton();
       } else {
         this.#playerUi.injectToggleButton(
-          document.querySelector(CONTROLS_SELECTOR)
+          document.querySelector(CONTROLS_SELECTOR) ||
+            (isMobileYoutube() ||
+            window.location.pathname.startsWith("/shorts/")
+              ? activeYoutubePlayer()
+              : null)
         );
       }
     }

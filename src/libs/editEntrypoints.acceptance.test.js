@@ -117,6 +117,7 @@ beforeEach(async () => {
     getFileContents: jest.fn(async () => JSON.stringify(remotePacket)),
     putFileContents: jest.fn(async (_path, content) => {
       remotePacket = JSON.parse(content);
+      return true;
     }),
   };
   createClient.mockReturnValue(remoteClient);
