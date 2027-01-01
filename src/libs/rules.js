@@ -344,6 +344,8 @@ export const matchRule = async (href, setting) =>
 
 const LEGACY_HOST_RULE_PATTERN =
   /^(\[[\da-f:.]+\]|[^/:?#@\\\s]+)(?::(\d+|\*))?$/i;
+const SCOPED_URL_RULE_PATTERN =
+  /^(?:(?:https?:)?\/\/)?(\[[\da-f:.]+\]|[^/:?#@\\\s]+)(?::(\d+|\*))?\//i;
 
 const doesPortCover = (existingPort, targetPort) => {
   if (!existingPort) return true;
@@ -391,7 +393,8 @@ const doesPatternCoverSiteRule = (existingPattern, targetSitePattern) => {
 
     const legacyHost = part.match(LEGACY_HOST_RULE_PATTERN);
     if (!legacyHost) return false;
-    const existingHost = legacyHost[1].toLowerCase();
+    // 旧裸域规则运行时按原始大小写匹配 URL，覆盖判定需沿用大小写敏感语义。
+    const existingHost = legacyHost[1];
     const existingPort = legacyHost[2];
     // 旧格式按 URL 子串匹配，默认端口在 URL 中会被省略，只有显式非默认端口或无端口时才保证覆盖。
     if (existingPort) {
@@ -399,6 +402,44 @@ const doesPatternCoverSiteRule = (existingPattern, targetSitePattern) => {
       if (!doesPortCover(existingPort, targetPort)) return false;
     }
     return isMatch(targetHost, existingHost);
+  });
+};
+
+/**
+ * 判断已有规则是否属于新站点规则范围内的更窄规则（如路径规则、子域 hostname/裸域/站点规则），
+ * 用于在新建宽规则时保留这些窄规则的原有优先级。
+ */
+const isRuleNarrowerThanSiteRule = (sitePattern, existingPattern) => {
+  const target = sitePattern.match(SITE_RULE_PATTERN);
+  if (!target || !existingPattern || existingPattern === GLOBAL_KEY) {
+    return false;
+  }
+  const targetHost = target[1].toLowerCase();
+  const targetPort = target[2];
+
+  if (existingPattern.startsWith("hostname:")) {
+    const existingHost = existingPattern
+      .slice("hostname:".length)
+      .toLowerCase();
+    return isMatch(`://${existingHost}/`, `://${targetHost}/`);
+  }
+
+  return existingPattern.split(/\n|,/).some((rawPart) => {
+    const part = rawPart.trim();
+    if (!part) return false;
+    if (SITE_RULE_PATTERN.test(part)) {
+      return doesPatternCoverSiteRule(sitePattern, part);
+    }
+    const scoped =
+      part.match(SCOPED_URL_RULE_PATTERN) ||
+      part.match(LEGACY_HOST_RULE_PATTERN);
+    if (!scoped) return false;
+    const existingHost = scoped[1];
+    const existingPort = scoped[2];
+    return (
+      isMatch(`://${existingHost}/`, `://${targetHost}/`) &&
+      (!existingPort || doesPortCover(targetPort, existingPort))
+    );
   });
 };
 
@@ -442,26 +483,26 @@ const applySavedRule = (rules, curRule) => {
           doesPatternCoverSiteRule(item.pattern, curRule.pattern))
     );
     const upperBound = boundIndex >= 0 ? boundIndex : remaining.length;
-    if (
-      !rule &&
-      boundIndex >= 0 &&
-      remaining[boundIndex].pattern !== GLOBAL_KEY
-    ) {
-      inheritedPersonal = remaining[boundIndex];
-    }
-    let lastNarrowIndex = -1;
-    for (let i = 0; i < upperBound; i += 1) {
-      const item = remaining[i];
-      if (item.enabled === false) continue;
-      if (
-        (seedHref && matchesRulePattern(seedHref, item.pattern)) ||
-        (SITE_RULE_PATTERN.test(item.pattern) &&
-          doesPatternCoverSiteRule(curRule.pattern, item.pattern))
-      ) {
-        lastNarrowIndex = i;
+    if (rule) {
+      // 精确命中已有规则时原位更新；仅当它位于覆盖它的更宽规则之后时才提升至上界前。
+      insertIndex = Math.min(index, upperBound);
+    } else {
+      if (boundIndex >= 0 && remaining[boundIndex].pattern !== GLOBAL_KEY) {
+        inheritedPersonal = remaining[boundIndex];
       }
+      let lastNarrowIndex = -1;
+      for (let i = 0; i < upperBound; i += 1) {
+        const item = remaining[i];
+        if (item.enabled === false) continue;
+        if (
+          (seedHref && matchesRulePattern(seedHref, item.pattern)) ||
+          isRuleNarrowerThanSiteRule(curRule.pattern, item.pattern)
+        ) {
+          lastNarrowIndex = i;
+        }
+      }
+      insertIndex = lastNarrowIndex + 1;
     }
-    insertIndex = lastNarrowIndex + 1;
   }
 
   const mergedRule = rule

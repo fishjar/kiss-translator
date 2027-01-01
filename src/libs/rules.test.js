@@ -540,9 +540,13 @@ describe("rules enabled state", () => {
         toLang: shopToLang,
       });
 
-      // 重复保存同一宽规则时仍应排在窄规则之后，不遮蔽原路径规则。
+      // 从同站其他路径重复保存同一宽规则时应原位更新，不遮蔽原路径规则。
       getRulesWithDefault.mockResolvedValue(savedRules);
-      await saveRule({ pattern, href, toLang: "fr" });
+      await saveRule({
+        pattern,
+        href: "https://docs.example.com/account",
+        toLang: "fr",
+      });
       const updatedRules = (await saveEdit.mock.results[1].value).value;
       expect(updatedRules.map((item) => item.pattern)).toEqual([
         guideRule.pattern,
@@ -561,6 +565,62 @@ describe("rules enabled state", () => {
       ).toBe("fr");
     }
   );
+
+  test("keeps narrower sibling hostname rules ahead when saving a wildcard site rule from another subdomain", async () => {
+    const shopRule = {
+      pattern: "hostname:shop.example.com",
+      selector: ".shop-only",
+    };
+    getRulesWithDefault.mockResolvedValue([shopRule, GLOBLA_RULE]);
+
+    await saveRule({
+      pattern: "://*.example.com/",
+      href: "https://docs.example.com/page",
+      toLang: "ja",
+    });
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules.map((item) => item.pattern)).toEqual([
+      shopRule.pattern,
+      "://*.example.com/",
+      "*",
+    ]);
+    expect(savedRules[1].selector).toBe("");
+    expect(
+      deriveRuleContext("https://shop.example.com/", {
+        personalRules: savedRules,
+      }).effective.selector
+    ).toBe(".shop-only");
+    expect(
+      deriveRuleContext("https://docs.example.com/page", {
+        personalRules: savedRules,
+      }).effective.toLang
+    ).toBe("ja");
+  });
+
+  test("does not inherit an inactive uppercase legacy host rule when saving a site rule", async () => {
+    const uppercaseLegacy = {
+      pattern: "DOCS.EXAMPLE.COM",
+      selector: ".upper-only",
+    };
+    getRulesWithDefault.mockResolvedValue([uppercaseLegacy, GLOBLA_RULE]);
+
+    await saveRule({
+      pattern: "://docs.example.com/",
+      href: "https://docs.example.com/page",
+      toLang: "ja",
+    });
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules[0]).toMatchObject({
+      pattern: "://docs.example.com/",
+      selector: "",
+      toLang: "ja",
+    });
+    expect(
+      deriveRuleContext("https://docs.example.com/page", {
+        personalRules: savedRules,
+      }).effective.selector
+    ).not.toContain(".upper-only");
+  });
 
   test("inherits broader legacy personal rule while keeping narrower path rule ahead", async () => {
     const href = "https://docs.example.com/guide/intro";
