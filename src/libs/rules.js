@@ -342,6 +342,14 @@ export const resolveRuleContext = async (
 export const matchRule = async (href, setting) =>
   (await resolveRuleContext(href, setting)).effective;
 
+const getFallbackSiteHref = (pattern) => {
+  const match = pattern.match(SITE_RULE_PATTERN);
+  if (!match) return "";
+  const [, host, port] = match;
+  if (host.includes("*") || port === "*") return "";
+  return `https://${host}${port ? `:${port}` : ""}/`;
+};
+
 /** Apply a popup edit without mutating either the request or stored rules. */
 const applySavedRule = (rules, curRule) => {
   // 新格式以完整范围为键，保存时不会覆盖范围更宽的旧规则。
@@ -359,6 +367,11 @@ const applySavedRule = (rules, curRule) => {
 
   const remaining = rules.filter((_, ruleIndex) => ruleIndex !== index);
   const rule = rules[index];
+  // 新建站点规则排在队首会遮蔽旧个人规则：继承当前生效的原始个人规则作为基底，
+  // 保留其原始选择器补丁与高级字段，同时不改写范围更宽的旧规则。
+  const seedHref = curRule.href || getFallbackSiteHref(curRule.pattern);
+  const inheritedPersonal =
+    !rule && isSiteRule && seedHref ? findMatchingRule(rules, seedHref) : null;
   const mergedRule = rule
     ? {
         ...rule,
@@ -370,7 +383,13 @@ const applySavedRule = (rules, curRule) => {
         rootsSelector: rule.rootsSelector,
         ignoreSelector: rule.ignoreSelector,
       }
-    : curRule;
+    : inheritedPersonal
+      ? {
+          ...inheritedPersonal,
+          ...curRule,
+          pattern: curRule.pattern,
+        }
+      : curRule;
 
   const newRule = {};
   // Compress values against the current global rule.

@@ -5,6 +5,7 @@ import {
   matchRule,
   saveRule,
 } from "./rules";
+import { getDomainOptions, toSiteRulePattern } from "./url";
 import { getDisabledSubRules, getRulesWithDefault, saveEdit } from "./storage";
 import { loadOrFetchSubRules } from "./subRules";
 import { BUILTIN_RULES, GLOBLA_RULE } from "../config/rules";
@@ -404,6 +405,38 @@ describe("rules enabled state", () => {
     expect(secondSave.slice(1)).toEqual([wildcard, legacy, GLOBLA_RULE]);
   });
 
+  test.each([
+    ["https://example.com/page", ["://example.com/"]],
+    [
+      "https://docs.example.com/page",
+      ["://docs.example.com/", "://*.example.com/"],
+    ],
+    [
+      "https://a.b.example.com/page",
+      ["://a.b.example.com/", "://*.b.example.com/"],
+    ],
+    [
+      "http://localhost:3000/page",
+      ["://localhost:3000/", "://localhost:*/", "://localhost/"],
+    ],
+    ["http://[::1]:3000/page", ["://[::1]:3000/", "://[::1]:*/", "://[::1]/"]],
+    [
+      "file:///C:/docs/my%20notes.html",
+      ["/C:/docs/my%20notes.html", "/C:/docs/*", "*.html", "my%20notes.html"],
+    ],
+  ])(
+    "every generated site rule option matches its source page: %s",
+    (href, expectedPatterns) => {
+      const patterns = getDomainOptions(href).map((scope) =>
+        toSiteRulePattern(href, scope)
+      );
+      expect(patterns).toEqual(expectedPatterns);
+      for (const pattern of patterns) {
+        expect(matchesRulePattern(href, pattern)).toBe(true);
+      }
+    }
+  );
+
   test("preserves subscription selectors when a popup saves a new site rule", async () => {
     const pattern = "://github.com/";
     const href = "https://github.com/project";
@@ -412,7 +445,7 @@ describe("rules enabled state", () => {
     ];
     getRulesWithDefault.mockResolvedValue([GLOBLA_RULE]);
 
-    await saveRule({ pattern, toLang: "zh-CN" });
+    await saveRule({ pattern, href, toLang: "zh-CN" });
     const savedRules = (await saveEdit.mock.results[0].value).value;
     expect(savedRules[0].selector).toBe("");
     expect(
@@ -420,6 +453,39 @@ describe("rules enabled state", () => {
     ).toMatchObject({
       selector: ".markdown-body",
       toLang: "zh-CN",
+    });
+  });
+
+  test("inherits advanced fields and selector patches from an existing legacy personal rule without mutating it", async () => {
+    const pattern = "://example.com/";
+    const href = "https://example.com/post";
+    const legacy = {
+      pattern: "example.com",
+      selector: "+.article",
+      keepSelector: ".keep",
+      terms: "foo=bar",
+    };
+    const subRules = [{ pattern: "://example.com/", selector: ".sub-main" }];
+    getRulesWithDefault.mockResolvedValue([legacy, GLOBLA_RULE]);
+
+    await saveRule({ pattern, href, toLang: "ja" });
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules[0]).toMatchObject({
+      pattern,
+      selector: "+.article",
+      keepSelector: ".keep",
+      terms: "foo=bar",
+      toLang: "ja",
+    });
+    expect(savedRules[0]).not.toHaveProperty("href");
+    expect(savedRules.slice(1)).toEqual([legacy, GLOBLA_RULE]);
+    expect(
+      deriveRuleContext(href, { personalRules: savedRules, subRules }).effective
+    ).toMatchObject({
+      selector: ".sub-main, .article",
+      keepSelector: ".keep",
+      terms: "foo=bar",
+      toLang: "ja",
     });
   });
 

@@ -2596,7 +2596,7 @@ describe("PopupCont capability parity", () => {
     async (action) => {
       const targetTab = {
         id: 42,
-        url: "https://example.com/page",
+        url: "https://docs.example.com/page",
         status: "loading",
       };
       const view = renderPopupCont({ targetTab });

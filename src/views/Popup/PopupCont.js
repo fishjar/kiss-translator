@@ -661,11 +661,14 @@ export default function PopupCont({
         savedRule[name] = ruleRef.current[name];
       }
     }
+    const savePayload = currentHref
+      ? { ...savedRule, href: currentHref }
+      : savedRule;
     try {
       const response =
         isExt && isContent
-          ? await sendBgMsg(MSG_SAVE_RULE, savedRule)
-          : await saveRule(savedRule);
+          ? await sendBgMsg(MSG_SAVE_RULE, savePayload)
+          : await saveRule(savePayload);
       if (response?.error) throw new Error(response.error);
       if (!activeRef.current) return;
       setBaselineRule(savedRule);
@@ -679,7 +682,7 @@ export default function PopupCont({
     } finally {
       savePendingRef.current = false;
     }
-  }, [siteRulePattern, isContent]);
+  }, [siteRulePattern, currentHref, isContent]);
 
   useEffect(() => {
     let active = true;

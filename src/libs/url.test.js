@@ -18,6 +18,16 @@ describe("file URL options", () => {
 });
 
 describe("toSiteRulePattern", () => {
+  test("omits non-matching wildcard scope on apex domains", () => {
+    expect(getDomainOptions("https://example.com/page")).toEqual([
+      "example.com",
+    ]);
+    expect(getDomainOptions("https://docs.example.com/page")).toEqual([
+      "docs.example.com",
+      "*.example.com",
+    ]);
+  });
+
   test.each([
     ["https://example.com/page", "example.com", "://example.com/"],
     ["https://sub.example.com/page", "*.example.com", "://*.example.com/"],
