@@ -164,9 +164,11 @@ export const POPUP_STYLES = String.raw`
 .kt-popup-hero-actions > button { flex: 1 1 0; min-width: 0; min-height: 34px; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 4px 5px; border: 0; border-radius: 10px; background: var(--kt-sf0); color: var(--kt-pri); font-size: 12px; font-weight: 600; line-height: 1.25; cursor: pointer; transition: background .15s, color .15s, opacity .15s; }
 .kt-popup-hero-actions > button > span { min-width: 0; overflow-wrap: anywhere; }
 .kt-popup-hero-actions > button > svg { width: 16px; height: 16px; flex: none; }
+.kt-popup-hero-actions[aria-disabled="true"] { pointer-events: none; }
 .kt-popup-hero-actions[aria-disabled="true"] > button { opacity: .38; }
+.kt-popup-hero-actions > button:disabled { cursor: not-allowed; }
 .kt-popup-hero-actions > button:hover:not(:disabled) { background: var(--kt-popup-action-hover, var(--kt-sf3)); }
-.kt-popup-area-select-button:disabled { opacity: .45; cursor: not-allowed; }
+.kt-popup-area-select-button:disabled { opacity: .45; }
 
 .kt-popup-settings-grid { position: relative; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 6px; transition: opacity .3s; }
 .kt-popup-settings-grid[aria-disabled="true"],
@@ -235,12 +237,13 @@ button:active > .kt-popup-switch[data-checked="true"]::after { left: 21px; }
 }
 /* 紧凑触摸控件使用 display: contents，实际的网格项是其子元素。 */
 .kt-popup-settings-grid > [data-kiss-touch-ui] > * { grid-column: 1 / -1; }
-.kt-popup-editor-button[aria-busy="true"] { cursor: progress; }
+/* 与 :disabled (0,2,1) 对齐或高于其特异度，保证加载态和已保存态光标不被禁用规则覆盖。 */
+.kt-popup-hero-actions > button.kt-popup-editor-button[aria-busy="true"] { cursor: progress; }
 .kt-popup-editor-button[data-error="true"] { color: var(--kt-err); }
 .kt-popup-hero-actions > .kt-popup-save-button--dirty { --kt-popup-action-hover: color-mix(in srgb, var(--kt-pri), var(--kt-onpri) 12%); background: var(--kt-pri); color: var(--kt-onpri); box-shadow: 0 1px 2px rgba(0,0,0,.2), 0 2px 6px color-mix(in srgb, var(--kt-pri) 20%, transparent); }
-.kt-popup-hero-actions > .kt-popup-save-button--saved { color: var(--kt-grn); cursor: default; }
+.kt-popup-hero-actions > button.kt-popup-save-button--saved { color: var(--kt-grn); cursor: default; }
 .kt-popup-hero-actions > .kt-popup-save-button--error { --kt-popup-action-hover: color-mix(in srgb, var(--kt-errc), var(--kt-onerrc) 12%); background: var(--kt-errc); color: var(--kt-onerrc); }
-.kt-popup-save-button[aria-busy="true"] { cursor: progress; }
+.kt-popup-hero-actions > button.kt-popup-save-button[aria-busy="true"] { cursor: progress; }
 .kt-popup-dirty-dot { position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--kt-pri); box-shadow: 0 0 0 2px var(--kt-sf0); pointer-events: none; }
 .kt-popup-dirty-dot--inline { position: static; width: 6px; height: 6px; flex: none; box-shadow: none; }
 

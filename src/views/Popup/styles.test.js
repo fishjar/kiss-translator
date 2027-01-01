@@ -597,6 +597,37 @@ describe("popup stylesheet top-level rule parsing", () => {
       }
     }
   });
+
+  test("applies unified disabled cursor for hero actions while preserving saved and busy cursors", () => {
+    const blockedRule = getRuleBodies(
+      '.kt-popup-hero-actions[aria-disabled="true"]'
+    )[0];
+    const disabledRule = getRuleBodies(
+      ".kt-popup-hero-actions > button:disabled"
+    )[0];
+    const savedRule = getRuleBodies(
+      ".kt-popup-hero-actions > button.kt-popup-save-button--saved"
+    )[0];
+    const editorBusyRule = getRuleBodies(
+      '.kt-popup-hero-actions > button.kt-popup-editor-button[aria-busy="true"]'
+    )[0];
+    const saveBusyRule = getRuleBodies(
+      '.kt-popup-hero-actions > button.kt-popup-save-button[aria-busy="true"]'
+    )[0];
+
+    expect(blockedRule).toContain("pointer-events: none");
+    expect(disabledRule).toContain("cursor: not-allowed");
+    expect(savedRule).toContain("cursor: default");
+    expect(editorBusyRule).toContain("cursor: progress");
+    expect(saveBusyRule).toContain("cursor: progress");
+    expect(
+      POPUP_STYLES.indexOf(
+        ".kt-popup-hero-actions > button.kt-popup-save-button--saved"
+      )
+    ).toBeGreaterThan(
+      POPUP_STYLES.indexOf(".kt-popup-hero-actions > button:disabled")
+    );
+  });
 });
 
 describe("stripTopLevelAtRuleBlocks (shared at-rule stripper)", () => {
