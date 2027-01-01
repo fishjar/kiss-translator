@@ -84,6 +84,8 @@ export const POPUP_RULE_FIELDS = [
   "isPlainText",
   "autoScan",
 ];
+// `transOpen` is changed by the translate toggle rather than tracked as dirty.
+const POPUP_SAVED_FIELDS = [...POPUP_RULE_FIELDS, "transOpen"];
 const enabledValue = (value) => value === true || value === "true";
 const enabledApiSignature = (apis) =>
   JSON.stringify(getEnabledApis(apis).map((api) => api.apiSlug));
@@ -163,7 +165,11 @@ export default function PopupCont({
   const [selectedDomain, setSelectedDomain] = useState("");
   const [currentHref, setCurrentHref] = useState("");
   const [favicon, setFavicon] = useState("");
-  const [baselineRule, setBaselineRule] = useState(() => ({ ...rule }));
+  // Diff baselines are tracked per save scope, so saving to one pattern does
+  // not hide changes that still need to be saved to another pattern.
+  const [initialBaselineRule] = useState(() => ({ ...rule }));
+  const [baselineByPattern, setBaselineByPattern] = useState({});
+  const baselineRule = baselineByPattern[selectedDomain] ?? initialBaselineRule;
   const [savedPatterns, setSavedPatterns] = useState([]);
   const [openMenu, setOpenMenu] = useState(null);
   const [saveStatus, setSaveStatus] = useState("idle");
@@ -652,7 +658,19 @@ export default function PopupCont({
       return;
     savePendingRef.current = true;
     setSaveStatus("saving");
-    const savedRule = { ...ruleRef.current, pattern: selectedDomain };
+    // Save only the popup fields the user changed, plus `transOpen`. The
+    // current rule is already merged with the subscription and global rules,
+    // so copying unchanged values would freeze them into the personal rule.
+    const currentRule = ruleRef.current || {};
+    const savedRule = { pattern: selectedDomain };
+    POPUP_SAVED_FIELDS.forEach((name) => {
+      const changed =
+        name === "transOpen" ||
+        normalizedValue(name, currentRule[name]) !==
+          normalizedValue(name, baselineRule?.[name]);
+      if (changed && currentRule[name] !== undefined)
+        savedRule[name] = currentRule[name];
+    });
     try {
       const response =
         isExt && isContent
@@ -660,7 +678,10 @@ export default function PopupCont({
           : await saveRule(savedRule);
       if (response?.error) throw new Error(response.error);
       if (!activeRef.current) return;
-      setBaselineRule(savedRule);
+      setBaselineByPattern((previous) => ({
+        ...previous,
+        [selectedDomain]: { ...currentRule, pattern: selectedDomain },
+      }));
       setSavedPatterns((previous) => [
         ...new Set([...previous, savedRule.pattern]),
       ]);
@@ -671,7 +692,7 @@ export default function PopupCont({
     } finally {
       savePendingRef.current = false;
     }
-  }, [selectedDomain, isContent]);
+  }, [selectedDomain, isContent, baselineRule]);
 
   useEffect(() => {
     let active = true;
