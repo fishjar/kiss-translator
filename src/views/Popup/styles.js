@@ -160,10 +160,15 @@ export const POPUP_STYLES = String.raw`
 .kt-popup-hero--no-service .kt-popup-translate-button:hover,
 .kt-popup-hero--no-service .kt-popup-translate-button:active { border-color: var(--kt-sf4); background: var(--kt-sf3); color: var(--kt-onv); box-shadow: none; cursor: not-allowed; transform: none; }
 .kt-popup-hero--no-service .kt-popup-translate-label { color: var(--kt-onv); }
-.kt-popup-area-select-button { grid-column: 1 / -1; height: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--kt-sf0); color: var(--kt-pri); font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background .15s, opacity .15s; }
-.kt-popup-area-select-button:hover:not(:disabled) { background: var(--kt-sf3); }
-.kt-popup-area-select-button:disabled { opacity: .45; cursor: not-allowed; }
-.kt-popup-area-select-button svg { width: 17px; height: 17px; flex: none; }
+.kt-popup-hero-actions { grid-column: 1 / -1; display: flex; gap: 6px; }
+.kt-popup-hero-actions > button { flex: 1 1 0; min-width: 0; min-height: 34px; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 4px 5px; border: 0; border-radius: 10px; background: var(--kt-sf0); color: var(--kt-pri); font-size: 12px; font-weight: 600; line-height: 1.25; cursor: pointer; transition: background .15s, color .15s, opacity .15s; }
+.kt-popup-hero-actions > button > span { min-width: 0; overflow-wrap: anywhere; }
+.kt-popup-hero-actions > button > svg { width: 16px; height: 16px; flex: none; }
+.kt-popup-hero-actions[aria-disabled="true"] { pointer-events: none; }
+.kt-popup-hero-actions[aria-disabled="true"] > button { opacity: .38; }
+.kt-popup-hero-actions > button:disabled { cursor: not-allowed; }
+.kt-popup-hero-actions > button:hover:not(:disabled) { background: var(--kt-popup-action-hover, var(--kt-sf3)); }
+.kt-popup-area-select-button:disabled { opacity: .45; }
 
 .kt-popup-settings-grid { position: relative; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 6px; transition: opacity .3s; }
 .kt-popup-settings-grid[aria-disabled="true"],
@@ -230,22 +235,15 @@ button:active > .kt-popup-switch[data-checked="true"]::after { left: 21px; }
   button:disabled > .kt-popup-switch[data-checked="true"] > span,
   button:disabled > .kt-popup-switch[data-checked="true"]::after { background: ButtonFace; }
 }
-.kt-popup-rule-actions { grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
-.kt-popup-rule-actions--touch { grid-template-columns: repeat(3,minmax(0,1fr)); }
-.kt-popup-rule-actions--touch > button { padding: 0 6px; gap: 3px; font-size: 12px; }
-.kt-popup-rule-actions--touch > button svg { width: 14px; height: 14px; margin-inline: 0; }
-.kt-popup-rule-actions > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kt-popup-editor-button { min-width: 0; height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 10px 0 12px; border: 0; border-radius: 12px; background: var(--kt-sf2); color: var(--kt-pri); font-size: 12px; font-weight: 700; text-align: left; white-space: nowrap; cursor: pointer; }
-.kt-popup-editor-button:hover { background: var(--kt-sf3); }
-.kt-popup-editor-button svg { width: 18px; height: 18px; flex: none; margin-inline: 8px; }
-.kt-popup-editor-button[aria-busy="true"] { cursor: progress; }
+/* 紧凑触摸控件使用 display: contents，实际的网格项是其子元素。 */
+.kt-popup-settings-grid > [data-kiss-touch-ui] > * { grid-column: 1 / -1; }
+/* 与 :disabled (0,2,1) 对齐或高于其特异度，保证加载态和已保存态光标不被禁用规则覆盖。 */
+.kt-popup-hero-actions > button.kt-popup-editor-button[aria-busy="true"] { cursor: progress; }
 .kt-popup-editor-button[data-error="true"] { color: var(--kt-err); }
-.kt-popup-save-button { min-width: 0; height: 40px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--kt-sf2); color: var(--kt-pri); font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: background .25s, color .25s, box-shadow .25s; }
-.kt-popup-save-button svg { width: 18px; height: 18px; flex: none; }
-.kt-popup-save-button--dirty { background: var(--kt-pri); color: var(--kt-onpri); box-shadow: 0 1px 2px rgba(0,0,0,.2), 0 2px 6px color-mix(in srgb, var(--kt-pri) 20%, transparent); }
-.kt-popup-save-button--saved { color: var(--kt-grn); cursor: default; }
-.kt-popup-save-button--error { background: var(--kt-errc); color: var(--kt-onerrc); }
-.kt-popup-save-button[aria-busy="true"] { cursor: progress; }
+.kt-popup-hero-actions > .kt-popup-save-button--dirty { --kt-popup-action-hover: color-mix(in srgb, var(--kt-pri), var(--kt-onpri) 12%); background: var(--kt-pri); color: var(--kt-onpri); box-shadow: 0 1px 2px rgba(0,0,0,.2), 0 2px 6px color-mix(in srgb, var(--kt-pri) 20%, transparent); }
+.kt-popup-hero-actions > button.kt-popup-save-button--saved { color: var(--kt-grn); cursor: default; }
+.kt-popup-hero-actions > .kt-popup-save-button--error { --kt-popup-action-hover: color-mix(in srgb, var(--kt-errc), var(--kt-onerrc) 12%); background: var(--kt-errc); color: var(--kt-onerrc); }
+.kt-popup-hero-actions > button.kt-popup-save-button[aria-busy="true"] { cursor: progress; }
 .kt-popup-dirty-dot { position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--kt-pri); box-shadow: 0 0 0 2px var(--kt-sf0); pointer-events: none; }
 .kt-popup-dirty-dot--inline { position: static; width: 6px; height: 6px; flex: none; box-shadow: none; }
 

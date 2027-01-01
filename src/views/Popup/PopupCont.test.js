@@ -740,7 +740,7 @@ describe("PopupCont capability parity", () => {
     expect(onPageUnavailable).not.toHaveBeenCalled();
   });
 
-  test("real touch controls share the three-column rule action row and use the page receiver", async () => {
+  test("real touch controls stay in the settings grid and use the page receiver", async () => {
     mockRealTouchControl = true;
     window.PointerEvent = MouseEvent;
     Object.defineProperty(navigator, "maxTouchPoints", {
@@ -758,27 +758,16 @@ describe("PopupCont capability parity", () => {
     try {
       await flushEffects();
       const control = view.container.querySelector("[data-kiss-touch-ui]");
-      const hero = view.container.querySelector(".kt-popup-hero");
-      const row = view.container.querySelector(".kt-popup-rule-actions--touch");
-      expect(row).not.toBeNull();
-      expect(
-        Array.from(row.children).map(
-          (child) => child.className || child.getAttribute("data-kiss-touch-ui")
-        )
-      ).toEqual([
-        "kt-popup-editor-button",
-        "kt-popup-save-button",
-        expect.any(String),
-      ]);
-      expect(control.closest(".kt-popup-rule-actions--touch")).toBe(row);
+      const settingsGrid = view.container.querySelector(
+        ".kt-popup-settings-grid"
+      );
+      expect(control.parentElement).toBe(settingsGrid);
+      expect(settingsGrid.lastElementChild).toBe(control);
       expect(control.querySelector("label")).toBeNull();
       expect(
         view.container.querySelectorAll("[data-kiss-touch-ui]")
       ).toHaveLength(1);
 
-      expect(
-        hero.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy();
       act(() =>
         control
           .querySelector('[role="combobox"]')
@@ -1002,12 +991,16 @@ describe("PopupCont capability parity", () => {
         "richtext_alt",
         "plain_text_translate",
       ]);
+      const actions = view.container.querySelector(
+        ".kt-popup-hero > .kt-popup-hero-actions"
+      );
       expect(
-        view.container.querySelector(".kt-popup-editor-button")
-      ).not.toBeNull();
-      expect(
-        view.container.querySelector(".kt-popup-save-button")
-      ).not.toBeNull();
+        Array.from(actions.children, (button) => button.className)
+      ).toEqual([
+        "kt-popup-area-select-button",
+        "kt-popup-editor-button",
+        "kt-popup-save-button",
+      ]);
       expect(
         view.container.querySelector(".kt-popup-cache-button")
       ).not.toBeNull();
