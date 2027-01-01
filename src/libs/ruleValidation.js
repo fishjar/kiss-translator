@@ -24,6 +24,25 @@ const normalizeImageMinSize = (value, isGlobal, globalDefault) => {
   return isGlobal ? globalDefault : GLOBAL_KEY;
 };
 
+// 站点启动例外随全局个人规则同步，但不属于普通规则匹配字段。
+export const normalizeSiteAutoTranslateOverrides = (overrides) => {
+  if (!Array.isArray(overrides)) return [];
+  const seen = new Set();
+  return overrides.flatMap((entry) => {
+    const pattern =
+      typeof entry?.pattern === "string" ? entry.pattern.trim() : "";
+    if (
+      !pattern ||
+      pattern === GLOBAL_KEY ||
+      seen.has(pattern) ||
+      !["true", "false"].includes(entry?.transOpen)
+    )
+      return [];
+    seen.add(pattern);
+    return [{ pattern, transOpen: entry.transOpen }];
+  });
+};
+
 /**
  * Normalize personal and subscribed rules. Only the subscription loader
  * filters out global patterns and legacy script fields.
@@ -84,6 +103,7 @@ export const checkRules = (rules) => {
         wrapOriginal,
         originalTextStyle,
         transOpen,
+        siteAutoTranslateOverrides,
         transOnly,
         transOnlyRevert,
         transOnlyRevertDelay,
@@ -154,6 +174,14 @@ export const checkRules = (rules) => {
               ? GLOBLA_RULE.originalTextStyle
               : GLOBAL_KEY,
         transOpen: matchValue([GLOBAL_KEY, "true", "false"], transOpen),
+        ...(pattern.trim() === GLOBAL_KEY &&
+        Array.isArray(siteAutoTranslateOverrides)
+          ? {
+              siteAutoTranslateOverrides: normalizeSiteAutoTranslateOverrides(
+                siteAutoTranslateOverrides
+              ),
+            }
+          : {}),
         transOnly: matchValue([GLOBAL_KEY, "true", "false"], transOnly),
         transOnlyRevert: matchValue(
           [GLOBAL_KEY, "true", "false"],

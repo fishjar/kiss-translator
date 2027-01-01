@@ -169,3 +169,24 @@ export const getDomainOptions = (href) => {
     return [];
   }
 };
+
+// The popup startup switch uses the effective host and port (including the
+// implicit HTTP/HTTPS default). Invalid and non-web URLs have no site scope.
+export const getHttpSite = (href) => {
+  try {
+    const url = new URL(href);
+    if (!["http:", "https:"].includes(url.protocol) || !url.hostname)
+      return null;
+    return {
+      host: url.hostname,
+      port: url.port || (url.protocol === "https:" ? "443" : "80"),
+    };
+  } catch {
+    return null;
+  }
+};
+
+export const exactSitePattern = (href) => {
+  const site = getHttpSite(href);
+  return site ? `hostname:${site.host}:${site.port}` : "";
+};

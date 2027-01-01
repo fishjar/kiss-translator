@@ -57,7 +57,10 @@ jest.mock("../../libs/log", () =>
     }))()
   )
 );
-jest.mock("../../libs/rules", () => ({ saveRule: jest.fn() }));
+jest.mock("../../libs/rules", () => ({
+  saveRule: jest.fn(),
+  resolveRuleContext: async () => ({ effective: { transOpen: "false" } }),
+}));
 jest.mock("../../libs/storage", () => ({
   getRulesWithDefault: jest.fn(async () => []),
 }));
@@ -197,7 +200,7 @@ describe("PopupCont service menu single-select semantics", () => {
       view.openServiceMenu();
       // 等一帧 rAF（PopupMenu.open 期交接挂在 requestAnimationFrame）。
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => requestAnimationFrame(resolve));
       });
       const focusRoot = document;
       expect(focusRoot.activeElement.textContent).toContain("fourth");

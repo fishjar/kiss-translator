@@ -6,6 +6,7 @@ import { useDarkMode } from "./ColorMode";
 import { useSync } from "./Sync";
 import { useFavWords } from "./FavWords";
 import { useRules } from "./Rules";
+import { matchRule, saveRule } from "../libs/rules";
 import {
   storage,
   getSettingWithDefault,
@@ -227,6 +228,115 @@ describe("synchronization regression scenarios", () => {
     await act(async () => restoreOverviewBackup(backup, ["setting"]));
     await advance(6000);
     expect(createClient).toHaveBeenCalledTimes(1);
+  });
+
+  test("site startup exceptions survive global form edits and rule sync, and clear with personal rules", async () => {
+    const override = { pattern: "hostname:example.com:443", transOpen: "true" };
+    await act(async () => {
+      await saveRule({ pattern: override.pattern, siteAutoTranslate: true });
+    });
+    await flush();
+    await act(async () =>
+      rulesHook.put("*", {
+        transOpen: "false",
+        siteAutoTranslateOverrides: [], // stale global form snapshot
+      })
+    );
+    await advance(6000);
+    expect(
+      (await storage.getObj(STOKEY_RULES)).find((rule) => rule.pattern === "*")
+        .siteAutoTranslateOverrides
+    ).toEqual([override]);
+    expect(
+      packetValue(packets[KV_RULES_KEY]).find((rule) => rule.pattern === "*")
+        .siteAutoTranslateOverrides
+    ).toEqual([override]);
+    expect((await matchRule("https://example.com", {})).transOpen).toBe("true");
+    await act(async () => rulesHook.clear());
+    await advance(6000);
+    expect(
+      (await storage.getObj(STOKEY_RULES)).find((rule) => rule.pattern === "*")
+    ).not.toHaveProperty("siteAutoTranslateOverrides");
+    expect((await matchRule("https://example.com", {})).transOpen).toBe(
+      "false"
+    );
+  });
+
+  test("exact-port startup settings persist through actual storage without rewriting legacy rules", async () => {
+    const legacy = {
+      pattern: "hostname:example.com",
+      selector: "+.article",
+      transOpen: "false",
+    };
+    await act(async () => rulesHook.merge([legacy]));
+    await act(async () =>
+      saveRule({ pattern: "hostname:example.com:443", siteAutoTranslate: true })
+    );
+    await advance(6000);
+    const persisted = await storage.getObj(STOKEY_RULES);
+    expect(
+      persisted.find((rule) => rule.pattern === legacy.pattern)
+    ).toMatchObject(legacy);
+    for (const url of ["https://example.com", "https://example.com:443/"]) {
+      expect((await matchRule(url, {})).transOpen).toBe("true");
+    }
+    for (const url of ["https://example.com:8443/", "http://example.com/"]) {
+      expect((await matchRule(url, {})).transOpen).toBe("false");
+    }
+    // A later explicit same-port rule wins; its raw selector is unchanged.
+    const exact = {
+      pattern: "hostname:example.com:443",
+      selector: "+.other",
+      transOpen: "false",
+    };
+    await act(async () => rulesHook.merge([exact]));
+    expect((await matchRule("https://example.com", {})).transOpen).toBe(
+      "false"
+    );
+    await act(async () =>
+      saveRule({ pattern: exact.pattern, siteAutoTranslate: true })
+    );
+    await advance(6000);
+    const latest = await storage.getObj(STOKEY_RULES);
+    expect(latest.find((rule) => rule.pattern === exact.pattern)).toMatchObject(
+      { ...exact, transOpen: "true" }
+    );
+    expect(
+      latest.find((rule) => rule.pattern === "*").siteAutoTranslateOverrides
+    ).toBeUndefined();
+    expect((await matchRule("https://example.com", {})).transOpen).toBe("true");
+  });
+
+  test("restoring one site exception and importing a legacy rule set preserve other exceptions", async () => {
+    await act(async () => {
+      await saveRule({
+        pattern: "hostname:example.com:443",
+        siteAutoTranslate: true,
+      });
+      await saveRule({
+        pattern: "hostname:other.example:443",
+        siteAutoTranslate: true,
+      });
+    });
+    await flush();
+    await act(async () =>
+      rulesHook.merge([{ pattern: "*", transOpen: "false" }])
+    );
+    expect((await matchRule("https://example.com", {})).transOpen).toBe("true");
+    await act(async () =>
+      rulesHook.removeSiteAutoTranslateOverride("hostname:example.com:443")
+    );
+    await advance(6000);
+    expect((await matchRule("https://example.com", {})).transOpen).toBe(
+      "false"
+    );
+    expect((await matchRule("https://other.example", {})).transOpen).toBe(
+      "true"
+    );
+    expect(
+      packetValue(packets[KV_RULES_KEY]).find((rule) => rule.pattern === "*")
+        .siteAutoTranslateOverrides
+    ).toEqual([{ pattern: "hostname:other.example:443", transOpen: "true" }]);
   });
 
   test("uploads a saved word after leaving and returning to its route", async () => {

@@ -81,6 +81,7 @@ import {
 } from "./SettingsSearchTarget";
 import { RuleDraftProvider, useRuleDraft, useRuleDrafts } from "./RuleDrafts";
 import { isSameStorageValue } from "../../libs/storageEquality";
+import { normalizeSiteAutoTranslateOverrides } from "../../libs/ruleValidation";
 
 let disabledSubRuleWriteQueue = Promise.resolve();
 
@@ -134,6 +135,8 @@ const calculateInitialValues = (rule) => {
   // REVIEW: GLOBLA_RULE 存在拼写错误，疑似应为 GLOBAL_RULE。此处为兼容底层导出的拼写而沿用。
   const base = rule?.pattern === "*" ? GLOBLA_RULE : DEFAULT_RULE;
   const merged = { ...base, ...(rule || {}) };
+  // 启动例外由弹窗管理，不属于普通规则表单的编辑字段。
+  delete merged.siteAutoTranslateOverrides;
   return merged;
 };
 
@@ -1499,7 +1502,12 @@ function ShareButton({ rules, injectRules, selectedUrl }) {
         return;
       }
 
-      const shareRules = [...rules.list];
+      // 启动例外是个人偏好，不属于分享的订阅规则。
+      const shareRules = rules.list.map((rule) => {
+        const shared = { ...rule };
+        delete shared.siteAutoTranslateOverrides;
+        return shared;
+      });
       // 如果启用了订阅规则注入，则一并合并当前选中的订阅规则以分享整个规则集
       if (injectRules) {
         const subRules = await loadOrFetchSubRules(selectedUrl);
@@ -1581,6 +1589,11 @@ function UserRules({ subRules, rules }) {
   const injectRules = !!setting?.injectRules;
   // 获取订阅的 URL 和当前订阅下的具体规则列表
   const { selectedUrl, selectedRules } = subRules;
+
+  const autoTranslateOverrides = normalizeSiteAutoTranslateOverrides(
+    rules.list.find((rule) => rule.pattern === GLOBAL_KEY)
+      ?.siteAutoTranslateOverrides
+  ).filter((entry) => !keyword || entry.pattern.includes(keyword));
 
   // 规则备份文件导入
   const handleImport = async (data) => {
@@ -1690,6 +1703,44 @@ function UserRules({ subRules, rules }) {
           setKeyword={setKeyword}
           draftId="new-rule"
         />
+      )}
+
+      {/* 独立展示启动例外，允许恢复继承而不删除普通站点规则。 */}
+      {autoTranslateOverrides.length > 0 && (
+        <Stack
+          spacing={1}
+          role="group"
+          aria-label={i18n("site_auto_exceptions")}
+        >
+          <Typography variant="subtitle2">
+            {i18n("site_auto_exceptions")}
+          </Typography>
+          {autoTranslateOverrides.map(({ pattern, transOpen }) => (
+            <Stack
+              key={pattern}
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              flexWrap="wrap"
+            >
+              <Typography sx={{ overflowWrap: "anywhere" }}>
+                {pattern.replace(/^hostname:/, "")}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                {i18n(
+                  transOpen === "true" ? "default_enabled" : "default_disabled"
+                )}
+              </Typography>
+              <Button
+                size="small"
+                aria-label={`${i18n("site_auto_restore_inheritance")} ${pattern.replace(/^hostname:/, "")}`}
+                onClick={() => rules.removeSiteAutoTranslateOverride(pattern)}
+              >
+                {i18n("site_auto_restore_inheritance")}
+              </Button>
+            </Stack>
+          ))}
+        </Stack>
       )}
 
       {/* 用户自定义的域名/网址规则列表（支持输入匹配过滤，排除 '*' 全局配置） */}

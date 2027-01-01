@@ -1,6 +1,7 @@
 import { STOKEY_RULES, DEFAULT_RULES, KV_RULES_KEY } from "../config";
 import { useStorage } from "./Storage";
 import { checkRules } from "../libs/rules";
+import { normalizeSiteAutoTranslateOverrides } from "../libs/ruleValidation";
 import { useCallback } from "react";
 
 /**
@@ -45,15 +46,46 @@ export function useRules() {
 
   // 清空所有规则，但保留默认通配符 "*" 规则
   const clear = useCallback(() => {
-    save((prev) => prev.filter((item) => item.pattern === "*"));
+    return save((prev) =>
+      prev
+        .filter((item) => item.pattern === "*")
+        .map((item) => {
+          const global = { ...item };
+          delete global.siteAutoTranslateOverrides;
+          return global;
+        })
+    );
   }, [save]);
+
+  // 站点启动例外独立于个人规则；删除只恢复该范围的继承。
+  const removeSiteAutoTranslateOverride = useCallback(
+    (pattern) =>
+      save((prev) =>
+        prev.map((item) => {
+          if (item.pattern !== "*") return item;
+          const overrides = normalizeSiteAutoTranslateOverrides(
+            item.siteAutoTranslateOverrides
+          );
+          const next = overrides.filter((entry) => entry.pattern !== pattern);
+          if (next.length === overrides.length) return item;
+          const global = { ...item };
+          if (next.length) global.siteAutoTranslateOverrides = next;
+          else delete global.siteAutoTranslateOverrides;
+          return global;
+        })
+      ),
+    [save]
+  );
 
   // 修改/替换特定 pattern 规则的内部属性数据
   const put = useCallback(
     (pattern, obj) => {
+      // 编辑表单可能持有旧的全局规则快照，不应覆盖最新的站点启动例外。
+      const fields = { ...obj };
+      delete fields.siteAutoTranslateOverrides;
       return save((prev) => {
         return prev.map((item) =>
-          item.pattern === pattern ? { ...item, ...obj } : item
+          item.pattern === pattern ? { ...item, ...fields } : item
         );
       });
     },
@@ -75,9 +107,22 @@ export function useRules() {
         const prevPatterns = new Set(prev.map((item) => item.pattern));
 
         // 遍历原有规则列表：若原有 pattern 在新导入规则中也存在，则用新规则覆盖旧规则；若不存在则维持原样
-        const updatedPrev = prev.map(
-          (prevItem) => addsMap.get(prevItem.pattern) || prevItem
-        );
+        const updatedPrev = prev.map((prevItem) => {
+          const imported = addsMap.get(prevItem.pattern);
+          if (!imported) return prevItem;
+          // 旧版规则备份没有启动例外字段，不能因此清空现有例外。
+          if (
+            prevItem.pattern === "*" &&
+            !Object.hasOwn(imported, "siteAutoTranslateOverrides") &&
+            Object.hasOwn(prevItem, "siteAutoTranslateOverrides")
+          ) {
+            return {
+              ...imported,
+              siteAutoTranslateOverrides: prevItem.siteAutoTranslateOverrides,
+            };
+          }
+          return imported;
+        });
         // 筛选出原有列表中不存在的纯新规则 pattern
         const newItems = adds.filter(
           (addItem) => !prevPatterns.has(addItem.pattern)
@@ -90,5 +135,14 @@ export function useRules() {
     [save]
   );
 
-  return { list, isLoading, add, del, clear, put, merge };
+  return {
+    list,
+    isLoading,
+    add,
+    del,
+    clear,
+    put,
+    merge,
+    removeSiteAutoTranslateOverride,
+  };
 }
