@@ -250,4 +250,25 @@ describe("detectPageLangFast", () => {
       await detectPageLangFast("مرحبا بكم في صفحة الاختبار", { docLang: "ar" })
     ).toBe("ar");
   });
+
+  test("counts non-listed Unicode scripts (e.g. Arabic) in total so a few CJK chars do not trigger the zh fast path", async () => {
+    const arabicWithCjkFooter =
+      "مرحبا بكم في دليل إعداد الإضافة للترجمة التلقائية في المتصفح · 中文简体";
+
+    browser.i18n.detectLanguage.mockResolvedValueOnce({
+      isReliable: true,
+      languages: [{ language: "ar", percentage: 95 }],
+    });
+    expect(
+      await detectPageLangFast(arabicWithCjkFooter, { docLang: "ar" })
+    ).toBe("ar");
+    expect(browser.i18n.detectLanguage).toHaveBeenCalledWith(
+      arabicWithCjkFooter
+    );
+
+    // 即使浏览器本地检测不可用或不可靠，也不应被 0.2 回退阈值误判为中文
+    expect(
+      await detectPageLangFast(arabicWithCjkFooter, { docLang: "ar" })
+    ).toBe("ar");
+  });
 });

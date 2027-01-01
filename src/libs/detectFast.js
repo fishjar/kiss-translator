@@ -22,6 +22,7 @@ const RE_HANGUL = /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/g;
 const RE_CYRILLIC = /[\u0400-\u04ff]/g;
 const RE_GREEK = /[\u0370-\u03ff]/g;
 const RE_LATIN = /[a-zA-Z]/g;
+const RE_LETTER = /\p{L}/gu;
 
 // 整页主语言判定阈值：整页样本含导航栏语言切换词（如英文页上的“中文”链接）、品牌英文名或
 // 中文标题中偶发“の”，需要区分高置信度主导文字快判与无 CLD3 时的回退阈值，避免混排页误判。
@@ -84,6 +85,10 @@ function countScripts(text) {
   const cyrillic = count(RE_CYRILLIC);
   const greek = count(RE_GREEK);
   const latin = count(RE_LATIN);
+  const knownTotal =
+    cjk + hiragana + katakana + hangul + cyrillic + greek + latin;
+  // 分母覆盖所有 Unicode 字母（含阿拉伯文、泰文、希伯来文、天城文等），避免未列举文字页夹杂少量 CJK 时占比失真
+  const total = Math.max(count(RE_LETTER), knownTotal);
   return {
     cjk,
     hiragana,
@@ -93,7 +98,7 @@ function countScripts(text) {
     cyrillic,
     greek,
     latin,
-    total: cjk + hiragana + katakana + hangul + cyrillic + greek + latin,
+    total,
   };
 }
 
