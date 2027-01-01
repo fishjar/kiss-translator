@@ -148,7 +148,10 @@ describe("page image hover", () => {
 
     test("tracks CSS-only movement while visible and stops on restore", async () => {
       const css = document.createElement("style");
-      css.textContent = ".slide img { transform: translateX(80px) scale(1.2) }";
+      css.textContent = `
+        .slide img { transform: translateX(80px) scale(1.2) }
+        .hidden-slide img { visibility: hidden }
+      `;
       document.head.appendChild(css);
       const original = window.IntersectionObserver;
       let notify, paint;
@@ -177,10 +180,25 @@ describe("page image hover", () => {
         paint();
         expect(write).not.toHaveBeenCalled();
         write.mockRestore();
+        document.body.classList.add("hidden-slide");
+        paint();
+        expect(layer().style.visibility).toBe("hidden");
         notify(false);
         expect(cancel).toHaveBeenCalledWith(123);
+        expect(layer().style.display).toBe("none");
+        // 滚动或页面插入无关节点时，不再对已移出视口的译图强制测量布局。
+        const measure = jest.spyOn(image, "getClientRects");
+        await act(async () => {
+          window.dispatchEvent(new Event("scroll"));
+          document.body.appendChild(document.createElement("hr")).remove();
+        });
+        expect(measure).not.toHaveBeenCalled();
+        measure.mockRestore();
         request.mockClear();
+        document.body.classList.remove("hidden-slide");
         notify(true);
+        expect(layer().style.display).toBe("block");
+        expect(layer().style.visibility).not.toBe("hidden");
         expect(request).toHaveBeenCalledTimes(1);
         document.body.classList.remove("slide");
         paint();
@@ -196,9 +214,27 @@ describe("page image hover", () => {
         cancel.mockRestore();
         if (original) window.IntersectionObserver = original;
         else delete window.IntersectionObserver;
-        document.body.classList.remove("slide");
+        document.body.classList.remove("slide", "hidden-slide");
         css.remove();
       }
+    });
+
+    test("follows layout shifts that change no image attributes or dimensions", async () => {
+      let x = 30,
+        y = 10;
+      Object.defineProperties(image, {
+        offsetLeft: { get: () => x },
+        offsetTop: { get: () => y },
+      });
+      await click();
+      expect(layer().style.left).toBe("30px");
+      expect(layer().style.top).toBe("10px");
+      x = 100;
+      y = 80;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      expect(layer().style.left).toBe("100px");
+      expect(layer().style.top).toBe("80px");
+      expect(sendBgMsg).toHaveBeenCalledTimes(1);
     });
 
     test.each(["td", "th"])(

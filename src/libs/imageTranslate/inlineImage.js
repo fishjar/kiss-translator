@@ -13,7 +13,7 @@ import { renderTranslatedCanvas } from "./synthesize";
 
 // 静态 td/th/table 会成为图片的 offsetParent，却不是绝对定位覆层的包含块。
 // 先在布局坐标中累加到共同的定位祖先，避免把外层缩放或图片自身的变换算两次。
-function alignLayer(image, layer, set) {
+function layerPosition(image, layer) {
   let left = image.offsetLeft;
   let top = image.offsetTop;
   const container = layer.offsetParent;
@@ -26,6 +26,10 @@ function alignLayer(image, layer, set) {
     left += node.offsetLeft + node.clientLeft;
     top += node.offsetTop + node.clientTop;
   }
+  return { left, top, parent, container };
+}
+
+function alignLayer(image, layer, set, { left, top, parent, container }) {
   set("left", left + "px");
   set("top", top + "px");
   if (parent !== container) {
@@ -36,7 +40,6 @@ function alignLayer(image, layer, set) {
     set("left", left + (source.left - target.left) + "px");
     set("top", top + (source.top - target.top) + "px");
   }
-  return container;
 }
 
 // 直接把合成画布放在同一个定位上下文中。原图仍负责布局、响应式选源和
@@ -53,8 +56,9 @@ function displayImage(image, canvas) {
   };
   set("overflow", "hidden");
   set("opacity", Number(originalOpacity) === 0 ? "1" : originalOpacity);
-  const syncTransform = (style) => {
+  const syncMotion = (style) => {
     for (const key of [
+      "visibility",
       "transform",
       "transform-origin",
       "transform-box",
@@ -64,8 +68,13 @@ function displayImage(image, canvas) {
     ])
       set(key, style.getPropertyValue(key));
   };
-  let container;
+  let position;
+  let dirty = false;
+  const invalidate = () => {
+    dirty = true;
+  };
   const place = () => {
+    dirty = false;
     const style = getComputedStyle(image);
     set("display", image.getClientRects().length ? "block" : "none");
     set("position", style.position === "fixed" ? "fixed" : "absolute");
@@ -86,31 +95,43 @@ function displayImage(image, canvas) {
       "clip-path",
       "filter",
       "z-index",
-      "visibility",
     ])
       set(key, style.getPropertyValue(key));
-    syncTransform(style);
-    container = alignLayer(image, layer, set);
+    syncMotion(style);
+    position = layerPosition(image, layer);
+    alignLayer(image, layer, set, position);
   };
-  // :hover、祖先选择器和动画可以只改变变换矩阵，既不改 img 属性也不触发
-  // ResizeObserver。只在图片可见期间逐帧同步，静止时不写样式。
+  // 兄弟元素加载、flex 重排或祖先样式变化都能在不改变图片尺寸的情况下移动它。
+  // 只跟踪视口内的图片，位置没变时跳过完整排版及表格的矩形校准。
   let frame = null;
   const follow = () => {
     if (!image.isConnected || layer.parentNode !== image.parentNode) {
       frame = null;
       return;
     }
-    if (layer.offsetParent !== container) place();
-    else syncTransform(getComputedStyle(image));
+    const next = layerPosition(image, layer);
+    if (
+      dirty ||
+      next.left !== position.left ||
+      next.top !== position.top ||
+      next.parent !== position.parent ||
+      next.container !== position.container
+    )
+      place();
+    else syncMotion(getComputedStyle(image));
     frame = requestAnimationFrame(follow);
   };
   const track = (visible) => {
     // disconnect 后已经排队的可见性回调不能重启已恢复的译图。
-    if (visible && frame === null && layer.isConnected)
+    if (visible && frame === null && layer.isConnected) {
+      place();
       frame = requestAnimationFrame(follow);
+    }
     if (!visible && frame !== null) {
       cancelAnimationFrame(frame);
       frame = null;
+      // 轮播图可能一次跳出视口，不能让暂停更新的画布留在上一帧的位置。
+      set("display", "none");
     }
   };
   const visibility =
@@ -120,7 +141,9 @@ function displayImage(image, canvas) {
         )
       : null;
   const observer =
-    typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(invalidate)
+      : null;
   const restore = () => {
     visibility?.disconnect();
     track(false);
@@ -136,13 +159,12 @@ function displayImage(image, canvas) {
   };
   try {
     image.after(layer);
-    place();
+    track(true);
     observer?.observe(image);
     if (image.parentElement) observer?.observe(image.parentElement);
     visibility?.observe(image);
-    track(true);
     image.style.setProperty("opacity", "0", "important");
-    return { layer, place, restore };
+    return { layer, invalidate, restore };
   } catch (error) {
     restore();
     throw error;
@@ -189,7 +211,6 @@ export class InlineImages {
         (entry.layer && entry.layer.parentNode !== image.parentNode)
       )
         this.clear(image);
-      else entry.place?.();
     }
   }
 
@@ -214,7 +235,7 @@ export class InlineImages {
     image.addEventListener("load", current);
     image.addEventListener("error", current);
     entry.observer = new MutationObserver(() => {
-      if (current()) entry.place?.();
+      if (current()) entry.invalidate?.();
     });
     entry.observer.observe(image, {
       attributes: true,
