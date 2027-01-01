@@ -342,6 +342,66 @@ export const resolveRuleContext = async (
 export const matchRule = async (href, setting) =>
   (await resolveRuleContext(href, setting)).effective;
 
+const LEGACY_HOST_RULE_PATTERN =
+  /^(\[[\da-f:.]+\]|[^/:?#@\\\s]+)(?::(\d+|\*))?$/i;
+
+const doesPortCover = (existingPort, targetPort) => {
+  if (!existingPort) return true;
+  if (existingPort === "*") {
+    return (
+      targetPort === "*" ||
+      Boolean(targetPort && targetPort !== "80" && targetPort !== "443")
+    );
+  }
+  return targetPort === existingPort;
+};
+
+/**
+ * 判断单条规则 pattern 是否覆盖整个新站点规则（协议、主机名、端口及所有路径）。
+ * 含路径、协议、查询参数或用户信息限制的规则一律视为不覆盖，避免将窄规则高级配置扩散到更宽范围。
+ */
+const doesPatternCoverSiteRule = (existingPattern, targetSitePattern) => {
+  const target = targetSitePattern.match(SITE_RULE_PATTERN);
+  if (!target || !existingPattern || existingPattern === GLOBAL_KEY) {
+    return false;
+  }
+  const targetHost = target[1].toLowerCase();
+  const targetPort = target[2];
+
+  if (existingPattern.startsWith("hostname:")) {
+    const existingHost = existingPattern
+      .slice("hostname:".length)
+      .toLowerCase();
+    return !targetHost.includes("*") && existingHost === targetHost;
+  }
+
+  return existingPattern.split(/\n|,/).some((rawPart) => {
+    const part = rawPart.trim();
+    if (!part) return false;
+
+    const site = part.match(SITE_RULE_PATTERN);
+    if (site) {
+      const existingHost = site[1].toLowerCase();
+      const existingPort = site[2];
+      return (
+        doesPortCover(existingPort, targetPort) &&
+        isMatch(`://${targetHost}/`, `://${existingHost}/`)
+      );
+    }
+
+    const legacyHost = part.match(LEGACY_HOST_RULE_PATTERN);
+    if (!legacyHost) return false;
+    const existingHost = legacyHost[1].toLowerCase();
+    const existingPort = legacyHost[2];
+    // 旧格式按 URL 子串匹配，默认端口在 URL 中会被省略，只有显式非默认端口或无端口时才保证覆盖。
+    if (existingPort) {
+      if (existingPort === "80" || existingPort === "443") return false;
+      if (!doesPortCover(existingPort, targetPort)) return false;
+    }
+    return isMatch(targetHost, existingHost);
+  });
+};
+
 const getFallbackSiteHref = (pattern) => {
   const match = pattern.match(SITE_RULE_PATTERN);
   if (!match) return "";
@@ -367,11 +427,43 @@ const applySavedRule = (rules, curRule) => {
 
   const remaining = rules.filter((_, ruleIndex) => ruleIndex !== index);
   const rule = rules[index];
-  // 新建站点规则排在队首会遮蔽旧个人规则：继承当前生效的原始个人规则作为基底，
-  // 保留其原始选择器补丁与高级字段，同时不改写范围更宽的旧规则。
   const seedHref = curRule.href || getFallbackSiteHref(curRule.pattern);
-  const inheritedPersonal =
-    !rule && isSiteRule && seedHref ? findMatchingRule(rules, seedHref) : null;
+
+  // 对新站点规则定位第一条覆盖整个新范围的启用规则（或全局规则）作为上界：
+  // - 仅当存在覆盖整个新范围的旧个人规则时，才继承其高级配置与选择器补丁；
+  // - 若上界之前存在更窄的规则（如路径规则或子域规则），新宽规则插在这些窄规则之后以保留原优先级。
+  let insertIndex = 0;
+  let inheritedPersonal = null;
+  if (isSiteRule) {
+    const boundIndex = remaining.findIndex(
+      (item) =>
+        item.pattern === GLOBAL_KEY ||
+        (item.enabled !== false &&
+          doesPatternCoverSiteRule(item.pattern, curRule.pattern))
+    );
+    const upperBound = boundIndex >= 0 ? boundIndex : remaining.length;
+    if (
+      !rule &&
+      boundIndex >= 0 &&
+      remaining[boundIndex].pattern !== GLOBAL_KEY
+    ) {
+      inheritedPersonal = remaining[boundIndex];
+    }
+    let lastNarrowIndex = -1;
+    for (let i = 0; i < upperBound; i += 1) {
+      const item = remaining[i];
+      if (item.enabled === false) continue;
+      if (
+        (seedHref && matchesRulePattern(seedHref, item.pattern)) ||
+        (SITE_RULE_PATTERN.test(item.pattern) &&
+          doesPatternCoverSiteRule(curRule.pattern, item.pattern))
+      ) {
+        lastNarrowIndex = i;
+      }
+    }
+    insertIndex = lastNarrowIndex + 1;
+  }
+
   const mergedRule = rule
     ? {
         ...rule,
@@ -416,7 +508,11 @@ const applySavedRule = (rules, curRule) => {
         : mergedRule[key];
   });
 
-  return [newRule, ...remaining];
+  return [
+    ...remaining.slice(0, insertIndex),
+    newRule,
+    ...remaining.slice(insertIndex),
+  ];
 };
 
 /** Persist the edit and its metadata before starting synchronization. */

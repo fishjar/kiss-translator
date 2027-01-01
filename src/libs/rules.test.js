@@ -490,6 +490,129 @@ describe("rules enabled state", () => {
   });
 
   test.each([
+    ["://docs.example.com/", "zh-CN"],
+    ["://*.example.com/", "ja"],
+  ])(
+    "does not leak narrower path selectors into broader saved site rule %s",
+    async (pattern, shopToLang) => {
+      const href = "https://docs.example.com/guide/intro";
+      const guideRule = {
+        pattern: "docs.example.com/guide/",
+        selector: ".guide",
+      };
+      const subRules = [
+        { pattern: "://docs.example.com/", selector: ".docs-default" },
+        { pattern: "://shop.example.com/", selector: ".shop-default" },
+      ];
+      getRulesWithDefault.mockResolvedValue([guideRule, GLOBLA_RULE]);
+
+      await saveRule({ pattern, href, toLang: "ja" });
+      const savedRules = (await saveEdit.mock.results[0].value).value;
+      expect(savedRules.map((item) => item.pattern)).toEqual([
+        guideRule.pattern,
+        pattern,
+        "*",
+      ]);
+      expect(savedRules[1].selector).toBe("");
+
+      expect(
+        deriveRuleContext(href, { personalRules: savedRules, subRules })
+          .effective
+      ).toMatchObject({
+        selector: ".guide",
+      });
+      expect(
+        deriveRuleContext("https://docs.example.com/account", {
+          personalRules: savedRules,
+          subRules,
+        }).effective
+      ).toMatchObject({
+        selector: ".docs-default",
+        toLang: "ja",
+      });
+      expect(
+        deriveRuleContext("https://shop.example.com/", {
+          personalRules: savedRules,
+          subRules,
+        }).effective
+      ).toMatchObject({
+        selector: ".shop-default",
+        toLang: shopToLang,
+      });
+
+      // 重复保存同一宽规则时仍应排在窄规则之后，不遮蔽原路径规则。
+      getRulesWithDefault.mockResolvedValue(savedRules);
+      await saveRule({ pattern, href, toLang: "fr" });
+      const updatedRules = (await saveEdit.mock.results[1].value).value;
+      expect(updatedRules.map((item) => item.pattern)).toEqual([
+        guideRule.pattern,
+        pattern,
+        "*",
+      ]);
+      expect(
+        deriveRuleContext(href, { personalRules: updatedRules, subRules })
+          .effective.selector
+      ).toBe(".guide");
+      expect(
+        deriveRuleContext("https://docs.example.com/account", {
+          personalRules: updatedRules,
+          subRules,
+        }).effective.toLang
+      ).toBe("fr");
+    }
+  );
+
+  test("inherits broader legacy personal rule while keeping narrower path rule ahead", async () => {
+    const href = "https://docs.example.com/guide/intro";
+    const guideRule = {
+      pattern: "docs.example.com/guide/",
+      selector: ".guide",
+    };
+    const legacyBroad = {
+      pattern: "example.com",
+      selector: "+.article",
+      keepSelector: ".keep",
+    };
+    const subRules = [
+      { pattern: "://docs.example.com/", selector: ".docs-default" },
+    ];
+    getRulesWithDefault.mockResolvedValue([
+      guideRule,
+      legacyBroad,
+      GLOBLA_RULE,
+    ]);
+
+    await saveRule({ pattern: "://docs.example.com/", href, toLang: "ja" });
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules.map((item) => item.pattern)).toEqual([
+      guideRule.pattern,
+      "://docs.example.com/",
+      legacyBroad.pattern,
+      "*",
+    ]);
+    expect(savedRules[1]).toMatchObject({
+      selector: "+.article",
+      keepSelector: ".keep",
+      toLang: "ja",
+    });
+    expect(savedRules[2]).toEqual(legacyBroad);
+    expect(
+      deriveRuleContext(href, { personalRules: savedRules, subRules }).effective
+        .selector
+    ).toBe(".guide");
+    expect(
+      deriveRuleContext("https://docs.example.com/account", {
+        personalRules: savedRules,
+        subRules,
+      }).effective
+    ).toMatchObject({
+      selector: ".docs-default, .article",
+      keepSelector: ".keep",
+      toLang: "ja",
+    });
+  });
+
+  test.each([
     ["enabled", "false", true, "true"],
     ["disabled", "true", false, "false"],
   ])(
