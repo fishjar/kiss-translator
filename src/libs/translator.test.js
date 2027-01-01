@@ -7458,9 +7458,9 @@ describe("Translator rule styles", () => {
       );
 
       await hoverNode(document.querySelector("em"));
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(shortcut ? 0 : 1);
       if (shortcut) {
-        await flushAsync();
-        expect(apiTranslate).not.toHaveBeenCalled();
         for (const type of ["keydown", "keyup"]) {
           window.dispatchEvent(
             new KeyboardEvent(type, { code: "ControlLeft", bubbles: true })
