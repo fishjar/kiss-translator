@@ -137,6 +137,10 @@ kiss-translator/
 
 ## 6. 浏览器加载与调试技巧
 
+### 站点规则中的富文本切分
+
+在个人规则的「切分长段落」中选择「切分富文本并保持格式」。导入或导出的规则 JSON 使用 `"splitParagraph": "split_richtext"`。该选项仅作用于开启 `"hasRichText": "true"` 的网页规则，可通过 `splitLength` 指定每段的字符上限（最小 64）。译文拼接后按现有站点规则渲染，沿用当前翻译服务和「仅译文」设置。
+
 ### Chrome / Edge 扩展调试
 
 1. 运行 `pnpm build:chrome`。

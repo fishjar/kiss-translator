@@ -30,6 +30,7 @@ import {
   OPT_SPLIT_PARAGRAPH_PUNCTUATION,
   OPT_SPLIT_PARAGRAPH_DISABLE,
   OPT_SPLIT_PARAGRAPH_TEXTLENGTH,
+  OPT_SPLIT_PARAGRAPH_RICH_TEXT,
   MSG_INJECT_CSS,
   MSG_UPDATE_ICON,
   EVENT_FAVORITE_WORD_CHANGE,
@@ -91,6 +92,7 @@ import {
   getPreservedInlineAncestor,
 } from "./translationTargets";
 import { readNextPlainTextChunk } from "./plainTextChunk";
+import { splitRichText } from "./richTextChunks";
 import { normalizeRuleApi } from "./apiSelection";
 import { isSameStorageValue } from "./storageEquality";
 import { KISS_UI_SELECTOR } from "./kissUi";
@@ -3165,7 +3167,10 @@ export class Translator {
     }
 
     // 切分长段落
-    if (splitParagraph !== OPT_SPLIT_PARAGRAPH_DISABLE) {
+    if (
+      splitParagraph === OPT_SPLIT_PARAGRAPH_PUNCTUATION ||
+      splitParagraph === OPT_SPLIT_PARAGRAPH_TEXTLENGTH
+    ) {
       this.#splitTextNodesBySentence(node, splitParagraph, splitLength);
     }
 
@@ -4152,6 +4157,15 @@ export class Translator {
       )
         return;
 
+      const splitLength = Math.max(64, this.#rule.splitLength || 500);
+      const richTextParts =
+        !options.touch &&
+        this.#rule.hasRichText === "true" &&
+        this.#rule.splitParagraph === OPT_SPLIT_PARAGRAPH_RICH_TEXT &&
+        processedString.length > splitLength
+          ? splitRichText(processedString, placeholderConfig, splitLength)
+          : null;
+
       // Requests trim fragment edges. Retain separators next to links when
       // the original text is hidden and can no longer provide that space.
       const first = nodes[0];
@@ -4230,6 +4244,7 @@ export class Translator {
 
       const streamRenderMode = selectedApi.streamRenderMode || "disabled";
       const isStreamRender =
+        !richTextParts &&
         streamRenderMode !== "disabled" &&
         selectedApi.useStream &&
         supportsServiceFeature(selectedApi, "stream");
@@ -4336,18 +4351,50 @@ export class Translator {
       let translatedText;
       let isSameLang;
       try {
-        const result = await this.#translateFetch(
-          processedString,
-          deLang,
-          onStreamChunk,
-          selectedApi,
-          signal,
-          true,
-          terminology,
-          requestScene
-        );
-        translatedText = result.trText;
-        isSameLang = result.isSame;
+        if (richTextParts) {
+          // 只渲染拼接好的完整片段，流式预览不能把不完整的占位符写入页面。
+          const results = await Promise.all(
+            richTextParts.map(({ text, translate }) =>
+              translate
+                ? this.#translateFetch(
+                    text.trim(),
+                    deLang,
+                    null,
+                    selectedApi,
+                    signal,
+                    true,
+                    terminology,
+                    requestScene,
+                    splitLength
+                  )
+                : null
+            )
+          );
+          isSameLang =
+            results.some(Boolean) &&
+            results.every((result) => !result || result.isSame);
+          translatedText = richTextParts
+            .map(({ text }, index) => {
+              const result = results[index];
+              return result && !result.isSame
+                ? `${text.match(/^\s*/)[0]}${result.trText}${text.match(/\s*$/)[0]}`
+                : text;
+            })
+            .join("");
+        } else {
+          const result = await this.#translateFetch(
+            processedString,
+            deLang,
+            onStreamChunk,
+            selectedApi,
+            signal,
+            true,
+            terminology,
+            requestScene
+          );
+          translatedText = result.trText;
+          isSameLang = result.isSame;
+        }
       } finally {
         translationFinished = true;
         if (rafId !== null) cancelAnimationFrame(rafId);
@@ -5211,7 +5258,8 @@ overflow-wrap: anywhere !important;`;
     signal = this.#translationController.signal,
     normalTermsApplied = true,
     terminology = null,
-    sceneOverride = null
+    sceneOverride = null,
+    maxBatchLength
   ) {
     const { toLang } = this.#rule;
     const fromLang = deLang || this.#rule.fromLang;
@@ -5249,6 +5297,7 @@ overflow-wrap: anywhere !important;`;
       scene: this.#rule,
       terminologyTables: terminology.tables,
       normalTermsApplied,
+      ...(maxBatchLength && { maxBatchLength }),
       onTerminologyWarning: (this.#terminologyWarning ||=
         terminologyWarningHandler(this.#setting.uiLang)),
       translateVariants: this.#setting.translateVariants,

@@ -588,6 +588,7 @@ export const RU_I18N = {
   split_disable: `Отключить`,
   split_textlength: `Разбивать по длине`,
   split_punctuation: `Разбивать по предложениям`,
+  split_richtext: `Разбивать форматированный текст с сохранением оформления`,
   highlight_disable: `Отключить`,
   highlight_beforetrans: `Подсвечивать до перевода`,
   highlight_aftertrans: `Подсвечивать после перевода`,

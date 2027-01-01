@@ -37,10 +37,12 @@ export const OPT_TIMING_ALL = [
 export const OPT_SPLIT_PARAGRAPH_DISABLE = "split_disable"; // 禁用段落切分
 export const OPT_SPLIT_PARAGRAPH_TEXTLENGTH = "split_textlength"; // 仅根据字符长度限制进行强制切分
 export const OPT_SPLIT_PARAGRAPH_PUNCTUATION = "split_punctuation"; // 优先根据标点符号（如句号等）进行切分，使句子更完整
+export const OPT_SPLIT_PARAGRAPH_RICH_TEXT = "split_richtext";
 export const OPT_SPLIT_PARAGRAPH_ALL = [
   OPT_SPLIT_PARAGRAPH_DISABLE,
   OPT_SPLIT_PARAGRAPH_PUNCTUATION,
   OPT_SPLIT_PARAGRAPH_TEXTLENGTH,
+  OPT_SPLIT_PARAGRAPH_RICH_TEXT,
 ];
 
 // --- 生词本生词高亮高频词的高亮策略 ---

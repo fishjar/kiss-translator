@@ -827,6 +827,7 @@ export const AR_I18N = {
   split_disable: `تعطيل`,
   split_textlength: `التقسيم حسب الطول`,
   split_punctuation: `التقسيم حسب الجمل`,
+  split_richtext: `تقسيم النص المنسق مع الحفاظ على التنسيق`,
   highlight_disable: `تعطيل`,
   highlight_beforetrans: `التمييز قبل الترجمة`,
   highlight_aftertrans: `التمييز بعد الترجمة`,

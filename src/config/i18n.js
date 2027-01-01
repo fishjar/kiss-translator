@@ -6205,6 +6205,15 @@ export const I18N = {
     tr: `Cümleye Göre Bölünmüş`,
     vi: "Tách theo câu",
   },
+  split_richtext: {
+    zh: "切分富文本并保持格式",
+    en: "Split rich text and preserve formatting",
+    zh_TW: "切分富文字並保留格式",
+    ja: "書式を保ってリッチテキストを分割",
+    ko: "서식을 유지하며 서식 있는 텍스트 분할",
+    tr: "Biçimlendirmeyi koruyarak zengin metni böl",
+    vi: "Tách văn bản giàu định dạng và giữ nguyên định dạng",
+  },
   highlight_disable: {
     zh: `禁用`,
     en: `Disable`,
