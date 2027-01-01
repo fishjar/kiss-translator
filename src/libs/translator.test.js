@@ -33,6 +33,7 @@ const {
   EVENT_FAVORITE_WORD_CHANGE,
   OPT_DICT_BING,
   OPT_DICT_YOUDAO,
+  OPT_TRANS_OPENAI,
 } = require("../config");
 const {
   DEFAULT_KEEP_SELECTOR,
@@ -1902,6 +1903,84 @@ describe("Translator rule styles", () => {
   let originalScrollBy;
   let originalChrome;
   let originalMatchMedia;
+
+  test.each(["compact", "attribute"])(
+    "splits a rich text chapter outside its editor and restores the layout (%s)",
+    async (placetagFormat) => {
+      const sentence = "Source text for the long answer. ".repeat(8);
+      document.body.innerHTML = `<main id="root">
+        <div id="host"><div class="editor" style="display:inline-block" contenteditable="false">
+          <h3 class="heading">Source heading</h3>
+          <ol class="questions"><li><strong>Source question</strong>
+            <ul><li><p>${sentence}<a href="/help">Source link</a><img src="/icon.png"></p></li></ul>
+          </li><li>Source next question</li></ol>
+        </div></div></main>`;
+      const original = document.querySelector(".editor");
+      const service = {
+        ...createApiSetting("existing-service"),
+        apiType: OPT_TRANS_OPENAI,
+        model: "selected-model",
+        placetagFormat,
+        httpTimeout: 30,
+        streamRenderMode: "realtime",
+        useStream: true,
+      };
+      apiTranslate.mockImplementation(async ({ text }) => ({
+        trText: text.replace(/Source/g, "译文"),
+        isSame: false,
+      }));
+      const translator = createTranslator(
+        {
+          autoScan: "false",
+          selector: "#host",
+          hasRichText: "true",
+          splitParagraph: "split_richtext",
+          splitLength: 100,
+          transOnly: "true",
+          apiSlug: service.apiSlug,
+        },
+        { transApis: [service] }
+      );
+      await flushMutations();
+
+      const requests = apiTranslate.mock.calls.map(([args]) => args);
+      expect(requests.length).toBeGreaterThan(1);
+      expect(
+        Math.max(...requests.map(({ text }) => text.length))
+      ).toBeLessThanOrEqual(100);
+      expect(requests).toMatchObject(
+        requests.map(() => ({
+          maxBatchLength: 100,
+          onStreamChunk: null,
+          apiSetting: {
+            apiSlug: service.apiSlug,
+            model: service.model,
+            httpTimeout: 30,
+            streamRenderMode: "realtime",
+            useStream: true,
+          },
+        }))
+      );
+
+      const host = document.getElementById("host");
+      const content = host.querySelector(".kiss-translator-inner > .editor");
+      expect(content.querySelector("h3.heading").textContent).toBe(
+        "译文 heading"
+      );
+      const answer = content.querySelector("ol.questions > li > ul > li > p");
+      expect(answer.textContent).toBe(
+        `${sentence}Source link`.replace(/Source/g, "译文")
+      );
+      expect(answer.querySelector("a").getAttribute("href")).toBe("/help");
+      expect(answer.querySelector("img").getAttribute("src")).toBe("/icon.png");
+      expect(host.textContent).not.toContain("Source");
+      expect(original.isConnected).toBe(false);
+
+      translator.stop();
+      expect(host.firstElementChild).toBe(original);
+      expect(host.querySelector(".kiss-translator-inner")).toBeNull();
+    }
+  );
 
   beforeEach(() => {
     jest.useFakeTimers();

@@ -995,6 +995,27 @@ describe("apiTranslate prompt queue isolation", () => {
     );
   });
 
+  test("keeps bounded page chunks out of the normal service queue", async () => {
+    const args = {
+      text: "hello",
+      fromLang: "en",
+      toLang: "zh-CN",
+      apiSetting: {
+        ...getOpenAiApiSetting("batch prompt A"),
+        batchLength: 10000,
+      },
+      useCache: false,
+    };
+    await apiTranslate(args);
+    await apiTranslate({ ...args, maxBatchLength: 500 });
+
+    const [[regularKey, , regular], [boundedKey, , bounded]] =
+      getBatchQueue.mock.calls;
+    expect(boundedKey).not.toBe(regularKey);
+    expect(regular.batchLength).toBe(10000);
+    expect(bounded.batchLength).toBe(500);
+  });
+
   test("forces batch concurrency to one for context sessions", async () => {
     await apiTranslate({
       text: "hello",

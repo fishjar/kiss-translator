@@ -27,6 +27,7 @@ import {
   OPT_LANGS_SPEC_DEFAULT,
   API_SPE_TYPES,
   DEFAULT_API_SETTING,
+  DEFAULT_BATCH_LENGTH,
   MSG_BUILTINAI_DETECT,
   MSG_BUILTINAI_TRANSLATE,
   OPT_TRANS_BUILTINAI,
@@ -686,6 +687,7 @@ const executeApiTranslate = async ({
   docInfo,
   useCache = true,
   cacheMode = "default",
+  maxBatchLength,
   usePool = true,
   translateVariants = true,
   textFormat = "text",
@@ -829,7 +831,9 @@ const executeApiTranslate = async ({
             configuredBatchConcurrency >= 1
           ? Math.floor(configuredBatchConcurrency)
           : 1;
-    const key = `${apiSlug}_${fromLang}_${toLang}_${textFormat}_${enableStream ? "stream" : "batch"}_${promptSig}_${effectiveBatchConcurrency}`;
+    // 富文本切分产生的片段必须使用独立队列，否则普通页面请求会重新合并这些片段。
+    const lengthKey = maxBatchLength ? `_${maxBatchLength}` : "";
+    const key = `${apiSlug}_${fromLang}_${toLang}_${textFormat}_${enableStream ? "stream" : "batch"}_${promptSig}_${effectiveBatchConcurrency}${lengthKey}`;
     const queue = getBatchQueue(key, handleTranslate, {
       batchInterval,
       batchSize: getCapabilityDescriptor(apiSetting, "translate")?.batch
@@ -839,7 +843,9 @@ const executeApiTranslate = async ({
             getCapabilityDescriptor(apiSetting, "translate").batch.maxItems
           )
         : batchSize,
-      batchLength,
+      batchLength: maxBatchLength
+        ? Math.min(batchLength ?? DEFAULT_BATCH_LENGTH, maxBatchLength)
+        : batchLength,
       batchConcurrency: effectiveBatchConcurrency,
     });
 
