@@ -18,9 +18,12 @@ import { ImageHoverDetector } from "./imageHoverDetector";
 import { ScreenshotOverlay } from "./screenshotOverlay";
 import { ImageSourceHighlight } from "./imageSourceHighlight";
 import ImageLayoutOverlay from "../../views/ImageTranslate/ImageLayoutOverlay";
-import { readImageAsBlob } from "./imageReader";
 import ImageTranslate from "../../views/ImageTranslate";
-import { automaticLayoutRegions } from "./layoutSelection";
+import {
+  automaticLayoutRegions,
+  layoutDimensions,
+  readLayoutBlob,
+} from "./layoutSelection";
 
 export class ImageTranslateManager {
   #setting;
@@ -177,7 +180,7 @@ export class ImageTranslateManager {
     );
     if (!isCurrent()) return;
     try {
-      const { blob } = await readImageAsBlob(imageElement);
+      const blob = await readLayoutBlob(imageElement);
       if (!isCurrent()) return;
       this.#boxProps = {
         ...this.#boxProps,
@@ -451,8 +454,7 @@ export class ImageTranslateManager {
       <ImageLayoutOverlay
         regions={this.#layoutRegions}
         imageRect={rect}
-        naturalWidth={this.#currentImageElement.naturalWidth}
-        naturalHeight={this.#currentImageElement.naturalHeight}
+        {...layoutDimensions(this.#currentImageElement)}
         visible={this.#showLayoutOverlay}
         onToggleRegion={(idx) => {
           this.#layoutRegions = this.#layoutRegions.map((r, i) =>

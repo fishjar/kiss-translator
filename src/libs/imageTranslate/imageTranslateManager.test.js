@@ -368,6 +368,41 @@ describe("ImageTranslateManager", () => {
       }
     );
 
+    test("uses the transmitted dimensions for large images across hover and panel layouts", async () => {
+      const large = image.cloneNode();
+      Object.defineProperties(large, {
+        complete: { value: true },
+        naturalWidth: { value: 4096 },
+        naturalHeight: { value: 3072 },
+      });
+      large.getBoundingClientRect = image.getBoundingClientRect;
+      document.body.appendChild(large);
+      mockReadImage.mockResolvedValue({
+        blob: new Blob(["scaled"]),
+        width: 2048,
+        height: 1536,
+      });
+      const viewBox = () =>
+        document
+          .querySelector(".kt-image-layout-overlay")
+          .getAttribute("viewBox");
+      const hoverLarge = () =>
+        large.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      act(() => hoverLarge());
+      await act(async () => button("layout").click());
+      expect(viewBox()).toBe("0 0 2048 1536");
+      await open("menu");
+      expect(viewBox()).toBe("0 0 2048 1536");
+      act(() => boxProps().onSettingResetLayout());
+      act(() => boxProps().onLayoutDetected(regions));
+      expect(viewBox()).toBe("0 0 2048 1536");
+      act(() => manager.closeBox());
+      act(() => hoverLarge());
+      expect(viewBox()).toBe("0 0 2048 1536");
+      act(() => hover());
+      expect(viewBox()).toBe("0 0 400 300");
+    });
+
     test("retains disabled regions after translation, re-hover, and visibility toggles", async () => {
       // 选中区域为两枚 polygon（衬底在下、内核在上），
       // 区域 2 的内核＝索引 3；点击/描边形态断言均锚内核（衬底无事件

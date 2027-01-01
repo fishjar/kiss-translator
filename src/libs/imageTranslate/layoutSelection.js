@@ -1,3 +1,30 @@
+import { readImageAsBlob } from "./imageReader";
+
+// 后台坐标对应实际发送的图片。大图可能被缩小，跨域回退读取的像素尺寸也
+// 可能与 naturalWidth 不同。悬停工具栏和面板交接时共用尺寸，不缓存图片数据。
+const layoutSources = new WeakMap();
+
+export async function readLayoutBlob(image) {
+  const src = image.currentSrc || image.src;
+  const { blob, width, height } = await readImageAsBlob(image);
+  if (width && height && src === (image.currentSrc || image.src))
+    layoutSources.set(image, {
+      src,
+      size: { naturalWidth: width, naturalHeight: height },
+    });
+  return blob;
+}
+
+export function layoutDimensions(image) {
+  const source = layoutSources.get(image);
+  if (source && source.src === (image.currentSrc || image.src))
+    return source.size;
+  return {
+    naturalWidth: image.naturalWidth,
+    naturalHeight: image.naturalHeight,
+  };
+}
+
 // The overlay shares these arrays locally. Keep their source out of request payloads.
 export const automaticLayoutRegions = new WeakMap();
 

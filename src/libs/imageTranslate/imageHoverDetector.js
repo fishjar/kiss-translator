@@ -7,6 +7,8 @@ import { logger } from "../log";
 import {
   automaticLayoutRegions,
   isStaleAutomaticLayout,
+  layoutDimensions,
+  readLayoutBlob,
 } from "./layoutSelection";
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -359,7 +361,7 @@ export class ImageHoverDetector {
       this.#layoutTaskId = taskId;
       this.#abortController = new AbortController();
       try {
-        const { blob } = await readImageAsBlob(this.#activeImage);
+        const blob = await readLayoutBlob(this.#activeImage);
         const dataUrl = await blobToDataUrl(blob);
         if (this.#layoutTaskId !== taskId) return;
         const res = await sendBgMsg(MSG_IMAGE_TRANSLATE_EXECUTE, {
@@ -506,8 +508,7 @@ export class ImageHoverDetector {
           <ImageLayoutOverlay
             regions={this.#layoutRegions}
             imageRect={rect}
-            naturalWidth={this.#activeImage.naturalWidth}
-            naturalHeight={this.#activeImage.naturalHeight}
+            {...layoutDimensions(this.#activeImage)}
             visible={this.#showLayoutOverlay}
             onToggleRegion={(idx) => this.#toggleRegion(idx)}
           />
