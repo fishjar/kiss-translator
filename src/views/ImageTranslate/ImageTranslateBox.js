@@ -47,6 +47,7 @@ export default function ImageTranslateBox({
   onSettingResetLayout,
   onTaskStateChange,
   onScreenshotPreview,
+  screenshotPreviewVersion = 0,
   sourceBusy = false,
   sourceError = "",
   onCancelSource,
@@ -210,6 +211,8 @@ export default function ImageTranslateBox({
     if (
       busy ||
       sourceBusy ||
+      error ||
+      sourceError ||
       !imageBlob ||
       !hasCompleteCoordinates(items, "original")
     )
@@ -239,10 +242,13 @@ export default function ImageTranslateBox({
     return () => controller.abort();
   }, [
     onScreenshotPreview,
+    screenshotPreviewVersion,
     requestVersion,
     showBox,
     busy,
     sourceBusy,
+    error,
+    sourceError,
     imageBlob,
     items,
     recognitionErrors,
@@ -365,7 +371,8 @@ export default function ImageTranslateBox({
           items: isTranslateOnly ? items : undefined,
           selectedRegions:
             finalAction === "layout" ||
-            (recognitionIncludesLayout &&
+            // 截图的自动线框可能来自上轮的逐行 OCR。仅在用户手动选区后分区识别。
+            ((onScreenshotPreview || recognitionIncludesLayout) &&
               automaticLayoutRegions.has(layoutRegionsRef.current))
               ? undefined
               : (layoutRegionsRef.current ?? undefined),

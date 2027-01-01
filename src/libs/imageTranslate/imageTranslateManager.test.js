@@ -960,13 +960,13 @@ describe("ImageTranslateManager", () => {
       ).not.toBeNull();
     });
 
-    const openPreview = async () => {
+    const openPreview = async (partial = false) => {
       await act(async () =>
         root().querySelector(".kt-image-dual-btn--menu").click()
       );
       const { onScreenshotPreview, requestVersion, imageBlob } = props();
       const canvas = document.createElement("canvas");
-      act(() => onScreenshotPreview(canvas, requestVersion));
+      act(() => onScreenshotPreview(canvas, requestVersion, partial));
       expect(canvas.isConnected).toBe(true);
       return { imageBlob, canvas, onScreenshotPreview, requestVersion };
     };
@@ -993,6 +993,47 @@ describe("ImageTranslateManager", () => {
       expect(props().imageBlob).toBeInstanceOf(Blob);
       expect(props().sourceBusy).toBe(false);
     };
+    const togglePreview = () =>
+      act(async () =>
+        root().querySelector(".kt-image-dual-btn--translate").click()
+      );
+
+    test("restoring a complete preview frees the canvas and redisplays without recropping", async () => {
+      const { canvas, imageBlob, requestVersion } = await openPreview();
+      await togglePreview();
+      expect(canvas.width).toBe(0);
+      await togglePreview();
+      expect(mockCropImage).toHaveBeenCalledTimes(1);
+      expect(props().imageBlob).toBe(imageBlob);
+      expect(props()).toMatchObject({
+        requestVersion,
+        screenshotPreviewVersion: 1,
+      });
+
+      // A failed redraw reports no canvas. The next attempt must run normally.
+      act(() => props().onScreenshotPreview(null, requestVersion));
+      await togglePreview();
+      expect(mockCropImage).toHaveBeenCalledTimes(2);
+      expect(props().requestVersion).not.toBe(requestVersion);
+    });
+
+    test.each(["partial result", "new settings", "new selection"])(
+      "does not reuse a screenshot preview after %s",
+      async (change) => {
+        await openPreview(change === "partial result");
+        await togglePreview();
+        if (change === "new settings") {
+          act(() =>
+            manager.updateSetting({ imageTranslateSetting: { toLang: "ja" } })
+          );
+        }
+        if (change === "new selection") await nextSelection();
+        const version = props().requestVersion;
+        await togglePreview();
+        expect(props().requestVersion).not.toBe(version);
+        expect(props().initialAutoTranslate).toBe(true);
+      }
+    );
 
     test.each(["move", "resize"])(
       "%s cancellation replaces the source and rejects late previews for the old selection",

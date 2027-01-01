@@ -173,6 +173,79 @@ describe("ImageTranslateBox staged actions", () => {
     expect(onScreenshotPreview).toHaveBeenLastCalledWith(null, 2);
   });
 
+  test("screenshot OCR ignores automatic line boxes but honors edited regions", async () => {
+    const screenshot = { ...props, onScreenshotPreview: jest.fn() };
+    act(() =>
+      root.render(<ImageTranslateBox {...screenshot} selectedRegions={null} />)
+    );
+    sendBgMsg.mockResolvedValue({
+      success: true,
+      result: { items: [], layout: { regions } },
+    });
+    await act(async () => header().onRunAction("recognize"));
+    const detected = props.onLayoutDetected.mock.lastCall[0];
+    act(() =>
+      root.render(
+        <ImageTranslateBox
+          {...screenshot}
+          requestVersion={2}
+          selectedRegions={detected}
+        />
+      )
+    );
+    await act(async () => header().onRunAction("recognize"));
+    expect(sendBgMsg.mock.lastCall[1].selectedRegions).toBeUndefined();
+
+    const edited = detected.map((region) => ({ ...region, enabled: false }));
+    act(() =>
+      root.render(
+        <ImageTranslateBox {...screenshot} selectedRegions={edited} />
+      )
+    );
+    await act(async () => header().onRunAction("recognize"));
+    expect(sendBgMsg.mock.lastCall[1].selectedRegions).toEqual(edited);
+  });
+
+  test("redraws a screenshot locally but never replays an old preview after a failed retry", async () => {
+    const screenshot = {
+      ...props,
+      imageBlob: new Blob(["crop"]),
+      onScreenshotPreview: jest.fn(),
+    };
+    const item = {
+      original: "hi",
+      translation: "你好",
+      poly: [
+        [0, 0],
+        [60, 0],
+        [60, 20],
+        [0, 20],
+      ],
+    };
+    renderTranslatedCanvas.mockImplementation(async () =>
+      document.createElement("canvas")
+    );
+    sendBgMsg.mockResolvedValueOnce({
+      success: true,
+      result: { items: [item] },
+    });
+    act(() => root.render(<ImageTranslateBox {...screenshot} />));
+    await act(async () => header().onRunAction("all"));
+    await act(async () =>
+      root.render(
+        <ImageTranslateBox {...screenshot} screenshotPreviewVersion={1} />
+      )
+    );
+    expect(renderTranslatedCanvas).toHaveBeenCalledTimes(2);
+    expect(sendBgMsg).toHaveBeenCalledTimes(1);
+
+    sendBgMsg.mockResolvedValueOnce({ success: false, error: "failed" });
+    await act(async () => header().onRunAction("all"));
+    expect(content().error).toBe("failed");
+    expect(screenshot.onScreenshotPreview).toHaveBeenLastCalledWith(null, 1);
+    expect(renderTranslatedCanvas).toHaveBeenCalledTimes(2);
+  });
+
   test("keeps only the title in the fixed header and puts settings and results in the scrollable body", () => {
     const panel = DraggableResizable.mock.calls.slice(-1)[0][0];
     expect(panel.header.type).toBe(ImageTranslateHeader);

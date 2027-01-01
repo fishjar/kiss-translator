@@ -71,6 +71,7 @@ export class ScreenshotOverlay {
   #onLayoutStart = null;
   #onLocalBusyChange = null;
   #onToggleBox = null;
+  #onRedrawPreview = null;
 
   get #busy() {
     return (
@@ -158,6 +159,7 @@ export class ScreenshotOverlay {
     onLayoutStart,
     onLocalBusyChange,
     onToggleBox,
+    onRedrawPreview,
   }) {
     if (document.hidden || document.visibilityState !== "visible") {
       onCancel?.();
@@ -178,6 +180,7 @@ export class ScreenshotOverlay {
     this.#onLayoutStart = onLayoutStart;
     this.#onLocalBusyChange = onLocalBusyChange;
     this.#onToggleBox = onToggleBox;
+    this.#onRedrawPreview = onRedrawPreview;
     this.#layoutState = "idle";
     this.#layoutRegions = [];
     this.#showLayoutOverlay = true;
@@ -856,6 +859,7 @@ export class ScreenshotOverlay {
       }
     }
 
+    if (action === "all" && this.#onRedrawPreview?.()) return;
     const sel = { ...this.#selection };
     const img = this.#imgElement;
     const dpr = this.#dpr;

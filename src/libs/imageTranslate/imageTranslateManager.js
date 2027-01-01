@@ -46,6 +46,7 @@ export class ImageTranslateManager {
   #sourceType = "image";
   #requestVersion = 0;
   #screenshotSession = 0;
+  #reusablePreviewVersion = null;
   #imageAction = "menu";
   #onScreenshotSessionChange;
   #screenshotActive = false;
@@ -146,6 +147,7 @@ export class ImageTranslateManager {
       version !== this.#boxProps.requestVersion
     )
       return;
+    this.#reusablePreviewVersion = preview && !partial ? version : null;
     this.#screenshotOverlay?.setPreview(preview);
     // 工具栏直译成功时只收起一次。纯文本服务保留面板，手动打开菜单也不再自动收起。
     if (preview && !partial && this.#boxProps.initialAutoTranslate) {
@@ -241,6 +243,22 @@ export class ImageTranslateManager {
     if (!isCurrent()) return;
     this.#screenshotOverlay?.start({
       onToggleBox: () => isCurrent() && this.#toggleBox(),
+      onRedrawPreview: () => {
+        // 恢复原图时已释放画布。仅在同一选区的完整译文仍有效时让面板重绘，
+        // 不变更 requestVersion，否则会清空已有识别结果并重复请求。
+        if (
+          !isCurrent() ||
+          this.#reusablePreviewVersion !== this.#boxProps.requestVersion
+        )
+          return false;
+        this.#boxProps = {
+          ...this.#boxProps,
+          screenshotPreviewVersion:
+            (this.#boxProps.screenshotPreviewVersion || 0) + 1,
+        };
+        this.#render();
+        return true;
+      },
       onComplete: ({
         blob,
         action,
@@ -631,6 +649,12 @@ export class ImageTranslateManager {
    * 更新设置
    */
   updateSetting(setting) {
+    if (
+      this.#reusablePreviewVersion != null &&
+      JSON.stringify(this.#setting?.imageTranslateSetting) !==
+        JSON.stringify(setting?.imageTranslateSetting)
+    )
+      this.#reusablePreviewVersion = null;
     this.#setting = setting;
     this.#i18n = newI18n(this.#setting?.uiLang || "zh");
     const layoutChanged = this.#hoverDetector?.updateConfig(
