@@ -17,10 +17,11 @@ const detectCache = new Map();
 const RE_CJK = /[\u4e00-\u9fff]/g;
 const RE_HIRAGANA = /[\u3040-\u309f]/g;
 const RE_KATAKANA = /[\u30a0-\u30ff]/g;
-const RE_HANGUL = /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/g;
-const RE_CYRILLIC = /[\u0400-\u04ff]/g;
-const RE_GREEK = /[\u0370-\u03ff]/g;
-const RE_LATIN = /[a-zA-Z]/g;
+const RE_HANGUL_WORD = /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]+/g;
+const RE_CYRILLIC_WORD = /[\u0400-\u04ff]+/g;
+const RE_GREEK_WORD = /[\u0370-\u03ff]+/g;
+// 从首个字母延伸到空白或非 ASCII 字符，使整个 URL 只计为一个词
+const RE_LATIN_WORD = /[a-zA-Z][!-~]*/g;
 
 // 区分简体/繁体中文的常用独有字形
 const SIMP_CHARS = new Set(
@@ -47,23 +48,33 @@ const TRAD_CHARS = new Set(
  */
 export function quickDetectLang(text) {
   const count = (re) => (text.match(re) || []).length;
+  const kana = count(RE_HIRAGANA) + count(RE_KATAKANA);
   const cjk = count(RE_CJK);
-  const hiragana = count(RE_HIRAGANA);
-  const katakana = count(RE_KATAKANA);
-  const hangul = count(RE_HANGUL);
-  const cyrillic = count(RE_CYRILLIC);
-  const greek = count(RE_GREEK);
-  const latin = count(RE_LATIN);
+  const latin = count(RE_LATIN_WORD);
 
-  // 日语文本必然夹杂假名
-  if (hiragana > 0 || katakana > 0) return "ja";
-  if (hangul > 0) return "ko";
-  if (cyrillic > 0) return "ru";
-  if (greek > 0) return "el";
-  if (cjk > 0) return detectZhVariant(text);
+  // 按占比而非“是否出现”判定，避免英文句子中引用的一个外文词决定整段语言。
+  // 统一折算为词数：汉字与假名没有词间空格，按两字一词估算。数量相同时靠前者优先。
+  const candidates = [
+    // 日语文本必然夹杂假名，此时汉字一并计入日语
+    ["ja", kana > 0 ? (kana + cjk) / 2 : 0],
+    ["ko", count(RE_HANGUL_WORD)],
+    ["ru", count(RE_CYRILLIC_WORD)],
+    ["el", count(RE_GREEK_WORD)],
+    ["zh", kana > 0 ? 0 : cjk / 2],
+  ];
+  const [lang, size] = candidates.reduce((best, item) =>
+    item[1] > best[1] ? item : best
+  );
 
-  // 拉丁字符集区分英/德/法/西：依据变音字母与高频词计分
-  return detectLatinVariant(text, latin) || "";
+  // 母语句子常夹带英文标题或例句，因此仅当拉丁词超过两倍时才视为主体
+  if (latin > size * 2) {
+    // 拉丁字符集区分英/德/法/西：依据变音字母与高频词计分
+    const latinLang = detectLatinVariant(text, latin);
+    if (latinLang) return latinLang;
+  }
+  // 拉丁词较多但无法识别语种时，多为品牌名、代码或网址，仍以其余文字为准
+  if (size === 0) return "";
+  return lang === "zh" ? detectZhVariant(text) : lang;
 }
 
 function detectZhVariant(text) {
