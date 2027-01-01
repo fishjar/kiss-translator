@@ -340,6 +340,33 @@ describe("page image hover", () => {
       expect(document.querySelector(".kt-image-layout-overlay")).toBeNull();
     });
 
+    test("a carousel reusing the same node cannot send the previous slide's selection", async () => {
+      act(() =>
+        detector.setLayoutState("active", [{ enabled: true, polygon: poly }])
+      );
+      await act(async () => {
+        image.src = "replacement.png";
+        window.dispatchEvent(new Event("scroll"));
+      });
+      expect(document.querySelector(".kt-image-layout-overlay")).toBeNull();
+      await click();
+      expect(sendBgMsg.mock.calls[0][1].selectedRegions).toBeUndefined();
+    });
+
+    test("a source change after mouseout keeps the scheduled toolbar dismissal", async () => {
+      jest.useFakeTimers();
+      try {
+        await act(async () => {
+          image.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+          image.src = "next.png";
+        });
+        act(() => jest.advanceTimersByTime(350));
+        expect(translate()).toBeNull();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     test("never translates the whole image for an empty selection", async () => {
       act(() =>
         detector.setLayoutState("active", [{ enabled: false, polygon: poly }])

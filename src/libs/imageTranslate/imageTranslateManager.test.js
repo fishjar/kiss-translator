@@ -368,6 +368,90 @@ describe("ImageTranslateManager", () => {
       }
     );
 
+    test("a responsive source change invalidates a pending panel read and its outlines", async () => {
+      let finish;
+      mockReadImage.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      await open("context");
+      const stale = boxProps();
+      expect(stale.sourceBusy).toBe(true);
+      act(() => {
+        Object.defineProperty(image, "currentSrc", {
+          value: "https://example.com/other.png",
+        });
+        image.dispatchEvent(new Event("load"));
+      });
+      await act(async () => finish({ blob: new Blob(["stale"]) }));
+      act(() => stale.onLayoutDetected(regions));
+      expect(boxProps().showBox).toBe(false);
+      act(() => hover());
+      expect(layoutPolygons()).toHaveLength(0);
+      await open("menu");
+      expect(boxProps().selectedRegions).toBeNull();
+    });
+
+    test("moving to another slide cancels an in-flight layout and rejects late results", async () => {
+      const slide = image.cloneNode();
+      Object.defineProperties(slide, {
+        complete: { value: true },
+        naturalWidth: { value: 400 },
+        naturalHeight: { value: 300 },
+      });
+      slide.getBoundingClientRect = image.getBoundingClientRect;
+      document.body.appendChild(slide);
+      act(() =>
+        slide.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))
+      );
+      let finish;
+      mockSendBgMsg.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      await act(async () => button("layout").click());
+      const { taskId } = mockSendBgMsg.mock.lastCall[1];
+      await act(async () => {
+        slide.src = "other.png";
+      });
+      expect(mockSendBgMsg).toHaveBeenLastCalledWith("image_translate_cancel", {
+        taskId,
+      });
+      await act(async () =>
+        finish({ success: true, result: { layout: { regions } } })
+      );
+      expect(layoutPolygons()).toHaveLength(0);
+      await open("menu");
+      expect(boxProps().selectedRegions).toBeNull();
+    });
+
+    test.each([
+      [{ success: false, error: "layout failed" }, "layout failed"],
+      [
+        { success: true, result: { layout: { regions: [] } } },
+        "未在图片中识别到文本",
+      ],
+    ])(
+      "allows retry after a failed or empty layout analysis (%j)",
+      async (response, message) => {
+        const alert = jest.spyOn(window, "alert").mockImplementation(() => {});
+        try {
+          await open("menu");
+          act(() => boxProps().onSettingResetLayout());
+          mockSendBgMsg.mockResolvedValueOnce(response);
+          await act(async () => button("layout").click());
+          expect(alert).toHaveBeenCalledWith(message);
+          expect(button("layout").getAttribute("aria-pressed")).toBe("false");
+          await act(async () => button("layout").click());
+          expect(layoutPolygons()).toHaveLength(4);
+        } finally {
+          alert.mockRestore();
+        }
+      }
+    );
+
     test("uses the transmitted dimensions for large images across hover and panel layouts", async () => {
       const large = image.cloneNode();
       Object.defineProperties(large, {

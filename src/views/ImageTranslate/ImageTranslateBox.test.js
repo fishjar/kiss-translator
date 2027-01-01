@@ -683,6 +683,19 @@ describe("ImageTranslateBox staged actions", () => {
     expect(props.onSettingResetLayout).toHaveBeenCalledTimes(1);
   });
 
+  test("an empty layout response leaves whole-image recognition available", async () => {
+    sendBgMsg.mockResolvedValueOnce({
+      success: true,
+      result: { layout: { regions: [] } },
+    });
+    await act(async () => header().onRunAction("layout"));
+    expect(content().error).toBeTruthy();
+    expect(props.onLayoutDetected).not.toHaveBeenCalled();
+    sendBgMsg.mockResolvedValueOnce({ success: true, result: { items: [] } });
+    await act(async () => header().onRunAction("recognize"));
+    expect(sendBgMsg.mock.lastCall[1].selectedRegions).toBeUndefined();
+  });
+
   test("layout failure retries layout and ignores a cancelled late result", async () => {
     sendBgMsg.mockResolvedValueOnce({ success: false, error: "layout failed" });
     await act(async () => header().onRunAction("layout"));

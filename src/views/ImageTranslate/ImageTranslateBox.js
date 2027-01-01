@@ -30,6 +30,7 @@ import {
   automaticLayoutRegions,
   imageDrawingRows,
   isStaleAutomaticLayout,
+  manualLayoutRegions,
 } from "../../libs/imageTranslate/layoutSelection";
 
 export default function ImageTranslateBox({
@@ -380,12 +381,12 @@ export default function ImageTranslateBox({
           if (Array.isArray(response.result.recognitionErrors)) {
             setRecognitionErrors(response.result.recognitionErrors);
           }
-          if (response.result.layout?.regions) {
-            const replace = finalAction === "layout";
-            const regions = rememberLayout(
-              response.result.layout.regions,
-              replace
-            );
+          const replace = finalAction === "layout";
+          const layout = replace
+            ? manualLayoutRegions(response, i18n)
+            : response.result.layout?.regions;
+          if (layout?.length) {
+            const regions = rememberLayout(layout, replace);
             onLayoutDetected?.(regions, { replace });
           }
           const resItems = response.result.items || [];
@@ -563,7 +564,7 @@ export default function ImageTranslateBox({
         ) {
           setItems(msg.args.items);
         }
-        if (msg.args.layout?.regions) {
+        if (msg.args.layout?.regions?.length) {
           const regions = rememberLayout(msg.args.layout.regions);
           onLayoutDetected?.(regions);
         }

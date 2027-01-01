@@ -23,6 +23,7 @@ import {
   automaticLayoutRegions,
   layoutDimensions,
   readLayoutBlob,
+  watchImageSource,
 } from "./layoutSelection";
 
 export class ImageTranslateManager {
@@ -37,6 +38,7 @@ export class ImageTranslateManager {
 
   // 原图布局线框全局挂载
   #currentImageElement = null;
+  #sourceWatcher = null;
   #layoutOverlayContainer = null;
   #layoutOverlayReactRoot = null;
   #layoutRegions = [];
@@ -171,7 +173,9 @@ export class ImageTranslateManager {
     this.#imageAction = action;
     const version = this.#boxProps.requestVersion;
     const isCurrent = () =>
-      this.#boxProps.showBox && this.#boxProps.requestVersion === version;
+      this.#boxProps.showBox &&
+      this.#boxProps.requestVersion === version &&
+      this.#sourceWatcher?.isCurrent();
     this.#boxProps = { ...this.#boxProps, sourceBusy: true, sourceError: "" };
     flushSync(() => this.#render());
     // 让弹框先完成绘制，再开始 Canvas 导出或跨域读取。
@@ -525,6 +529,10 @@ export class ImageTranslateManager {
     this.#currentImageElement = imageElement;
     this.#showLayoutOverlay = showLayoutOverlay;
     if (imageElement) {
+      // 面板打开后鼠标可以移到别处，因此需独立跟踪原节点，不能依赖当前悬停图片。
+      this.#sourceWatcher = watchImageSource(imageElement, () =>
+        this.closeBox()
+      );
       this.#sourceHighlight.highlight(imageElement);
     }
     if (selectedRegions && selectedRegions.length > 0) {
@@ -565,6 +573,10 @@ export class ImageTranslateManager {
    */
   closeBox({ keepScreenshotActive = false } = {}) {
     this.#screenshotSession++;
+    const sourceChanged =
+      this.#sourceWatcher && !this.#sourceWatcher.isCurrent();
+    this.#sourceWatcher?.disconnect();
+    this.#sourceWatcher = null;
     // 先作废所有回调，再同步提交关闭状态，立即取消组件持有的任务。
     this.#boxProps = {
       ...this.#boxProps,
@@ -579,7 +591,14 @@ export class ImageTranslateManager {
       requestVersion: ++this.#requestVersion,
     };
     flushSync(() => {
-      if (this.#currentImageElement && this.#layoutRegions.length) {
+      if (sourceChanged) {
+        this.#hoverDetector?.setLayoutState(
+          "idle",
+          [],
+          true,
+          this.#currentImageElement
+        );
+      } else if (this.#currentImageElement && this.#layoutRegions.length) {
         this.#hoverDetector?.setLayoutState(
           "active",
           this.#layoutRegions,

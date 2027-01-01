@@ -6,7 +6,7 @@ import { logger } from "../log";
 
 import { canvasLayer } from "./canvasLayer";
 import { dataUrlToArrayBuffer } from "../audioPlayer";
-import { automaticLayoutRegions } from "./layoutSelection";
+import { automaticLayoutRegions, manualLayoutRegions } from "./layoutSelection";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -726,13 +726,7 @@ export class ScreenshotOverlay {
           return;
         }
 
-        const regions = res?.result?.layout?.regions || [];
-        if (!res?.success) throw new Error(res?.error || "分析布局失败");
-        this.#layoutRegions = regions.map((r, i) => ({
-          ...r,
-          order: i,
-          enabled: true,
-        }));
+        this.#layoutRegions = manualLayoutRegions(res, this.#i18n);
         this.#layoutState = "active";
         this.#showLayoutOverlay = true;
         this.#onLayoutChange?.(this.#layoutRegions);

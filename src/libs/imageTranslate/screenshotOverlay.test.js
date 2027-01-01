@@ -797,6 +797,14 @@ describe("ScreenshotOverlay", () => {
       await act(async () => button("layout").click());
       expect(alertMock).toHaveBeenLastCalledWith("analysis failed");
       expect(root().querySelectorAll(".kt-screenshot-handle")).toHaveLength(8);
+      sendBgMsg.mockResolvedValueOnce({
+        success: true,
+        result: { layout: { regions: [] } },
+      });
+      await act(async () => button("layout").click());
+      expect(alertMock).toHaveBeenLastCalledWith("未在图片中识别到文本");
+      expect(callbacks.onLayoutChange).not.toHaveBeenCalled();
+      expect(button("layout").getAttribute("aria-pressed")).toBe("false");
       cropAndCompressImage.mockRejectedValueOnce(new Error("crop failed"));
       await act(async () => button("translate").click());
       expect(alertMock).toHaveBeenLastCalledWith("crop failed");

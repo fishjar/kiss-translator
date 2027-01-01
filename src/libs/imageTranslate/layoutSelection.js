@@ -4,6 +4,48 @@ import { readImageAsBlob } from "./imageReader";
 // 可能与 naturalWidth 不同。悬停工具栏和面板交接时共用尺寸，不缓存图片数据。
 const layoutSources = new WeakMap();
 
+// 轮播和响应式图片可能原地换源，既没有新的 mouseover，也不一定改动 img 属性。
+// 只监听正在操作的节点。异步结果和点击也同步校验，避免早于 load 或观察器回调。
+export function watchImageSource(image, onChange) {
+  const src = image.currentSrc || image.src;
+  const isCurrent = () =>
+    src === (image.currentSrc || image.src) &&
+    image.complete &&
+    !!image.naturalWidth;
+  const check = () => {
+    if (!isCurrent()) onChange();
+  };
+  const observer = new MutationObserver(check);
+  observer.observe(image, {
+    attributes: true,
+    attributeFilter: ["src", "srcset", "sizes"],
+  });
+  image.addEventListener("load", check);
+  image.addEventListener("error", check);
+  return {
+    isCurrent,
+    disconnect() {
+      observer.disconnect();
+      image.removeEventListener("load", check);
+      image.removeEventListener("error", check);
+    },
+  };
+}
+
+// 手动分析没有返回区域时保持可重试，不能把空响应当作用户主动取消了全部选区。
+export function manualLayoutRegions(response, i18n) {
+  if (!response?.success) {
+    throw new Error(
+      response?.error || i18n("image_process_failed", "分析布局失败，请重试")
+    );
+  }
+  const regions = response.result?.layout?.regions;
+  if (!Array.isArray(regions) || !regions.length) {
+    throw new Error(i18n("image_no_text_found", "未在图片中识别到文本"));
+  }
+  return regions.map((r, i) => ({ ...r, order: r.order ?? i, enabled: true }));
+}
+
 export async function readLayoutBlob(image) {
   const src = image.currentSrc || image.src;
   const { blob, width, height } = await readImageAsBlob(image);
