@@ -3304,6 +3304,23 @@ describe("Translator rule styles", () => {
       window.PointerEvent = savedPointer;
     });
 
+    test("keeps newly inserted paragraphs tappable after full-page translation stops", async () => {
+      const translator = createTranslator();
+      expect(translator.setTouchMode("tap")).toBe("tap");
+      await flushMutations();
+      translator.disable();
+      apiTranslate.mockClear();
+      const next = document.createElement("p");
+      next.textContent = "Next touch paragraph";
+      document.getElementById("root").append(next);
+      await flushMutations();
+      expect(apiTranslate).not.toHaveBeenCalled();
+      tap(next);
+      await flushMutations();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].text).toBe("Next touch paragraph");
+    });
+
     test.each([true, false])(
       "touch uses its service snapshot and protects terms once (independent=%s)",
       async (independent) => {
@@ -6388,6 +6405,65 @@ describe("Translator rule styles", () => {
       expect(apiTranslate.mock.calls[0][0].text).not.toContain("interface");
     }
   );
+
+  describe("suspending unused page observers", () => {
+    test.each([true, false])(
+      "rebuilds the live index after disable (preInit=%s)",
+      async (preInit) => {
+        document.body.innerHTML =
+          '<main id="root"><p>Old paragraph</p><p>Removed paragraph</p></main>';
+        const root = document.getElementById("root");
+        const translator = createTranslator({}, { preInit });
+        await flushMutations();
+        const observe = jest.spyOn(IntersectionObserver.prototype, "observe");
+        const disconnect = jest.spyOn(MutationObserver.prototype, "disconnect");
+        try {
+          root.firstChild.firstChild.data = "Queued before disable";
+          await Promise.resolve();
+          translator.disable();
+          translator.disable();
+          root.lastChild.remove();
+          root.firstChild.textContent = "Edited while disabled";
+          root.insertAdjacentHTML("beforeend", "<p>Added while disabled</p>");
+          await flushMutations();
+          expect(disconnect).toHaveBeenCalledTimes(1);
+          expect(observe).not.toHaveBeenCalled();
+          expect(root.querySelector(".kiss-translator-wrapper")).toBeNull();
+
+          apiTranslate.mockClear();
+          translator.enable();
+          await flushMutations();
+          expect(
+            apiTranslate.mock.calls.map(([args]) => args.text).sort()
+          ).toEqual(["Added while disabled", "Edited while disabled"]);
+          expect(
+            root.querySelectorAll(".kiss-translator-wrapper")
+          ).toHaveLength(2);
+        } finally {
+          observe.mockRestore();
+          disconnect.mockRestore();
+        }
+      }
+    );
+
+    test("keeps observing new content for highlights after disabling translation", async () => {
+      document.body.innerHTML = '<main id="root"><p>Start here</p></main>';
+      const translator = createTranslator(
+        { highlightWords: OPT_HIGHLIGHT_WORDS_BEFORETRANS },
+        {},
+        ["library"]
+      );
+      await flushMutations();
+      translator.disable();
+      document
+        .getElementById("root")
+        .insertAdjacentHTML("beforeend", "<p>New library</p>");
+      await flushMutations();
+      expect(
+        document.querySelector(".kiss-translator-highlight").textContent
+      ).toBe("library");
+    });
+  });
 
   describe("idle page initialization", () => {
     let roots;

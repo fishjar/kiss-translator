@@ -7164,8 +7164,20 @@ overflow-wrap: anywhere !important;`;
   disable() {
     this.#cancelScheduledAutoRun();
     this.#rule.transOpen = "false";
+    const suspendScan =
+      this.#enabled &&
+      !this.#needsIdleScan() &&
+      this.touchMode === "off" &&
+      this.#regionTranslatedNodes.size === 0;
     if (this.#enabled || this.#terminologyLoading)
       this.#deactivateTranslation();
+    if (suspendScan) {
+      // A disconnected index misses edits. Rebuild from the live roots on the
+      // next activation instead of replaying stale viewport entries.
+      this.#resetOptions();
+      this.#isInitialized = false;
+      this.#scanDeferred = true;
+    }
   }
 
   // Teardown is shared with SPA replacement and editor pauses. Keep the page preference intact.
