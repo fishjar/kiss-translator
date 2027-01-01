@@ -10,6 +10,7 @@ import { getRulesWithDefault, getDisabledSubRules } from "../../libs/storage";
 import { loadOrFetchSubRules } from "../../libs/subRules";
 import * as focusModality from "../../hooks/focusModality";
 import {
+  MSG_AREA_SELECT_TRANSLATE,
   MSG_RULE_EDITOR,
   MSG_SAVE_RULE,
   MSG_TRANS_GETRULE,
@@ -748,7 +749,7 @@ describe("PopupCont capability parity", () => {
     expect(onPageUnavailable).not.toHaveBeenCalled();
   });
 
-  test("real touch controls share the three-column rule action row and use the page receiver", async () => {
+  test("real touch controls stay in the settings grid and use the page receiver", async () => {
     mockRealTouchControl = true;
     window.PointerEvent = MouseEvent;
     Object.defineProperty(navigator, "maxTouchPoints", {
@@ -766,27 +767,16 @@ describe("PopupCont capability parity", () => {
     try {
       await flushEffects();
       const control = view.container.querySelector("[data-kiss-touch-ui]");
-      const hero = view.container.querySelector(".kt-popup-hero");
-      const row = view.container.querySelector(".kt-popup-rule-actions--touch");
-      expect(row).not.toBeNull();
-      expect(
-        Array.from(row.children).map(
-          (child) => child.className || child.getAttribute("data-kiss-touch-ui")
-        )
-      ).toEqual([
-        "kt-popup-editor-button",
-        "kt-popup-save-button",
-        expect.any(String),
-      ]);
-      expect(control.closest(".kt-popup-rule-actions--touch")).toBe(row);
+      const settingsGrid = view.container.querySelector(
+        ".kt-popup-settings-grid"
+      );
+      expect(control.parentElement).toBe(settingsGrid);
+      expect(settingsGrid.lastElementChild).toBe(control);
       expect(control.querySelector("label")).toBeNull();
       expect(
         view.container.querySelectorAll("[data-kiss-touch-ui]")
       ).toHaveLength(1);
 
-      expect(
-        hero.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy();
       act(() =>
         control
           .querySelector('[role="combobox"]')
@@ -1011,12 +1001,16 @@ describe("PopupCont capability parity", () => {
         "plain_text_translate",
         "popup_site_auto",
       ]);
+      const actions = view.container.querySelector(
+        ".kt-popup-hero > .kt-popup-hero-actions"
+      );
       expect(
-        view.container.querySelector(".kt-popup-editor-button")
-      ).not.toBeNull();
-      expect(
-        view.container.querySelector(".kt-popup-save-button")
-      ).not.toBeNull();
+        Array.from(actions.children, (button) => button.className)
+      ).toEqual([
+        "kt-popup-area-select-button",
+        "kt-popup-editor-button",
+        "kt-popup-save-button",
+      ]);
       expect(
         view.container.querySelector(".kt-popup-cache-button")
       ).not.toBeNull();
@@ -1097,6 +1091,66 @@ describe("PopupCont capability parity", () => {
 
       await act(async () => {
         resolveOpen({ ruleEditorOpened: true });
+        await Promise.resolve();
+      });
+      expect(closeWindow).toHaveBeenCalledTimes(1);
+    } finally {
+      view.cleanup();
+      closeWindow.mockRestore();
+    }
+  });
+
+  test("opens area selection from the content popup without closing the page", async () => {
+    const processActions = jest.fn(() => ({ areaSelectOpened: true }));
+    const closeWindow = jest
+      .spyOn(window, "close")
+      .mockImplementation(() => {});
+    const view = renderPopupCont({ processActions, isContent: true });
+    try {
+      await flushEffects();
+      const areaSelectBtn = view.container.querySelector(
+        ".kt-popup-area-select-button"
+      );
+
+      await act(async () => areaSelectBtn.click());
+
+      expect(processActions).toHaveBeenCalledWith({
+        action: MSG_AREA_SELECT_TRANSLATE,
+      });
+      expect(mockSendTopFrameMsg).not.toHaveBeenCalled();
+      expect(closeWindow).not.toHaveBeenCalled();
+      expect(view.container.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      view.cleanup();
+      closeWindow.mockRestore();
+    }
+  });
+
+  test("waits for the area selection message before closing the extension popup", async () => {
+    mockIsExt = true;
+    let resolveOpen;
+    mockSendTopFrameMsg.mockImplementation(
+      () => new Promise((resolve) => (resolveOpen = resolve))
+    );
+    const closeWindow = jest
+      .spyOn(window, "close")
+      .mockImplementation(() => {});
+    const view = renderPopupCont();
+    try {
+      await flushEffects();
+      const areaSelectBtn = view.container.querySelector(
+        ".kt-popup-area-select-button"
+      );
+
+      act(() => areaSelectBtn.click());
+
+      expect(mockSendTopFrameMsg).toHaveBeenCalledWith(
+        MSG_AREA_SELECT_TRANSLATE
+      );
+      expect(closeWindow).not.toHaveBeenCalled();
+
+      await act(async () => {
+        resolveOpen({ areaSelectOpened: true });
         await Promise.resolve();
       });
       expect(closeWindow).toHaveBeenCalledTimes(1);
@@ -1740,7 +1794,9 @@ describe("PopupCont capability parity", () => {
       expect(moreServices.getAttribute("aria-expanded")).toBe("false");
       act(() => moreServices.click());
       expect(moreServices.getAttribute("aria-expanded")).toBe("true");
-      const choices = [...document.body.querySelectorAll('[role="menuitem"]')];
+      const choices = [
+        ...document.body.querySelectorAll('[role="menuitemradio"]'),
+      ];
       const overflowService = choices.find((choice) =>
         choice.textContent.includes("openai")
       );
@@ -1804,7 +1860,7 @@ describe("PopupCont capability parity", () => {
       expect(more.textContent).toContain("+1");
       act(() => more.click());
       expect(
-        [...document.body.querySelectorAll('[role="menuitem"]')].map(
+        [...document.body.querySelectorAll('[role="menuitemradio"]')].map(
           (item) => item.textContent
         )
       ).toEqual(["one", "two", "three", "four"]);
@@ -2064,7 +2120,7 @@ describe("PopupCont capability parity", () => {
         expect.anything()
       );
       expect(saveRule).toHaveBeenCalledWith({
-        pattern: "hostname:example.com",
+        pattern: "hostname:example.com:443",
         siteAutoTranslate: true,
       });
       expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -2089,19 +2145,37 @@ describe("PopupCont capability parity", () => {
       await flushEffects();
       const toggle = view.container.querySelector(".kt-popup-site-auto");
       expect(toggle.getAttribute("aria-checked")).toBe("true");
+      await selectScope(view.container, "*.example.com");
       await act(async () => toggle.click());
       expect(saveRule).toHaveBeenCalledWith({
-        pattern: "hostname:www.example.com",
+        pattern: "hostname:www.example.com:443",
         siteAutoTranslate: false,
       });
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       // Changing the save scope must not change the current page's startup state.
-      await selectScope(view.container, "*.example.com");
+      await selectScope(view.container, "www.example.com");
       expect(toggle.getAttribute("aria-checked")).toBe("false");
     } finally {
       view.cleanup();
     }
   });
+
+  test.each(["not a URL", "file:///tmp/example.html"])(
+    "disables the exact site switch for unsupported URL %s",
+    async (url) => {
+      mockGetCurTab.mockResolvedValue({ url });
+      const view = renderPopupCont();
+      try {
+        await flushEffects();
+        const toggle = view.container.querySelector(".kt-popup-site-auto");
+        expect(toggle.disabled).toBe(true);
+        await act(async () => toggle.click());
+        expect(saveRule).not.toHaveBeenCalled();
+      } finally {
+        view.cleanup();
+      }
+    }
+  );
 
   test("shows subscription startup state even when the current page is untranslated", async () => {
     mockGetCurTab.mockResolvedValue({ url: "https://www.example.com/page" });

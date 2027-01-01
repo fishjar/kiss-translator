@@ -26,6 +26,7 @@ export const STOKEY_RULES = `${APP_NAME}_rules_v${APP_VERSION[0]}`; // 当前大
 export const STOKEY_RULES_IGNORE_MIGRATED = `${STOKEY_RULES}_ignore_migrated_v1`;
 export const STOKEY_RULES_KEEP_CODE_LINK_MIGRATED = `${STOKEY_RULES}_keep_code_link_migrated_v1`;
 export const STOKEY_RULES_MATH_SELECTORS_MIGRATED = `${STOKEY_RULES}_math_selectors_migrated_v1`;
+export const STOKEY_RULES_ROOT_TRANSLATE_MIGRATED = `${STOKEY_RULES}_root_translate_migrated_v1`;
 export const STOKEY_WORDS = `${APP_NAME}_words`; // 用户生词本 (高亮词汇) 缓存键名
 export const STOKEY_SYNC = `${APP_NAME}_sync`; // 同步接口及凭证配置缓存键名
 export const STOKEY_FAB = `${APP_NAME}_fab`; // 网页翻译悬浮球最近一次位置等配置缓存键名

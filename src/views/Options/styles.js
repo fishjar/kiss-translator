@@ -378,6 +378,10 @@ button.kt-options-nav__link { width: 100%; border: none; background: transparent
 .kt-sync-method__name { font-size: var(--kt-settings-font-size); font-weight: 700; }
 .kt-sync-method__description { color: var(--kt-onv); font-size: var(--kt-settings-helper-font-size); line-height: 1.4; transition: color .3s ease, opacity .3s ease; }
 .kt-sync-method[aria-checked="true"] .kt-sync-method__description { color: inherit; }
+.kt-sync-status { padding: 10px 8px; border-bottom: 1px solid var(--kt-linev); }
+.kt-sync-status__summary { overflow-wrap: anywhere; }
+.kt-sync-status__meta { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.kt-sync-status__error { overflow-wrap: anywhere; }
 .kt-word-card { margin-bottom: 9px !important; }
 .kt-word-card .MuiAccordionSummary-content { min-width: 0; }
 .kt-word-toolbar { padding: 10px 12px; border-radius: 12px; background: var(--kt-sf1); }

@@ -255,7 +255,10 @@ export const fetchPatcher = async (input, init = {}, opts) => {
       ? await fetchKissGM(input, gmInit)
       : await fetchGM(input, gmInit);
 
-    return new Response(body, {
+    // GM may report an empty string for a bodyless response (e.g. WebDAV PUT).
+    // The Response constructor requires null for these status codes.
+    const noBody = status === 204 || status === 205 || status === 304;
+    return new Response(noBody ? null : body, {
       headers: new Headers(headers),
       status,
       statusText,
@@ -282,6 +285,7 @@ export const fetchHandle = async ({ input, init, opts = {} }) => {
   const diagnostic = await startHttpDiagnostic(input, init, {
     context: opts.diagnostic,
     secrets: opts.diagnosticSecrets,
+    omitBody: Boolean(opts.omitDiagnosticBody),
   });
   try {
     const res = await fetchPatcher(input, init, opts);

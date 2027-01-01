@@ -2,6 +2,7 @@ import { logger } from "../libs/log.js";
 import { randomBetween, sleep } from "../libs/utils.js";
 import { resolveApiPromptSettings } from "../config/prompt.js";
 import { splitEventsIntoChunks } from "./youtubeSubtitleProcessing.js";
+import { CENSORED_PLACEHOLDER_RE } from "./subtitleTextClassification.js";
 
 /**
  * YouTube 字幕 AI 分段层。
@@ -93,15 +94,27 @@ function finalizeAiCues(
       (previous && start < Number(previous.end))
     );
   });
-  // 仅比较字母和数字序列，允许模型在 VTT 旧协议中修正空格或标点。
-  const normalizeText = (items) =>
-    (items || [])
-      .map((item) => String(item?.text || ""))
-      .join("")
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]/gu, "");
-  const hasInvalidCoverage =
-    normalizeText(sorted) !== normalizeText(segmentEvents);
+  // 仅比较字母、数字序列与脏话占位符位置，允许模型在 VTT 旧协议中修正空格或标点，
+  // 但删除、插入、挪动或把占位符拆跨两条字幕必须触发校验降级。
+  // 先逐条标记占位符并剥离普通文本中的 `_`（防止冲突），再整体拼接后统一转小写，
+  // 避免逐条 `.toLowerCase()` 导致希腊语词尾 Sigma（Σ -> ς / σ）误判。
+  // 源事件仍先拼接再标记占位符，以兼容原始字幕中被拆开的括号片段。
+  const markCensoredPlaceholders = (text) =>
+    String(text || "")
+      .split(CENSORED_PLACEHOLDER_RE)
+      .map((part) => part.replace(/_/g, ""))
+      .join("_");
+  const normalizeCoverageText = (text) =>
+    text.toLowerCase().replace(/[^\p{L}\p{N}_]/gu, "");
+  const normalizedOutput = normalizeCoverageText(
+    sorted.map((item) => markCensoredPlaceholders(item?.text)).join("")
+  );
+  const normalizedSource = normalizeCoverageText(
+    markCensoredPlaceholders(
+      (segmentEvents || []).map((item) => String(item?.text || "")).join("")
+    )
+  );
+  const hasInvalidCoverage = normalizedOutput !== normalizedSource;
 
   if (hasInvalidTimeline || hasInvalidCoverage) {
     logger

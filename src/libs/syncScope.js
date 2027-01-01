@@ -4,6 +4,16 @@ import {
   KV_WORDS_KEY,
   TERMINOLOGY_SYNC_KEY,
 } from "../config/storage";
+import { OPT_SYNCTYPE_WEBDAV } from "../config";
+import { isGm } from "./client";
+
+// Older userscripts recorded syncAt even when no request left the device.
+// Keep the edit revision, but don't trust that receipt until this dataset syncs.
+export const needsWebdavVerification = (syncType, meta) =>
+  isGm &&
+  syncType === OPT_SYNCTYPE_WEBDAV &&
+  meta?.syncAt > 0 &&
+  !meta.webdavVerified;
 
 /** Per-client sync selection. Large personal terminology libraries stay local by default. */
 export const SYNC_DATA_KEYS = {

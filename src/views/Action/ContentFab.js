@@ -43,6 +43,7 @@ import {
   MSG_TRANS_TOGGLE_STYLE,
   MSG_TRANSBOX_TOGGLE,
   MSG_IMAGE_SCREENSHOT,
+  MSG_AREA_SELECT_TRANSLATE,
 } from "../../config";
 import { useI18n } from "../../hooks/I18n";
 import { useFab } from "../../hooks/Fab";
@@ -360,6 +361,11 @@ export function ContentFabContent({
       label: i18n("image_screenshot_translate", "截图翻译"),
       icon: CropRoundedIcon,
       action: () => runAction(MSG_IMAGE_SCREENSHOT),
+    },
+    {
+      label: i18n("area_select_translate", "框选区域翻译"),
+      icon: SelectAllRoundedIcon,
+      action: () => runAction(MSG_AREA_SELECT_TRANSLATE),
     },
     {
       label: i18n("open_menu"),

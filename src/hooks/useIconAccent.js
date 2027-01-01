@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import {
-  calculateAdaptivePrimaryFamily,
   getIconColorSnapshot,
-  resolveIconColorSettings,
+  resolveIconHue,
+  resolveM3Colors,
   subscribeIconColor,
 } from "../styles/m3";
 
@@ -14,7 +14,8 @@ export function useIconAccent() {
     getIconColorSnapshot,
     getIconColorSnapshot
   );
-  const { hue, level } = resolveIconColorSettings(iconColor);
-  const accent = calculateAdaptivePrimaryFamily(hue, "light", level.strength);
-  return { hue, accent };
+  return {
+    hue: resolveIconHue(iconColor),
+    accent: resolveM3Colors("light", "blue", iconColor),
+  };
 }

@@ -60,3 +60,38 @@ test("breaks after sentence punctuation followed by a closing quote", () => {
     "But I don't want you to do that today.",
   ]);
 });
+
+test("keeps censored profanity placeholders intact when expanding coarse ASR text", () => {
+  const events = [
+    {
+      tStartMs: 0,
+      dDurationMs: 2400,
+      segs: [
+        {
+          utf8: "What the [\u00A0__\u00A0], man that is [***] wild.",
+          acAsrConf: 0,
+        },
+      ],
+    },
+  ];
+
+  const sentences = intelligentSentenceBreak({ events }, { isAsr: true });
+
+  expect(sentences.map((s) => s.text)).toEqual([
+    "What the [\u00A0__\u00A0], man that is [***] wild.",
+  ]);
+});
+
+test("keeps a standalone coarse censored profanity placeholder as one token", () => {
+  const events = [
+    {
+      tStartMs: 0,
+      dDurationMs: 600,
+      segs: [{ utf8: "[ __ ]", acAsrConf: 0 }],
+    },
+  ];
+
+  const sentences = intelligentSentenceBreak({ events }, { isAsr: true });
+
+  expect(sentences.map((s) => s.text)).toEqual(["[ __ ]"]);
+});

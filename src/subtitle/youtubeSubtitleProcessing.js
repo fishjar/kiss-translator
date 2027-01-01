@@ -6,7 +6,11 @@ import {
 import { logger } from "../libs/log.js";
 import { normalizeLanguageCode } from "../libs/language.js";
 import { intelligentSentenceBreak } from "./sentenceBreaker.js";
-import { isNonSpeechSegment } from "./subtitleTextClassification.js";
+import {
+  isCensoredBracketContent,
+  isNonSpeechSegment,
+  splitSubtitleWords,
+} from "./subtitleTextClassification.js";
 
 const NO_SPACE_LANGUAGES = ["zh", "ja", "ko", "th", "lo", "km", "my"];
 
@@ -59,7 +63,7 @@ export function cleanTimedText(utf8 = "") {
  * 无安全分词边界或无有效时长时保持原片段。
  */
 function expandCoarseTimedText(text, start, end) {
-  const words = text.split(" ").filter(Boolean);
+  const words = splitSubtitleWords(text);
   if (words.length < 2 || !Number.isFinite(end) || end <= start) return null;
 
   const totalWeight = words.reduce((total, word) => total + word.length, 0);
@@ -325,14 +329,17 @@ function findInlineBracketEnd(events, start, timeout) {
       if (closers.pop() !== bracket) return -1;
       if (closers.length) continue;
 
+      parts.push(text.slice(0, pos));
+      const content = parts.join(" ").slice(1).trim();
+      // 脏话占位符（如 `[ __ ]`、`[***]`）属于行内语音词，不应触发新行断句，
+      // 即使后面紧跟冒号（如 `He said [ __ ]: here we go.`）也不能误判为说话人标记。
+      if (bracket === "]" && isCensoredBracketContent(content)) return i;
       const next = events[i + 1];
       let suffix = text.slice(pos + 1);
       if (!suffix.trim() && next && next.start - events[i].end <= timeout) {
         suffix = ` ${next.text || ""}`;
       }
       if (/^\s*[:：]/.test(suffix)) return -1; // [A]: 是说话人标记。
-      parts.push(text.slice(0, pos));
-      const content = parts.join(" ").slice(1).trim();
       // 没有冒号时只把句首形式视作新说话人；如 [A] and [B] 中的小写续文仍接在上一句。
       if (
         bracket === "]" &&
@@ -508,7 +515,7 @@ export function processSubtitles({
     }
 
     currentBuffer.push(segment);
-    bufferWordCount += segment.text.trim().split(/\s+/).filter(Boolean).length;
+    bufferWordCount += splitSubtitleWords(segment.text).length;
     bufferLength += segment.text.length + (currentBuffer.length > 1 ? 1 : 0);
   });
 

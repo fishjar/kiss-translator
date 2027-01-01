@@ -34,5 +34,8 @@
   },
   "translate_image": {
     "message": "ترجمة الصورة"
+  },
+  "area_select_translate_command": {
+    "message": "ترجمة المنطقة المحددة"
   }
 }

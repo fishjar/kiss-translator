@@ -30,7 +30,7 @@ export function ensureYoutubeBridgeRegistered() {
       }
       const definition = {
         id: ID,
-        matches: ["https://www.youtube.com/*"],
+        matches: ["https://www.youtube.com/*", "https://m.youtube.com/*"],
         js: [
           client === CLIENT_FIREFOX
             ? "subtitle-bootstrap.js"

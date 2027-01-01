@@ -34,5 +34,8 @@
   },
   "translate_image": {
     "message": "Перевести изображение"
+  },
+  "area_select_translate_command": {
+    "message": "Перевод выделенной области"
   }
 }

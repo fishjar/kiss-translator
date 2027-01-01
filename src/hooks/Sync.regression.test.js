@@ -96,6 +96,7 @@ function makeRemote(packets) {
     putFileContents: jest.fn(async (_path, content) => {
       const value = JSON.parse(content);
       packets[value.key] = value;
+      return true;
     }),
   };
 }
@@ -230,7 +231,7 @@ describe("synchronization regression scenarios", () => {
   });
 
   test("site startup exceptions survive global form edits and rule sync, and clear with personal rules", async () => {
-    const override = { pattern: "hostname:example.com", transOpen: "true" };
+    const override = { pattern: "hostname:example.com:443", transOpen: "true" };
     await act(async () => {
       await saveRule({ pattern: override.pattern, siteAutoTranslate: true });
     });
@@ -261,14 +262,59 @@ describe("synchronization regression scenarios", () => {
     );
   });
 
+  test("exact-port startup settings persist through actual storage without rewriting legacy rules", async () => {
+    const legacy = {
+      pattern: "hostname:example.com",
+      selector: "+.article",
+      transOpen: "false",
+    };
+    await act(async () => rulesHook.merge([legacy]));
+    await act(async () =>
+      saveRule({ pattern: "hostname:example.com:443", siteAutoTranslate: true })
+    );
+    await advance(6000);
+    const persisted = await storage.getObj(STOKEY_RULES);
+    expect(
+      persisted.find((rule) => rule.pattern === legacy.pattern)
+    ).toMatchObject(legacy);
+    for (const url of ["https://example.com", "https://example.com:443/"]) {
+      expect((await matchRule(url, {})).transOpen).toBe("true");
+    }
+    for (const url of ["https://example.com:8443/", "http://example.com/"]) {
+      expect((await matchRule(url, {})).transOpen).toBe("false");
+    }
+    // A later explicit same-port rule wins; its raw selector is unchanged.
+    const exact = {
+      pattern: "hostname:example.com:443",
+      selector: "+.other",
+      transOpen: "false",
+    };
+    await act(async () => rulesHook.merge([exact]));
+    expect((await matchRule("https://example.com", {})).transOpen).toBe(
+      "false"
+    );
+    await act(async () =>
+      saveRule({ pattern: exact.pattern, siteAutoTranslate: true })
+    );
+    await advance(6000);
+    const latest = await storage.getObj(STOKEY_RULES);
+    expect(latest.find((rule) => rule.pattern === exact.pattern)).toMatchObject(
+      { ...exact, transOpen: "true" }
+    );
+    expect(
+      latest.find((rule) => rule.pattern === "*").siteAutoTranslateOverrides
+    ).toBeUndefined();
+    expect((await matchRule("https://example.com", {})).transOpen).toBe("true");
+  });
+
   test("restoring one site exception and importing a legacy rule set preserve other exceptions", async () => {
     await act(async () => {
       await saveRule({
-        pattern: "hostname:example.com",
+        pattern: "hostname:example.com:443",
         siteAutoTranslate: true,
       });
       await saveRule({
-        pattern: "hostname:other.example",
+        pattern: "hostname:other.example:443",
         siteAutoTranslate: true,
       });
     });
@@ -278,7 +324,7 @@ describe("synchronization regression scenarios", () => {
     );
     expect((await matchRule("https://example.com", {})).transOpen).toBe("true");
     await act(async () =>
-      rulesHook.removeSiteAutoTranslateOverride("hostname:example.com")
+      rulesHook.removeSiteAutoTranslateOverride("hostname:example.com:443")
     );
     await advance(6000);
     expect((await matchRule("https://example.com", {})).transOpen).toBe(
@@ -290,7 +336,7 @@ describe("synchronization regression scenarios", () => {
     expect(
       packetValue(packets[KV_RULES_KEY]).find((rule) => rule.pattern === "*")
         .siteAutoTranslateOverrides
-    ).toEqual([{ pattern: "hostname:other.example", transOpen: "true" }]);
+    ).toEqual([{ pattern: "hostname:other.example:443", transOpen: "true" }]);
   });
 
   test("uploads a saved word after leaving and returning to its route", async () => {

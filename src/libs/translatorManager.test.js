@@ -1,4 +1,6 @@
-import { MSG_TRANSLATE_IMAGE } from "../config/msg";
+import { MSG_AREA_SELECT_TRANSLATE, MSG_TRANSLATE_IMAGE } from "../config/msg";
+
+const mockAreaSelectInstances = [];
 
 const mockTranslatorInstances = [];
 const mockTranslatorArgs = [];
@@ -20,6 +22,10 @@ jest.mock("./ruleEditorManager", () => ({
     destroy = jest.fn();
     open = jest.fn();
   },
+}));
+
+jest.mock("./areaSelectOverlay", () => ({
+  AreaSelectOverlay: jest.fn(),
 }));
 
 jest.mock("../config", () => ({
@@ -182,6 +188,7 @@ const { FabManager } = require("./fabManager");
 const {
   ImageTranslateManager,
 } = require("./imageTranslate/imageTranslateManager");
+const { AreaSelectOverlay } = require("./areaSelectOverlay");
 const { sendIframeMsg, sendTopMsg } = require("./iframe");
 const { shortcutRegister } = require("./shortcut");
 const TranslatorManager = require("./translatorManager").default;
@@ -298,6 +305,29 @@ function setupMockConstructors() {
     mockImageTranslateInstances.push(instance);
     return instance;
   });
+
+  AreaSelectOverlay.mockImplementation((opts) => {
+    const instance = {
+      isOpen: false,
+      start: jest.fn(() => {
+        instance.isOpen = true;
+        opts.onOpen?.();
+        return true;
+      }),
+      close: jest.fn(() => {
+        if (!instance.isOpen) return;
+        instance.isOpen = false;
+        opts.onClose?.();
+      }),
+      destroy: jest.fn(() => {
+        instance.isOpen = false;
+        opts.onClose?.();
+      }),
+      opts,
+    };
+    mockAreaSelectInstances.push(instance);
+    return instance;
+  });
 }
 
 function createManager({
@@ -392,6 +422,7 @@ describe("TranslatorManager SPA lifecycle", () => {
     mockPopupInstances.length = 0;
     mockFabInstances.length = 0;
     mockImageTranslateInstances.length = 0;
+    mockAreaSelectInstances.length = 0;
     activeManagers.length = 0;
     setupMockConstructors();
   });
@@ -2364,6 +2395,91 @@ describe("TranslatorManager SPA lifecycle", () => {
         })
       );
       expect(mockTranslatorInstances[0].toggle).toHaveBeenCalled();
+    });
+  });
+
+  describe("area select translate lifecycle", () => {
+    test("opens and toggles area selection in top frame while pausing and resuming page interactions", () => {
+      const manager = createManager();
+      manager.start();
+
+      const openRes = sendRuntimeMessage({
+        action: MSG_AREA_SELECT_TRANSLATE,
+      });
+      expect(openRes.areaSelectOpened).toBe(true);
+      expect(mockAreaSelectInstances).toHaveLength(1);
+      expect(mockAreaSelectInstances[0].start).toHaveBeenCalledTimes(1);
+      expect(mockPopupInstances[0].hide).toHaveBeenCalledTimes(1);
+      expect(mockFabInstances[0].suspend).toHaveBeenCalledTimes(1);
+      expect(mockTransboxInstances[0].disable).toHaveBeenCalledTimes(1);
+      expect(mockInputTranslatorInstances[0].disable).toHaveBeenCalledTimes(1);
+
+      const toggleRes = sendRuntimeMessage({
+        action: MSG_AREA_SELECT_TRANSLATE,
+      });
+      expect(toggleRes.areaSelectOpened).toBe(false);
+      expect(mockAreaSelectInstances[0].close).toHaveBeenCalledTimes(1);
+      expect(mockFabInstances[0].resume).toHaveBeenCalledTimes(1);
+      expect(mockTransboxInstances[0].enable).toHaveBeenCalledTimes(1);
+      expect(mockInputTranslatorInstances[0].enable).toHaveBeenCalledTimes(1);
+    });
+
+    test("rejects area selection in iframes and transbox-only frames", () => {
+      const iframeManager = createManager({ isIframe: true });
+      iframeManager.start();
+      expect(sendRuntimeMessage({ action: MSG_AREA_SELECT_TRANSLATE })).toEqual(
+        {
+          error: "Area selection is unavailable in this frame.",
+        }
+      );
+      expect(mockAreaSelectInstances).toHaveLength(0);
+    });
+
+    test("blocks area selection while the rule editor session is active", () => {
+      const manager = createManager();
+      manager.start();
+      manager._ruleEditorManager.session = { runtimeState: { enabled: true } };
+
+      const res = sendRuntimeMessage({ action: MSG_AREA_SELECT_TRANSLATE });
+      expect(res).toEqual({
+        error: "Page controls are paused while the rule editor is open.",
+      });
+      expect(mockAreaSelectInstances).toHaveLength(0);
+      expect(mockFabInstances[0].suspend).not.toHaveBeenCalled();
+    });
+
+    test("closes active area selection before opening the rule editor so pause state stays consistent", () => {
+      const manager = createManager();
+      manager.start();
+      const events = [];
+      mockTransboxInstances[0].enable.mockImplementation(() =>
+        events.push("transbox-enable")
+      );
+      mockInputTranslatorInstances[0].enable.mockImplementation(() =>
+        events.push("input-enable")
+      );
+      manager._ruleEditorManager.open.mockImplementation(() => {
+        events.push("rule-editor-open");
+        manager._ruleEditorManager.session = {};
+        manager._ruleEditorManager.isVisible = true;
+      });
+
+      const openArea = sendRuntimeMessage({
+        action: MSG_AREA_SELECT_TRANSLATE,
+      });
+      expect(openArea.areaSelectOpened).toBe(true);
+      expect(mockAreaSelectInstances).toHaveLength(1);
+
+      const openEditor = sendRuntimeMessage({ action: "rule-editor" });
+      expect(openEditor.ruleEditorOpened).toBe(true);
+      expect(mockAreaSelectInstances[0].close).toHaveBeenCalledTimes(1);
+      expect(mockFabInstances[0].resume).toHaveBeenCalledTimes(1);
+      expect(events).toEqual([
+        "transbox-enable",
+        "input-enable",
+        "rule-editor-open",
+      ]);
+      expect(manager._areaSelectOverlay).toBeNull();
     });
   });
 });

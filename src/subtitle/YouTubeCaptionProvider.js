@@ -38,6 +38,7 @@ import { isSameLang } from "./youtubeCaptionTracks.js";
 import { YoutubeAsrController, youtubeAsrSupported } from "./asr/controller";
 import {
   activeYoutubePlayer,
+  isMobileYoutube,
   youtubeVideoId,
   captionTrackId,
   selectCaptionTrack,
@@ -59,7 +60,7 @@ import {
 import {
   CONTROLS_SELECTOR,
   YT_AD_SELECTOR,
-  YT_SUBTITLE_BUTTON_SELECTOR,
+  findYoutubeCcButton,
   YouTubePlayerUi,
 } from "./youtubePlayerUi.js";
 
@@ -127,6 +128,7 @@ export class YouTubeCaptionProvider {
   #acquisitionVersion = 0;
   #ccIntentAt = 0;
   #ccIntentCleanup;
+  #pendingCcOff = null;
   #navigating = false;
   #waitingForContent = false;
   // 每次进入新视频时恢复的持久化自动翻译偏好
@@ -466,8 +468,7 @@ export class YouTubeCaptionProvider {
     this.#processingVersion++;
     this.#destroyManager({ destroyList: true });
     this.#playerUi.removeToggleButton();
-    this.#ytSubtitleStateObserver?.disconnect();
-    this.#ccIntentCleanup?.();
+    this.#unbindCc();
     this.#adObserver?.disconnect();
     clearMsgHistory(this.#setting.apiSlug);
     this.#subtitles = [];
@@ -483,8 +484,6 @@ export class YouTubeCaptionProvider {
     this.#activeTrackKey = null;
     this.#aiChunkScheduler = null;
     this.#boundPlayer = null;
-    this.#boundCc = null;
-    this.#lastCc = null;
     this.#observedVideoId = null;
     this.#ccBlocked = false;
     this.#waitingForContent = false;
@@ -527,7 +526,8 @@ export class YouTubeCaptionProvider {
       this.#observedCacheMode = cacheMode;
     }
     if (!videoId || !player) return;
-    if (player !== this.#boundPlayer) {
+    const playerChanged = player !== this.#boundPlayer;
+    if (playerChanged) {
       this.#seekCleanup?.();
       this.#acquirer.cancel();
       this.#acquisitionVersion++;
@@ -550,18 +550,23 @@ export class YouTubeCaptionProvider {
         video?.removeEventListener("seeking", seeking);
         video?.removeEventListener("seeked", seeked);
       };
-      this.#boundCc = null;
-      this.#lastCc = null;
       this.#acquisitionState = { phase: "idle" };
       const ads = player.querySelector(YT_AD_SELECTOR);
       if (ads) this.#moAds(ads);
     }
+    // 手机版和桌面 Shorts 都没有桌面版右侧控制栏；UI 会再按 hostname
+    // 判断哪些是移动端、哪些是桌面 Shorts，避免 Shorts 走移动端查找。
     const controls =
       player.querySelector(CONTROLS_SELECTOR) ||
-      (window.location.pathname.startsWith("/shorts/") ? player : null);
+      (window.location.pathname.startsWith("/shorts/") || isMobileYoutube()
+        ? player
+        : null);
     this.#playerUi.injectToggleButton(controls);
-    const cc = player.querySelector(YT_SUBTITLE_BUTTON_SELECTOR);
-    if (cc !== this.#boundCc) {
+    // 手机版 CC 按钮位于播放器的兄弟控制栏内，必须跨节点查找；
+    // 播放器切换时即使按钮节点相同，也要解除旧绑定后重新观察。
+    const cc = findYoutubeCcButton(player);
+    if (playerChanged || cc !== this.#boundCc) {
+      this.#unbindCc();
       this.#boundCc = cc;
       this.#lastCc = this.#readCcPressed(cc);
       // 原生字幕开关首次出现或控件被重建时，如果 CC 处于关闭状态且没有可用的
@@ -645,14 +650,24 @@ export class YouTubeCaptionProvider {
       });
   }
 
+  /**
+   * 判断当前是否允许在无原生字幕时自动推荐并打开 ASR 面板。
+   * Shorts 页面上下滑切换频繁，无字幕时自动弹出悬浮面板会遮挡视频，仅保留手动入口。
+   *
+   * @private
+   * @returns {boolean}
+   */
+  #canAutoRecommendAsr() {
+    return (
+      youtubeAsrSupported &&
+      !this.#asrDisabled &&
+      Boolean(this.#asr?.service()) &&
+      !window.location.pathname.startsWith("/shorts/")
+    );
+  }
+
   #suggestAsrTab() {
-    if (
-      !youtubeAsrSupported ||
-      this.#asrTabSuggested ||
-      this.#asrDisabled ||
-      !this.#asr?.service()
-    )
-      return;
+    if (this.#asrTabSuggested || !this.#canAutoRecommendAsr()) return;
     this.#ensureSubtitleList();
     if (!this.#subtitleListManager) return;
     this.#asrTabSuggested = true;
@@ -843,7 +858,7 @@ export class YouTubeCaptionProvider {
     this.#playerUi.resetTaskFeedback();
     this.#ccBlocked = false;
     if (enableCc) {
-      this.#boundPlayer?.querySelector(YT_SUBTITLE_BUTTON_SELECTOR)?.click();
+      findYoutubeCcButton(this.#boundPlayer)?.click();
     }
     const version = ++this.#acquisitionVersion;
     const videoId = this.#videoId;
@@ -948,6 +963,17 @@ export class YouTubeCaptionProvider {
     void this.#asr?.dispose();
   }
 
+  #unbindCc() {
+    this.#ytSubtitleStateObserver?.disconnect();
+    this.#ytSubtitleStateObserver = null;
+    this.#ccIntentCleanup?.();
+    this.#ccIntentCleanup = null;
+    this.#ccIntentAt = 0;
+    this.#boundCc = null;
+    this.#lastCc = null;
+    this.#cancelCcOff();
+  }
+
   /**
    * 建立对 YouTube 原生字幕按钮状态的 MutationObserver 观察器。
    *
@@ -956,8 +982,6 @@ export class YouTubeCaptionProvider {
    * @returns {void}
    */
   #observeYtSubtitleState(ytSubtitleBtn) {
-    this.#ytSubtitleStateObserver?.disconnect();
-    this.#ccIntentCleanup?.();
     const intent = () => {
       this.#ccIntentAt = Date.now();
     };
@@ -999,6 +1023,39 @@ export class YouTubeCaptionProvider {
     else this.#ccBlocked = true;
   }
 
+  #cancelCcOff() {
+    clearTimeout(this.#pendingCcOff?.timer);
+    this.#pendingCcOff = null;
+  }
+
+  #confirmCcOff(btn) {
+    // 字幕轨初始化时 CC 可能短暂关闭。只延迟停止操作，不延迟记录按钮状态，
+    // 避免用户手动重启翻译后，重复写入 false 又被当作一次新的关闭。
+    if (this.#pendingCcOff?.timer != null) return;
+    const videoId = this.#observedVideoId;
+    const timer = setTimeout(() => {
+      this.#pendingCcOff = null;
+      const player = activeYoutubePlayer();
+      // 手机版 CC 在兄弟控制栏内，只查 player 内部会恒为 null，
+      // 导致关 CC 的延迟确认误判并停不下翻译。
+      if (findYoutubeCcButton(player) !== btn) {
+        // 控件暂时离开页面后，即使重新挂载同一节点也要重新读取初始状态。
+        this.#unbindCc();
+        return;
+      }
+      if (
+        videoId !== this.#videoId ||
+        this.#readCcPressed(btn) !== false ||
+        this.#asr?.active ||
+        this.#asr?.service()
+      )
+        return;
+      this.#stopForDisabledCc();
+      this.#playerUi.updateMenuProps();
+    }, 1000);
+    this.#pendingCcOff = { timer };
+  }
+
   /**
    * 同步本插件的双语字幕状态至原生的字幕开关属性。
    *
@@ -1008,16 +1065,41 @@ export class YouTubeCaptionProvider {
    */
   #syncYtSubtitleState(ytSubtitleBtn) {
     const on = this.#readCcPressed(ytSubtitleBtn);
-    // 同一按钮的属性可能暂时缺失，保留上次明确状态和待确认的用户操作。
-    if (on === null) return;
-    if (this.#asr?.active) {
-      this.#lastCc = on;
+    // 属性缺失时中断计时，保留上次明确状态和待确认的开关变化。
+    if (on === null) {
+      if (this.#pendingCcOff) {
+        clearTimeout(this.#pendingCcOff.timer);
+        this.#pendingCcOff.timer = null;
+      }
       return;
     }
     const wasOn = this.#lastCc;
     this.#lastCc = on;
+    if (this.#asr?.active) {
+      this.#cancelCcOff();
+      return;
+    }
+    const pending = this.#pendingCcOff;
+    const userIntent = this.#ccIntentAt && Date.now() - this.#ccIntentAt < 1500;
+    this.#ccIntentAt = 0;
+    if (
+      (wasOn || pending) &&
+      !on &&
+      !userIntent &&
+      this.#setting.autoTranslate &&
+      !this.#asr?.service()
+    ) {
+      this.#confirmCcOff(ytSubtitleBtn);
+      return;
+    }
+    this.#cancelCcOff();
     if (on === true) {
-      if (this.#ccBlocked || wasOn === false) {
+      // 短暂关闭不打断已有字幕或进行中的抓取；上次未取得字幕时仍允许重新获取，
+      // 由 #acquire 统一处理冷却时间。
+      const retry = ["empty", "error", "cooldown"].includes(
+        this.#acquisitionState.phase
+      );
+      if (this.#ccBlocked || (wasOn === false && (!pending || retry))) {
         this.#ccBlocked = false;
         this.#acquisitionState = { phase: "idle" };
         void this.#acquire();
@@ -1026,15 +1108,10 @@ export class YouTubeCaptionProvider {
       if (wasOn === null && !this.#asr?.service()) {
         // 同一 CC 按钮绑定时未带 aria-pressed，首次写入明确的关闭状态时同样走初始关闭路径。
         this.#applyInitialDisabledCc();
-      } else if (
-        wasOn === true &&
-        this.#ccIntentAt &&
-        Date.now() - this.#ccIntentAt < 1500
-      ) {
+      } else if ((wasOn || pending) && userIntent) {
         this.#stopForDisabledCc();
       }
     }
-    this.#ccIntentAt = 0;
     this.#playerUi.updateMenuProps();
   }
 
@@ -1045,9 +1122,7 @@ export class YouTubeCaptionProvider {
    * @returns {boolean} 开启返回 true，未开启或找不到按钮返回 false。
    */
   #isYtSubtitleEnabled() {
-    const ytSubtitleBtn = this.#boundPlayer?.querySelector(
-      YT_SUBTITLE_BUTTON_SELECTOR
-    );
+    const ytSubtitleBtn = findYoutubeCcButton(this.#boundPlayer);
     return (
       !this.#ccBlocked &&
       (!ytSubtitleBtn ||
@@ -1303,7 +1378,11 @@ export class YouTubeCaptionProvider {
         this.#playerUi.removeToggleButton();
       } else {
         this.#playerUi.injectToggleButton(
-          document.querySelector(CONTROLS_SELECTOR)
+          document.querySelector(CONTROLS_SELECTOR) ||
+            (isMobileYoutube() ||
+            window.location.pathname.startsWith("/shorts/")
+              ? activeYoutubePlayer()
+              : null)
         );
       }
     }
@@ -1316,6 +1395,7 @@ export class YouTubeCaptionProvider {
    * @returns {void}
    */
   #toggleTranslation() {
+    this.#cancelCcOff();
     if (!this.#setting.autoTranslate) {
       this.#asrWanted = this.#asrWanted || !!this.#asr?.active;
       void this.#asr?.stop();
@@ -2623,11 +2703,9 @@ export class YouTubeCaptionProvider {
       )
     )
       return;
+    // 与 #suggestAsrTab 共用判定，避免轮询/DOM 变化触发的 #ensureSubtitleList 在 Shorts 无字幕时自动弹出悬浮面板。
     const canRecommendAsr =
-      this.#acquisitionState.phase === "empty" &&
-      youtubeAsrSupported &&
-      !this.#asrDisabled &&
-      !!this.#asr?.service();
+      this.#acquisitionState.phase === "empty" && this.#canAutoRecommendAsr();
     // Only explicit opens may show an empty list before captions or an ASR recommendation.
     if (
       this.#subtitleListOverride !== true &&

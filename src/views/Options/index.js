@@ -123,7 +123,10 @@ function SyncBackdrop({ open }) {
   );
 }
 
-const OptionsSyncContext = createContext(OPTIONS_SYNC_KEYS);
+const OptionsSyncContext = createContext([]);
+
+/** 读取 Options 启动同步尚未完成的存储键；独立渲染时默认为空数组。 */
+export const useOptionsSyncPending = () => useContext(OptionsSyncContext);
 
 function OptionsContent({ children }) {
   const pendingKeys = useContext(OptionsSyncContext);

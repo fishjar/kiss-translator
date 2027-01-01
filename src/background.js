@@ -48,8 +48,10 @@ import {
   MSG_VALIDATE_DOCUMENT,
   CMD_IMAGE_SCREENSHOT,
   CMD_TRANSLATE_IMAGE,
+  CMD_AREA_SELECT_TRANSLATE,
   MSG_IMAGE_SCREENSHOT,
   MSG_TRANSLATE_IMAGE,
+  MSG_AREA_SELECT_TRANSLATE,
   MSG_CAPTURE_VISIBLE_TAB,
   MSG_SCREENSHOT_SUPPORT,
   MSG_IMAGE_TRANSLATE_EXECUTE,
@@ -509,6 +511,14 @@ async function addContextMenus(contextMenuType = 1) {
         contexts: webpageContexts,
       });
       browser.contextMenus.create({
+        id: CMD_AREA_SELECT_TRANSLATE,
+        parentId,
+        title:
+          browser.i18n.getMessage("area_select_translate_command") ||
+          "框选区域翻译",
+        contexts: webpageContexts,
+      });
+      browser.contextMenus.create({
         id: "options_separator",
         parentId,
         type: "separator",
@@ -740,14 +750,15 @@ const messageHandlers = {
     ? {}
     : (() => {
         const {
-          localAiRequest,
+          localAiRequestFromMessage,
           cancelLocalAiRequest,
           localAiSettings,
           localAiHost,
         } = require("./libs/localAiBackground");
         return {
-          [MSG_LOCAL_AI_RPC]: (request) => localAiRequest(request),
-          [MSG_LOCAL_AI_CANCEL]: ({ id }) => cancelLocalAiRequest(id),
+          [MSG_LOCAL_AI_RPC]: (request) => localAiRequestFromMessage(request),
+          [MSG_LOCAL_AI_CANCEL]: ({ id, reason }) =>
+            cancelLocalAiRequest(id, reason),
           [MSG_LOCAL_AI_SETTINGS]: (args) => localAiSettings(args),
           [MSG_LOCAL_AI_HOST]: (args) => localAiHost(args),
         };
@@ -883,6 +894,9 @@ browser.commands?.onCommand?.addListener?.((command) => {
     case CMD_IMAGE_SCREENSHOT:
       sendTabMsg(MSG_IMAGE_SCREENSHOT);
       break;
+    case CMD_AREA_SELECT_TRANSLATE:
+      sendTopFrameMsg(MSG_AREA_SELECT_TRANSLATE);
+      break;
     case CMD_OPEN_SEPARATE_WINDOW:
       if (messageHandlers[MSG_OPEN_SEPARATE_WINDOW]) {
         messageHandlers[MSG_OPEN_SEPARATE_WINDOW]();
@@ -919,6 +933,10 @@ browser?.contextMenus?.onClicked?.addListener?.(
         break;
       case CMD_IMAGE_SCREENSHOT:
         if (tab?.id != null) sendTopFrameMsg(MSG_IMAGE_SCREENSHOT, {}, tab.id);
+        break;
+      case CMD_AREA_SELECT_TRANSLATE:
+        if (tab?.id != null)
+          sendTopFrameMsg(MSG_AREA_SELECT_TRANSLATE, {}, tab.id);
         break;
       case CMD_TRANSLATE_IMAGE:
         if (tab?.id != null && srcUrl) {

@@ -4,6 +4,7 @@ import {
   calculateAdaptivePrimaryFamily,
   createM3CssVariables,
   DEFAULT_ICON_COLOR,
+  encodeIconColor,
   FOCUS_SILENT_CSS,
   hexToHsl,
   hslToHex,
@@ -484,13 +485,14 @@ describe("icon style keys and icon color palette", () => {
 });
 
 describe("morandi icon hue ring color math", () => {
-  test("KISS Blue defaults to the logo hue on the soft ring", () => {
+  test("KISS Blue defaults to the exact logo color on the vivid ring", () => {
     const preset = ICON_COLOR_PRESETS.find(({ id }) => id === "kiss");
     const { hue, level } = resolveIconColorSettings(DEFAULT_ICON_COLOR);
-    expect(preset.darkHex).toBe(DEFAULT_ICON_COLOR);
-    expect(level.id).toBe("soft");
+    expect(hue).toBeCloseTo(preset.hue, 6);
+    expect(level.id).toBe("vivid");
     expect(Math.abs(hue - hexToHsl("#209cee").h)).toBeLessThan(0.5);
-    expect(resolveIconColor(DEFAULT_ICON_COLOR, "light")).toBe(preset.lightHex);
+    expect(resolveIconColor(DEFAULT_ICON_COLOR, "light")).toBe("#209cee");
+    expect(resolveIconColor(DEFAULT_ICON_COLOR, "dark")).toBe("#209cee");
   });
 
   test("ICON_COLOR_PRESETS canonical ring hexes reproduce the morandi ring", () => {
@@ -539,14 +541,14 @@ describe("morandi icon hue ring color math", () => {
     expect(resolveIconColor("#ba9090", "light")).toBe("#723b3b");
     expect(resolveIconColor("#90b2ba", "dark")).toBe("#a5bfc5");
     expect(resolveIconColor("  #90B2BA  ", "light")).toBe("#3b6872");
-    expect(resolveIconColor(undefined, "dark")).toBe("#a5b8c5");
-    expect(resolveIconColor("nope", "light")).toBe("#3b5c72");
+    expect(resolveIconColor(undefined, "dark")).toBe("#209cee");
+    expect(resolveIconColor("nope", "light")).toBe("#209cee");
   });
 });
 
 describe("theme saturation", () => {
-  test("keeps the original palette for old, imported and invalid colors", () => {
-    for (const value of [undefined, "nope", "#808080", "#00ff00", "#123abc"]) {
+  test("renders imported colors outside the rings with soft saturation", () => {
+    for (const value of ["#00ff00", "#123abc"]) {
       const { hue, level } = resolveIconColorSettings(value);
       expect(level.id).toBe("soft");
       expect(resolveIconColor(value, "light")).toBe(
@@ -558,15 +560,30 @@ describe("theme saturation", () => {
   test.each(["light", "dark"])(
     "increases saturation without changing preset hues in %s mode",
     (theme) => {
+      const kissBlueShades = ["#3199dd", "#289ae6", "#209cee"];
       for (const preset of ICON_COLOR_PRESETS) {
-        const colors = ICON_SATURATION_LEVELS.map((level) => {
+        const colors = ICON_SATURATION_LEVELS.map((level, index) => {
           const hex = hslToHex(preset.hue, level.storage, ICON_RING_L);
           const selection = resolveIconColorSettings(hex);
           expect(selection.level).toBe(level);
           expect(selection.hue).toBeCloseTo(hexToHsl(preset.darkHex).h, 6);
           const palette = resolveM3Colors(theme, "blue", hex);
-          expect(palette.icon).toBe(palette.primary);
-          expect(palette.icon).toBe(resolveIconColor(hex, theme));
+          const expected =
+            preset.id === "kiss"
+              ? kissBlueShades[index]
+              : calculateAdaptiveIconColor(
+                  selection.hue,
+                  theme,
+                  level.strength
+                );
+          expect(palette.primary).toBe(expected);
+          expect(palette.icon).toBe(expected);
+          expect(resolveIconColor(hex, theme)).toBe(expected);
+          if (preset.id === "kiss") {
+            expect(palette.onPrimary).toBe(
+              theme === "light" ? "#FFFFFF" : "#1F1F1F"
+            );
+          }
           return palette;
         });
         for (const key of [
@@ -579,8 +596,23 @@ describe("theme saturation", () => {
           );
           expect(balanced).toBeGreaterThan(soft);
           expect(vivid).toBeGreaterThan(balanced);
-          expect(vivid).toBeLessThan(70);
+          if (preset.id !== "kiss" || key !== "primary") {
+            expect(vivid).toBeLessThan(70);
+          }
         }
+      }
+    }
+  );
+
+  test.each(["light", "dark"])(
+    "nearby saved colors stay adaptive in %s mode",
+    (theme) => {
+      for (const { storage, strength } of ICON_SATURATION_LEVELS) {
+        const hex = encodeIconColor(206, storage);
+        const { hue } = resolveIconColorSettings(hex);
+        expect(resolveIconColor(hex, theme)).toBe(
+          calculateAdaptiveIconColor(hue, theme, strength)
+        );
       }
     }
   );
@@ -769,12 +801,11 @@ describe("adaptive accent families theming", () => {
     }
   });
 
-  test("unwritten snapshot falls back to the default icon color hue", () => {
+  test("missing color uses the default hue and saturation for accents", () => {
+    const { hue, level } = resolveIconColorSettings(DEFAULT_ICON_COLOR);
     expect(resolveM3Colors("dark").secondaryContainer).toBe(
-      calculateAdaptiveAccentFamilies(
-        hexToHsl(resolveIconColorHex(undefined)).h,
-        "dark"
-      ).secondaryContainer
+      calculateAdaptiveAccentFamilies(hue, "dark", level.strength)
+        .secondaryContainer
     );
   });
 });

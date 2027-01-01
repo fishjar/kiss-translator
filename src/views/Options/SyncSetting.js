@@ -31,6 +31,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   getSyncDataTypes,
+  needsWebdavVerification,
   SYNC_DATA_KEYS,
   SYNC_DATA_TYPES,
 } from "../../libs/syncScope";
@@ -42,6 +43,14 @@ import { useAlert } from "../../hooks/Alert";
 import { useConfirm } from "../../hooks/Confirm";
 import { useSetting } from "../../hooks/Setting";
 import { logger } from "../../libs/log";
+import { useOptionsSyncPending } from "./index";
+import { useSyncStatus } from "./useSyncStatus";
+import {
+  SyncStatusBar,
+  SyncStatusChip,
+  SyncStatusItemMeta,
+} from "./SyncStatusInline";
+import { formatSyncTimestamp } from "../../libs/syncStatusFormat";
 import {
   CloudSyncRoundedIcon,
   CodeRoundedIcon,
@@ -80,15 +89,29 @@ const SYNC_METHOD_METADATA = {
 export default function SyncSetting() {
   const i18n = useI18n();
   // 全局同步数据状态 Hook
-  const { sync, updateSync, reloadSync } = useSync();
+  const { sync, isLoading: isSyncLoading, updateSync, reloadSync } = useSync();
+  const pendingOptionsSyncKeys = useOptionsSyncPending();
+  const isStartupSyncing = pendingOptionsSyncKeys.length > 0;
   const alert = useAlert();
   const confirm = useConfirm();
   // 数据同步过程中的 Loading 状态
   const [loading, setLoading] = useState(false);
+  const [statusRefreshToken, setStatusRefreshToken] = useState(0);
   const [savingScope, setSavingScope] = useState(false);
   const [counts, setCounts] = useState({});
   const syncType = sync?.syncType ?? OPT_SYNCTYPE_WORKER;
   const meta = sync?.syncMeta;
+  const selected = getSyncDataTypes(sync);
+  const needsVerification = selected.some((type) =>
+    needsWebdavVerification(syncType, meta?.[SYNC_DATA_KEYS[type]])
+  );
+  const syncStatus = useSyncStatus({
+    sync,
+    isSyncLoading: Boolean(isSyncLoading),
+    isStartupSyncing,
+    selectedTypes: selected,
+    refreshTrigger: statusRefreshToken,
+  });
   const rulesSyncAt = meta?.[SYNC_DATA_KEYS.rules]?.syncAt;
   const wordsSyncAt = meta?.[SYNC_DATA_KEYS.words]?.syncAt;
   const terminologySyncAt = meta?.[SYNC_DATA_KEYS.terminology]?.syncAt;
@@ -196,9 +219,24 @@ export default function SyncSetting() {
     e.preventDefault();
     try {
       setLoading(true);
+      if (needsVerification) {
+        const accepted = await confirm({
+          title: i18n("sync_now"),
+          message: i18n("sync_webdav_recovery"),
+          focusCancel: true,
+        });
+        if (!accepted) return;
+      }
       const results = await syncSelectedData();
       if (results.setting) await reloadSetting();
       alert.success(i18n("sync_success"));
+      // 同步已成功后刷新元数据与云端状态；状态刷新异常不得把成功同步误报为失败。
+      try {
+        await reloadSync();
+      } catch (refreshError) {
+        logger.child("options").warn("reload sync after sync", refreshError);
+      }
+      setStatusRefreshToken((value) => value + 1);
     } catch (err) {
       logger.child("options").error("sync all", err);
       alert.error(getSyncErrorMessage(err));
@@ -306,6 +344,7 @@ export default function SyncSetting() {
         });
         // Rotation already saved the password for its verified destination.
         await reloadSync();
+        setStatusRefreshToken((value) => value + 1);
       } else {
         await updateConnection({ syncEncryptKey: newEncryptKey });
       }
@@ -355,7 +394,6 @@ export default function SyncSetting() {
     s3ForcePathStyle = false,
     syncEncryptKey = "",
   } = sync;
-  const selected = getSyncDataTypes(sync);
   const allChecked = selected.length === SYNC_DATA_TYPES.length;
   const groupLabels = {
     setting: i18n("setting"),
@@ -639,6 +677,9 @@ export default function SyncSetting() {
           <FormHelperText id="sync-scope-description" sx={{ mb: 1 }}>
             {i18n("sync_scope_description")}
           </FormHelperText>
+          {needsVerification && (
+            <Alert severity="warning">{i18n("sync_webdav_recovery")}</Alert>
+          )}
           <Box
             sx={{ border: 1, borderColor: "divider", borderRadius: 2, px: 1 }}
           >
@@ -674,17 +715,43 @@ export default function SyncSetting() {
                 {selected.length} / {SYNC_DATA_TYPES.length}
               </Typography>
             </Stack>
+            {syncStatus.inspectable && (
+              <SyncStatusBar
+                configComplete={syncStatus.configComplete}
+                selectedCount={selected.length}
+                checking={syncStatus.checking}
+                isConfigChanged={syncStatus.isConfigChanged}
+                missingCheckedTypes={syncStatus.missingCheckedTypes}
+                fatalError={syncStatus.fatalError}
+                evaluated={syncStatus.evaluated}
+                onRecheck={() => void syncStatus.runCheck()}
+              />
+            )}
             {SYNC_DATA_TYPES.map((group) => {
-              const syncAt = meta?.[SYNC_DATA_KEYS[group]]?.syncAt;
+              const itemMeta = meta?.[SYNC_DATA_KEYS[group]];
+              const syncAt = needsWebdavVerification(syncType, itemMeta)
+                ? 0
+                : itemMeta?.syncAt;
+              const statusItem = syncStatus.inspectable
+                ? syncStatus.itemsByKind[group]
+                : undefined;
               const help =
                 group === "setting"
                   ? i18n("sync_scope_settings")
                   : group === "terminology"
                     ? i18n("terminology_sync_help")
                     : "";
+              const lastSyncLabel = formatSyncTimestamp(
+                syncAt,
+                i18n.language,
+                i18n("sync_status_never_synced")
+              );
               return (
                 <FormControlLabel
                   key={group}
+                  data-testid={
+                    statusItem ? `sync-status-item-${group}` : undefined
+                  }
                   sx={{
                     m: 0,
                     py: 0.75,
@@ -713,9 +780,21 @@ export default function SyncSetting() {
                   }
                   label={
                     <>
-                      {groupLabels[group]}
-                      {counts[group] !== undefined &&
-                        " · " + counts[group].toLocaleString()}
+                      <Stack
+                        direction="row"
+                        alignItems="center"
+                        justifyContent="space-between"
+                        spacing={1}
+                        flexWrap="wrap"
+                        useFlexGap
+                      >
+                        <span>
+                          {groupLabels[group]}
+                          {counts[group] !== undefined &&
+                            " · " + counts[group].toLocaleString()}
+                        </span>
+                        <SyncStatusChip item={statusItem} />
+                      </Stack>
                       {help && (
                         <Typography
                           component="span"
@@ -726,7 +805,8 @@ export default function SyncSetting() {
                           {help}
                         </Typography>
                       )}
-                      {!!syncAt && (
+                      <SyncStatusItemMeta item={statusItem} />
+                      {(!!syncAt || (syncStatus.inspectable && statusItem)) && (
                         <Typography
                           component="span"
                           display="block"
@@ -734,7 +814,9 @@ export default function SyncSetting() {
                           color="text.secondary"
                         >
                           {i18n("sync_last_success")} ·{" "}
-                          {new Date(syncAt).toLocaleString()}
+                          {syncStatus.inspectable && statusItem
+                            ? lastSyncLabel
+                            : new Date(syncAt).toLocaleString()}
                         </Typography>
                       )}
                     </>

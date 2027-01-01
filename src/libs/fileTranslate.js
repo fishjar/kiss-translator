@@ -41,6 +41,7 @@ import {
   updateNcxDocument,
   extractTitleMapFromChapterStates,
 } from "./epub/epubPacker";
+import { matchFrontMatter } from "./frontMatter";
 
 export { translateFileText } from "../fileTranslation/client";
 
@@ -135,9 +136,9 @@ export function maskInlineElements(text) {
     }
   );
 
-  // 4. 保护链接 [text](url) 中的 url 部分（排除图片）
+  // 4. 保护链接 [text](url) 中的 url 部分（排除图片，但链接文本可以是图片，如徽章）
   current = current.replace(
-    /(^|[^!])\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
+    /(^|[^!])\[((?:!\[[^\]]*\]\([^)\n]*\)|(?!!\[)[^\]])+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
     (match, lead, linkText, url, title) => {
       const key = `__KTURL_${masks.length}__`;
       masks.push({ key, original: url });
@@ -163,8 +164,15 @@ export function maskInlineElements(text) {
  */
 export function unmaskInlineElements(text, masks = []) {
   if (!text || !masks.length) return text || "";
-  let result = text;
-  for (const { key, original } of masks) {
+  // 翻译服务可能把地址两侧的括号改成全角，或在图片的 ! 与 [ 之间插入空格，使链接和图片失效
+  let result = text
+    .replace(
+      /\]\s*[(（]\s*(__\s*KT(?:IMG)?URL_\d+\s*__)([^()（）\n]*)[)）]/gi,
+      "]($1$2)"
+    )
+    .replace(/[!！]\s*\[(?=[^[\]\n]*\]\(__\s*KTIMGURL_)/gi, "![");
+  // 后生成的占位符原文中可能包含先生成的占位符，需按逆序还原
+  for (const { key, original } of [...masks].reverse()) {
     const cleanKey = key.replace(/^__/, "").replace(/__$/, "");
     const reg = new RegExp(`__\\s*${cleanKey}\\s*__`, "gi");
     // 使用函数替换，避免 original 中的 $$、$& 等被解析为替换模式
@@ -173,14 +181,55 @@ export function unmaskInlineElements(text, masks = []) {
   return result;
 }
 
+// 分割线与表格分隔行的判定。重复分组之间必须有明确的分界（符号或竖线），
+// 否则同一串空格或短横线有多种切分方式，匹配失败时会指数级回溯并卡死页面。
+const HORIZONTAL_RULE_RE = /^\s*[-*_](?:\s*[-*_]){2,}\s*$/;
+const TABLE_DELIMITER_RE =
+  /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$/;
+
+// 去掉行首的 depth 层引用标记；层数不足说明引用已结束，返回 null
+const stripQuoteMarks = (line, depth) => {
+  if (!depth) return line;
+  const match = line.match(new RegExp(`^(?:\\s*>){${depth}} ?(.*)$`));
+  return match && match[1];
+};
+
+/**
+ * 切分表格行。首尾竖线可以省略；`\|` 属于单元格内容，不是分隔符
+ */
+const splitTableRow = (row) => {
+  const cells = row
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.replace(/\\\|/g, "|").trim());
+  if (row.trim().startsWith("|")) cells.shift();
+  if (cells.length > 1 && !cells[cells.length - 1]) cells.pop();
+  return cells;
+};
+
+const joinTableRow = (cells) =>
+  `| ${cells.map((cell) => cell.replace(/\\?\|/g, "\\|")).join(" | ")} |`;
+
 /**
  * 解析并切分 Markdown 结构块（代码块、公式块、标题、列表项、表格、引用块、段落等）
  */
-export function splitMarkdownBlocks(content) {
+export function splitMarkdownBlocks(content, frontMatter = true) {
   if (!content) return [];
   const lines = content.split(/\r?\n/);
   const blocks = [];
   let i = 0;
+
+  // 0. 文首的 front matter 是元数据，整段原样保留
+  const meta = frontMatter && matchFrontMatter(content);
+  if (meta) {
+    i = meta.raw.split(/\r?\n/).length;
+    blocks.push({
+      type: "code",
+      raw: lines.slice(0, i).join("\n"),
+      codeLang: meta.lang,
+      quoteDepth: 0,
+      translatable: false,
+    });
+  }
 
   while (i < lines.length) {
     const line = lines[i];
@@ -192,9 +241,10 @@ export function splitMarkdownBlocks(content) {
       continue;
     }
 
-    // 1. 代码块 ``` 或 ~~~
-    const fenceMatch = line.match(/^(\s*)(`{3,}|~{3,})(.*)$/);
+    // 1. 代码块 ``` 或 ~~~（可以位于引用块内）
+    const fenceMatch = line.match(/^((?:\s*>)*\s*)(`{3,}(?!.*`)|~{3,})(.*)$/);
     if (fenceMatch) {
+      const quoteDepth = fenceMatch[1].split(">").length - 1;
       const fenceMarker = fenceMatch[2][0];
       const fenceLen = fenceMatch[2].length;
       const fenceLang = fenceMatch[3].trim();
@@ -202,9 +252,11 @@ export function splitMarkdownBlocks(content) {
       i++;
       while (i < lines.length) {
         const nextLine = lines[i];
+        const codeLine = stripQuoteMarks(nextLine, quoteDepth);
+        if (codeLine === null) break;
         codeLines.push(nextLine);
         i++;
-        const closeMatch = nextLine.match(/^(\s*)(`{3,}|~{3,})\s*$/);
+        const closeMatch = codeLine.match(/^(\s*)(`{3,}|~{3,})\s*$/);
         if (
           closeMatch &&
           closeMatch[2][0] === fenceMarker &&
@@ -217,6 +269,7 @@ export function splitMarkdownBlocks(content) {
         type: "code",
         raw: codeLines.join("\n"),
         codeLang: fenceLang,
+        quoteDepth,
         translatable: false,
       });
       continue;
@@ -248,7 +301,7 @@ export function splitMarkdownBlocks(content) {
     }
 
     // 3. 分割线
-    if (/^(\s*[-*_]\s*){3,}$/.test(line)) {
+    if (HORIZONTAL_RULE_RE.test(line)) {
       blocks.push({ type: "hr", raw: line, translatable: false });
       i++;
       continue;
@@ -293,7 +346,7 @@ export function splitMarkdownBlocks(content) {
       line.includes("|") &&
       i + 1 < lines.length &&
       lines[i + 1].includes("|") &&
-      /^\s*\|?\s*:?-+:?\s*(\|?\s*:?-+:?\s*)+\|?\s*$/.test(lines[i + 1])
+      TABLE_DELIMITER_RE.test(lines[i + 1])
     ) {
       const tableLines = [line, lines[i + 1]];
       i += 2;
@@ -339,7 +392,7 @@ export function splitMarkdownBlocks(content) {
       !lines[i].startsWith("```") &&
       !lines[i].startsWith("~~~") &&
       !lines[i].startsWith("$$") &&
-      !/^(\s*[-*_]\s*){3,}$/.test(lines[i]) &&
+      !HORIZONTAL_RULE_RE.test(lines[i]) &&
       !lines[i].match(/^\s*(?:[-*+]|\d+\.)\s+/)
     ) {
       paraLines.push(lines[i]);
@@ -551,6 +604,9 @@ export function renderMarkdownBlocksToHtml(
 
     if (block.type === "code") {
       const codeContent = block.raw
+        .split("\n")
+        .map((codeLine) => stripQuoteMarks(codeLine, block.quoteDepth))
+        .join("\n")
         .replace(/^(\s*)(`{3,}|~{3,})[^\n]*\n?/, "")
         .replace(/\n?(\s*)(`{3,}|~{3,})\s*$/, "");
       const escaped = codeContent
@@ -575,7 +631,8 @@ export function renderMarkdownBlocksToHtml(
       continue;
     }
 
-    const srcText = block.text || block.raw;
+    // 引用内的空行、空标题和空列表项正文为空串，不能回退到带标记的原始行
+    const srcText = block.text ?? block.raw;
     const tgtText = block.targetText || srcText;
 
     if (block.type === "heading") {
@@ -662,16 +719,8 @@ export function renderMarkdownBlocksToHtml(
     if (block.type === "table") {
       const lines = block.tableLines || [];
       if (lines.length >= 2) {
-        const headerCells = lines[0]
-          .split("|")
-          .slice(1, -1)
-          .map((s) => s.trim());
-        const dataRows = lines.slice(2).map((rowLine) =>
-          rowLine
-            .split("|")
-            .slice(1, -1)
-            .map((s) => s.trim())
-        );
+        const headerCells = splitTableRow(lines[0]);
+        const dataRows = lines.slice(2).map(splitTableRow);
         const tgtHeaderCells = block.targetHeaderCells || headerCells;
         const tgtDataRows = block.targetDataRows || dataRows;
 
@@ -828,7 +877,8 @@ export async function translateMarkdown(
   onProgress,
   localContext
 ) {
-  const blocks = splitMarkdownBlocks(content);
+  // 大文件的后续分段不是文首
+  const blocks = splitMarkdownBlocks(content, !localContext?.continuation);
   const comparisons = [];
 
   // 统计总共待翻译的单元数量
@@ -837,16 +887,8 @@ export async function translateMarkdown(
     if (!block.translatable) continue;
     if (block.type === "table") {
       const lines = block.tableLines || [];
-      const headerCells = lines[0]
-        .split("|")
-        .slice(1, -1)
-        .map((s) => s.trim());
-      const dataRows = lines.slice(2).map((r) =>
-        r
-          .split("|")
-          .slice(1, -1)
-          .map((s) => s.trim())
-      );
+      const headerCells = splitTableRow(lines[0]);
+      const dataRows = lines.slice(2).map(splitTableRow);
       totalUnits += headerCells.filter(Boolean).length;
       for (const row of dataRows) {
         totalUnits += row.filter(Boolean).length;
@@ -897,16 +939,8 @@ export async function translateMarkdown(
 
       if (block.type === "table") {
         const lines = block.tableLines || [];
-        const headerCells = lines[0]
-          .split("|")
-          .slice(1, -1)
-          .map((s) => s.trim());
-        const dataRows = lines.slice(2).map((r) =>
-          r
-            .split("|")
-            .slice(1, -1)
-            .map((s) => s.trim())
-        );
+        const headerCells = splitTableRow(lines[0]);
+        const dataRows = lines.slice(2).map(splitTableRow);
         block.targetHeaderCells = new Array(headerCells.length).fill(undefined);
         block.targetDataRows = dataRows.map((r) =>
           new Array(r.length).fill(undefined)
@@ -984,14 +1018,21 @@ export async function translateMarkdown(
       const tgtRows = block.targetDataRows || [];
 
       const tgtTableMd = [
-        `| ${tgtHeaders.join(" | ")} |`,
+        joinTableRow(tgtHeaders),
         delimiter,
-        ...tgtRows.map((r) => `| ${r.join(" | ")} |`),
+        ...tgtRows.map(joinTableRow),
       ].join("\n");
 
       translatedMdParts.push(tgtTableMd);
       // 双语表格：原文表格与译文表格依次排列
       bilingualMdParts.push(`${block.raw}\n\n${tgtTableMd}`);
+      continue;
+    }
+
+    // 没有正文的行（如引用内的空行 ">"）原样保留，拼接前缀会重复标记
+    if (!block.text.trim()) {
+      translatedMdParts.push(block.raw);
+      bilingualMdParts.push(block.raw);
       continue;
     }
 
@@ -1044,6 +1085,11 @@ export async function translateMarkdown(
 export function maskCodeAndMathBlocks(content) {
   if (!content) return { masked: "", masks: [] };
   const masks = [];
+  const meta = matchFrontMatter(content);
+  if (meta) {
+    masks.push({ key: "__KTFRONTMATTER_0__", original: meta.raw });
+    content = masks[0].key + content.slice(meta.raw.length);
+  }
   // 保护多行代码块 ```...``` 或 ~~~...~~~
   let masked = content.replace(
     /(^|\n)(\s*(?:`{3,}|~{3,})[\s\S]*?\n\s*(?:`{3,}|~{3,})\s*)/g,

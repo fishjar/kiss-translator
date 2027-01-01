@@ -5,6 +5,7 @@ import {
   matchRule,
   saveRule,
 } from "./rules";
+import { exactSitePattern } from "./url";
 import { getDisabledSubRules, getRulesWithDefault, saveEdit } from "./storage";
 import { loadOrFetchSubRules } from "./subRules";
 import { BUILTIN_RULES, GLOBLA_RULE } from "../config/rules";
@@ -333,132 +334,198 @@ describe("rules enabled state", () => {
     }
   );
 
-  test("persists a site exception without moving or editing ordinary rules", async () => {
-    const broad = { pattern: "*.example.com", transOpen: "false" };
-    const site = {
-      pattern: "hostname:forum.example.com",
-      selector: "article",
+  test("exact-port toggle preserves an unqualified personal rule and selector patch", async () => {
+    const legacy = {
+      pattern: "hostname:example.com",
+      selector: "+.article",
+      apiSlug: "custom-service",
+      textStyle: "custom-style",
       transOpen: "false",
     };
-    getRulesWithDefault.mockResolvedValue([broad, site, GLOBLA_RULE]);
-    await saveRule({ pattern: site.pattern, siteAutoTranslate: true });
-    const updated = (await saveEdit.mock.results[0].value).value;
-    expect(updated.slice(0, 2)).toEqual([broad, site]);
-    expect(updated[2].siteAutoTranslateOverrides).toEqual([
-      { pattern: site.pattern, transOpen: "true" },
-    ]);
-    getRulesWithDefault.mockResolvedValue(updated);
-    const config = { injectRules: false, subrulesList: [] };
-    expect(
-      (await matchRule("https://forum.example.com/post", config)).transOpen
-    ).toBe("true");
-    expect(
-      (await matchRule("https://other.example.com/post", config)).transOpen
-    ).toBe("false");
+    const global = { ...GLOBLA_RULE, selector: "main" };
+    const href = "https://example.com/post";
+    getRulesWithDefault.mockResolvedValue([legacy, global]);
     await saveRule({
-      pattern: "forum.example.com",
+      pattern: exactSitePattern(href),
+      siteAutoTranslate: true,
+    });
+    const updated = (await saveEdit.mock.results[0].value).value;
+    expect(updated[0]).toEqual(legacy);
+    expect(updated[1].siteAutoTranslateOverrides).toEqual([
+      { pattern: "hostname:example.com:443", transOpen: "true" },
+    ]);
+    getRulesWithDefault.mockResolvedValue(checkRules(JSON.stringify(updated)));
+    for (const url of [href, "https://example.com:443/post"]) {
+      expect(await matchRule(url, {})).toMatchObject({
+        transOpen: "true",
+        selector: "main, .article",
+        apiSlug: "custom-service",
+        textStyle: "custom-style",
+      });
+    }
+    for (const url of [
+      "https://example.com:8443/post",
+      "http://example.com/post",
+      "https://other.example.com/post",
+      "https://evil.test/example.com",
+    ]) {
+      expect((await matchRule(url, {})).transOpen).toBe("false");
+    }
+  });
+
+  test("saving popup style does not replace a previously stored startup exception", async () => {
+    const broad = {
+      pattern: "*.example.com",
+      selector: "+.article",
+      transOpen: "true",
+    };
+    const global = {
+      ...GLOBLA_RULE,
+      siteAutoTranslateOverrides: [
+        { pattern: "hostname:docs.example.com:443", transOpen: "false" },
+      ],
+    };
+    getRulesWithDefault.mockResolvedValue([broad, global]);
+    await saveRule({
+      pattern: "*.example.com",
+      textStyle: "new-style",
       transOpen: "false",
       preserveSiteAuto: true,
     });
-    const saved = (await saveEdit.mock.results[1].value).value;
-    getRulesWithDefault.mockResolvedValue(saved);
-    expect(
-      (await matchRule("https://forum.example.com/post", config)).transOpen
-    ).toBe("true");
+    const updated = (await saveEdit.mock.results[0].value).value;
+    expect(updated[0]).toMatchObject({ ...broad, textStyle: "new-style" });
+    expect(updated[1]).toEqual(global);
+    getRulesWithDefault.mockResolvedValue(updated);
+    expect((await matchRule("https://docs.example.com", {})).transOpen).toBe(
+      "false"
+    );
+    expect((await matchRule("https://other.example.com", {})).transOpen).toBe(
+      "true"
+    );
   });
 
-  test("an exact-host exception does not shadow wildcard settings or later edits", async () => {
+  test("an exact personal rule takes precedence; toggle updates only transOpen", async () => {
+    const broad = {
+      pattern: "*.example.com",
+      selector: "article",
+      transOpen: "true",
+    };
+    const exact = {
+      pattern: "hostname:docs.example.com:443",
+      selector: "+.doc",
+      apiSlug: "custom-service",
+      transOpen: "false",
+    };
+    const global = {
+      ...GLOBLA_RULE,
+      siteAutoTranslateOverrides: [
+        { pattern: exact.pattern, transOpen: "true" },
+        { pattern: "*.example.com", transOpen: "true" },
+      ],
+    };
+    const href = "https://docs.example.com";
+    getRulesWithDefault.mockResolvedValue([broad, exact, global]);
+    expect((await matchRule(href, {})).transOpen).toBe("false");
+    await saveRule({ pattern: exact.pattern, siteAutoTranslate: true });
+    const updated = (await saveEdit.mock.results[0].value).value;
+    expect(updated).toEqual([
+      broad,
+      { ...exact, transOpen: "true" },
+      {
+        ...global,
+        siteAutoTranslateOverrides: [global.siteAutoTranslateOverrides[1]],
+      },
+    ]);
+    getRulesWithDefault.mockResolvedValue(updated);
+    expect(await matchRule(href, {})).toMatchObject({
+      transOpen: "true",
+      selector: "article",
+    });
+    // Editing the exact startup field in settings remains authoritative.
+    getRulesWithDefault.mockResolvedValue([
+      broad,
+      { ...exact, transOpen: "false" },
+      updated[2],
+    ]);
+    expect((await matchRule(href, {})).transOpen).toBe("false");
+  });
+
+  test("specific startup exceptions win over more recently written broad exceptions", async () => {
     const broad = {
       pattern: "*.example.com",
       selector: "article",
       apiSlug: "custom-service",
-      textStyle: "custom-style",
       transOpen: "true",
     };
-    const href = "https://www.example.com/post";
-    const sibling = "https://other.example.com/post";
-    getRulesWithDefault.mockResolvedValue([broad, GLOBLA_RULE]);
+    const global = {
+      ...GLOBLA_RULE,
+      siteAutoTranslateOverrides: [
+        { pattern: "*.example.com", transOpen: "true" },
+        { pattern: "hostname:docs.example.com", transOpen: "false" },
+      ],
+    };
+    getRulesWithDefault.mockResolvedValue([broad, global]);
+    const href = "https://docs.example.com";
+    expect(await matchRule(href, {})).toMatchObject({
+      transOpen: "false",
+      selector: "article",
+      apiSlug: "custom-service",
+    });
     await saveRule({
-      pattern: "hostname:www.example.com",
-      siteAutoTranslate: false,
+      pattern: exactSitePattern(href),
+      siteAutoTranslate: true,
     });
-    const updated = (await saveEdit.mock.results[0].value).value;
-    // Validate the persisted representation survives normal rule import/normalization.
-    getRulesWithDefault.mockResolvedValue(checkRules(JSON.stringify(updated)));
-    expect(await matchRule(href, {})).toMatchObject({
-      pattern: broad.pattern,
-      transOpen: "false",
-      selector: broad.selector,
-      apiSlug: broad.apiSlug,
-      textStyle: broad.textStyle,
-    });
-    expect(await matchRule(sibling, {})).toMatchObject({
-      transOpen: "true",
-      selector: broad.selector,
-      apiSlug: broad.apiSlug,
-    });
-    const unrelated = "https://unrelated.test/www.example.com";
-    expect((await matchRule(unrelated, {})).transOpen).toBe(
-      deriveRuleContext(unrelated, { personalRules: [broad, GLOBLA_RULE] })
-        .effective.transOpen
-    );
-    getRulesWithDefault.mockResolvedValue([
-      { ...broad, selector: "main" },
-      updated[1],
-    ]);
-    expect(await matchRule(href, {})).toMatchObject({
-      transOpen: "false",
-      selector: "main",
-      apiSlug: broad.apiSlug,
-    });
-    await saveRule({ pattern: "*.example.com", siteAutoTranslate: true });
-    getRulesWithDefault.mockResolvedValue(
-      (await saveEdit.mock.results[1].value).value
-    );
-    expect(await matchRule(href, {})).toMatchObject({
-      transOpen: "true",
-      selector: "main",
-    });
-  });
-
-  test("site exceptions match only the selected hostname, wildcard or port scope", async () => {
-    getRulesWithDefault.mockResolvedValue([GLOBLA_RULE]);
-    await saveRule({ pattern: "*.example.com", siteAutoTranslate: true });
     getRulesWithDefault.mockResolvedValue(
       (await saveEdit.mock.results[0].value).value
     );
-    for (const href of [
-      "https://example.com",
-      "https://www.example.com/a",
-      "https://foo.bar.example.com",
-    ]) {
-      expect((await matchRule(href, {})).transOpen).toBe("true");
-    }
-    for (const href of [
-      "https://evil.test/www.example.com",
-      "https://www.example.com.evil.test",
-      "https://evil.test/?q=www.example.com",
-    ]) {
-      expect((await matchRule(href, {})).transOpen).toBe("false");
-    }
-    await saveRule({ pattern: "localhost:3000", siteAutoTranslate: true });
-    getRulesWithDefault.mockResolvedValue(
-      (await saveEdit.mock.results[1].value).value
-    );
-    expect((await matchRule("http://localhost:3000", {})).transOpen).toBe(
+    expect((await matchRule(href, {})).transOpen).toBe("true");
+    expect(
+      (await matchRule("https://docs.example.com:8443", {})).transOpen
+    ).toBe("false");
+    expect((await matchRule("https://other.example.com", {})).transOpen).toBe(
       "true"
     );
-    expect((await matchRule("http://localhost:3001", {})).transOpen).toBe(
-      "false"
+    expect((await matchRule("https://example.com", {})).transOpen).toBe("true");
+    for (const url of [
+      "bad url",
+      "https://evil.test/docs.example.com",
+      "https://example.com.evil.test",
+      "https://evil.test/?q=docs.example.com",
+    ]) {
+      expect((await matchRule(url, {})).transOpen).toBe(
+        deriveRuleContext(url, { personalRules: [broad, GLOBLA_RULE] })
+          .effective.transOpen
+      );
+    }
+  });
+
+  test.each(["*.example.com", "hostname:example.com", "*"])(
+    "rejects a non-exact startup write: %s",
+    async (pattern) => {
+      getRulesWithDefault.mockResolvedValue([GLOBLA_RULE]);
+      await expect(
+        saveRule({ pattern, siteAutoTranslate: true })
+      ).rejects.toThrow("Invalid site");
+    }
+  );
+
+  test.each([
+    ["https://example.com", "hostname:example.com:443"],
+    ["https://example.com:443", "hostname:example.com:443"],
+    ["http://localhost:3000", "hostname:localhost:3000"],
+    ["http://[::1]:8080", "hostname:[::1]:8080"],
+    ["not a URL", ""],
+    ["file:///tmp/index.html", ""],
+  ])("normalizes exact site %s", (url, pattern) => {
+    expect(exactSitePattern(url)).toBe(pattern);
+    expect(pattern && matchesRulePattern(url, pattern)).toBe(
+      pattern ? true : ""
     );
-    expect(
-      (await matchRule("https://evil.test/localhost:3000", {})).transOpen
-    ).toBe("false");
   });
 
   test("an exception preserves a subscription rule and does not reenable a disabled personal rule", async () => {
     const disabled = {
-      pattern: "hostname:www.example.com",
+      pattern: "hostname:www.example.com:443",
       enabled: false,
       selector: "disabled",
     };
@@ -482,14 +549,17 @@ describe("rules enabled state", () => {
       selector: "section",
     });
     await saveRule({ pattern: disabled.pattern, siteAutoTranslate: false });
-    getRulesWithDefault.mockResolvedValue(
-      (await saveEdit.mock.results[0].value).value
-    );
+    const updated = (await saveEdit.mock.results[0].value).value;
+    expect(updated[0]).toEqual(disabled);
+    getRulesWithDefault.mockResolvedValue(updated);
     expect(await matchRule(href, config)).toMatchObject({
       transOpen: "false",
       selector: "section",
       apiSlug: "subscription-api",
     });
+    expect(
+      (await matchRule("https://www.example.com:8443", config)).transOpen
+    ).toBe("true");
   });
 
   test("rebases a popup intent without mutating the latest rules or request", async () => {

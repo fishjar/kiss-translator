@@ -49,4 +49,26 @@ describe("subtitleSegmentationMetrics", () => {
     expect(metrics.warnings.nonSpeechCueCount).toBe(1);
     expect(getSegmentationMetricErrors(metrics)).toContain("non-speech-leaked");
   });
+
+  test("counts censored profanity placeholders as one word and not non-speech", () => {
+    const metrics = buildSegmentationMetrics({
+      flatEvents: [
+        { text: "what", start: 0, end: 300 },
+        { text: "[ __ ]", start: 300, end: 600 },
+        { text: "happened", start: 600, end: 1000 },
+      ],
+      cues: [
+        { text: "what [ __ ] happened", start: 0, end: 1000 },
+        { text: ">> [ __ ]", start: 1000, end: 1500 },
+      ],
+      fromLang: "en",
+    });
+
+    expect(metrics.words.max).toBe(3);
+    expect(metrics.words.average).toBe(2.5);
+    expect(metrics.warnings.nonSpeechCueCount).toBe(0);
+    expect(getSegmentationMetricErrors(metrics)).not.toContain(
+      "non-speech-leaked"
+    );
+  });
 });

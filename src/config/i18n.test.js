@@ -207,3 +207,18 @@ test("disambiguates the panel pin and follow-selection labels", () => {
     "Закрепить панель (не скрывается при потере фокуса)"
   );
 });
+
+test("ships native Russian and Arabic translations for sync status labels", () => {
+  const syncStatusKeys = Object.keys(I18N).filter((key) =>
+    key.startsWith("sync_status_")
+  );
+  expect(syncStatusKeys.length).toBeGreaterThan(20);
+  const fallbackRu = syncStatusKeys.filter(
+    (key) => !I18N[key].ru || I18N[key].ru === I18N[key].en
+  );
+  const fallbackAr = syncStatusKeys.filter(
+    (key) => !I18N[key].ar || I18N[key].ar === I18N[key].en
+  );
+  expect(fallbackRu).toEqual([]);
+  expect(fallbackAr).toEqual([]);
+});

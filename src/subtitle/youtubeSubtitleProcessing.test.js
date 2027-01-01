@@ -9,7 +9,11 @@ import {
   runBuiltinSegmentation,
   splitEventsIntoChunks,
 } from "./youtubeSubtitleProcessing.js";
-import { isNonSpeechSegment } from "./subtitleTextClassification.js";
+import {
+  isCensoredBracketContent,
+  isNonSpeechSegment,
+  splitSubtitleWords,
+} from "./subtitleTextClassification.js";
 
 test.each(["rule", "statistical"])(
   "%s enforces duration using the candidate end, even with uneven word times",
@@ -123,12 +127,57 @@ describe("youtubeSubtitleProcessing", () => {
     ["[Music]", true],
     ["[music]", true],
     ["[Laughter]", true],
+    ["[Applause]", true],
+    ["[咳嗽]", true],
+    ["[音楽]", true],
+    ["[♪]", true],
+    ["[BLANK_AUDIO]", true],
+    ["[NO_SPEECH]", true],
+    ["[*]", true],
     ["[Music] [Applause]", true],
     [">> [music]", true],
+    ["[ __ ]", false],
+    ["[\u00A0__\u00A0]", false],
+    ["[__]", false],
+    ["[ _ ]", false],
+    ["[***]", false],
+    ["[ ** ]", false],
+    ["[****]", false],
+    [">> [ __ ]", false],
+    ["[ __ ] [ __ ]", false],
+    ["[Music] [ __ ]", false],
     ["Use [React] in this project", false],
     ["normal dialogue", false],
   ])("classifies non-speech segment %s", (text, expected) => {
     expect(isNonSpeechSegment(text)).toBe(expected);
+  });
+
+  test.each([
+    ["__", true],
+    [" __ ", true],
+    ["\u00A0__\u00A0", true],
+    ["_", true],
+    ["***", true],
+    [" ** ", true],
+    ["*", false],
+    ["__\n", false],
+    ["_\n_", false],
+    ["Music", false],
+    ["A", false],
+    ["2", false],
+  ])("classifies censored bracket content %j", (content, expected) => {
+    expect(isCensoredBracketContent(content)).toBe(expected);
+  });
+
+  test.each([
+    ["what the [ __ ], man", ["what", "the", "[ __ ],", "man"]],
+    ['"[ __ ]!" he said', ['"[ __ ]!"', "he", "said"]],
+    ["what [\u00A0__\u00A0] now", ["what", "[\u00A0__\u00A0]", "now"]],
+    [">> [ __ ]", [">>", "[ __ ]"]],
+    ["[ __ ]", ["[ __ ]"]],
+    ["", []],
+  ])("splits subtitle words atomically for %j", (text, expected) => {
+    expect(splitSubtitleWords(text)).toEqual(expected);
   });
 
   test("cleans timedtext html, U+200B and duplicate whitespace", () => {
@@ -1138,4 +1187,166 @@ describe("youtubeSubtitleProcessing", () => {
       );
     }
   );
+
+  test("preserves censored profanity placeholders across word-level, same-offset, and coarse ASR events", () => {
+    const wordLevel = prepareTimedTextEvents([
+      {
+        tStartMs: 0,
+        dDurationMs: 1500,
+        segs: [
+          { utf8: "what", tOffsetMs: 0 },
+          { utf8: " [\u00A0__\u00A0]", tOffsetMs: 500 },
+          { utf8: " happened", tOffsetMs: 1000 },
+        ],
+      },
+    ]);
+    expect(wordLevel.flatEvents).toEqual([
+      { text: "what", start: 0, end: 500 },
+      { text: "[ __ ]", start: 500, end: 1000 },
+      { text: "happened", start: 1000, end: 1500 },
+    ]);
+    expect(wordLevel.filteredNonSpeechCount).toBe(0);
+
+    const sameOffset = prepareTimedTextEvents(
+      [
+        {
+          tStartMs: 0,
+          dDurationMs: 1000,
+          segs: [
+            { utf8: "what the", tOffsetMs: 0 },
+            { utf8: " [ __ ],", tOffsetMs: 0 },
+            { utf8: " man", tOffsetMs: 0 },
+          ],
+        },
+      ],
+      "en",
+      { isAsr: true }
+    );
+    expect(sameOffset.flatEvents.map((e) => e.text)).toEqual([
+      "what",
+      "the",
+      "[ __ ],",
+      "man",
+    ]);
+    expect(sameOffset.filteredNonSpeechCount).toBe(0);
+
+    const coarse = prepareTimedTextEvents(
+      [
+        {
+          tStartMs: 0,
+          dDurationMs: 2000,
+          segs: [{ utf8: 'what the "[ __ ]!" now', acAsrConf: 0 }],
+        },
+      ],
+      "en",
+      { isAsr: true }
+    );
+    expect(coarse.flatEvents.map((e) => e.text)).toEqual([
+      "what",
+      "the",
+      '"[ __ ]!"',
+      "now",
+    ]);
+    expect(coarse.filteredNonSpeechCount).toBe(0);
+
+    const standalone = prepareTimedTextEvents(
+      [
+        {
+          tStartMs: 0,
+          dDurationMs: 800,
+          segs: [{ utf8: "[ __ ]", acAsrConf: 0 }],
+        },
+      ],
+      "en",
+      { isAsr: true }
+    );
+    expect(standalone.flatEvents).toEqual([
+      { text: "[ __ ]", start: 0, end: 800 },
+    ]);
+  });
+
+  test.each(["rule", "statistical"])(
+    "%s keeps censored profanity placeholders inline without mid-sentence breaks",
+    (mode) => {
+      const rawEvents = [
+        {
+          tStartMs: 0,
+          dDurationMs: 2500,
+          segs: [
+            { utf8: "That", tOffsetMs: 0 },
+            { utf8: " is", tOffsetMs: 400 },
+            { utf8: " [ __ ]", tOffsetMs: 800 },
+            { utf8: " crazy", tOffsetMs: 1200 },
+            { utf8: " right.", tOffsetMs: 1600 },
+          ],
+        },
+      ];
+      const prepared = prepareTimedTextEvents(rawEvents, "en", { isAsr: true });
+      const cues = runBuiltinSegmentation({
+        ...prepared,
+        fromLang: "en",
+        mode,
+        isAsr: true,
+      });
+
+      expect(cues.map((cue) => cue.text)).toEqual([
+        "That is [ __ ] crazy right.",
+      ]);
+    }
+  );
+
+  test("keeps split bracket censored profanity placeholders inline in rule segmentation", () => {
+    const flatEvents = [
+      { text: "what", start: 0, end: 300 },
+      { text: "the", start: 300, end: 600 },
+      { text: "[", start: 600, end: 700 },
+      { text: "__", start: 700, end: 800 },
+      { text: "]", start: 800, end: 900 },
+      { text: "now.", start: 900, end: 1200 },
+    ];
+    expect(formatSubtitles(flatEvents, "en").map((cue) => cue.text)).toEqual([
+      "what the [ __ ] now.",
+    ]);
+  });
+
+  test.each([
+    [
+      "inline colon",
+      ["He", "said", "[ __ ]:", "here", "we", "go."],
+      ["He said [ __ ]: here we go."],
+    ],
+    [
+      "colon in next segment",
+      ["He", "said", "[ __ ]", ": here", "we", "go."],
+      ["He said [ __ ] : here we go."],
+    ],
+  ])(
+    "keeps censored profanity placeholder followed by %s in one rule cue",
+    (_label, words, expected) => {
+      const flatEvents = words.map((text, index) => ({
+        text,
+        start: index * 300,
+        end: (index + 1) * 300,
+      }));
+      expect(formatSubtitles(flatEvents, "en").map((cue) => cue.text)).toEqual(
+        expected
+      );
+    }
+  );
+
+  test("counts censored profanity placeholders as a single word for maxWords", () => {
+    const flatEvents = [
+      { text: "what", start: 0, end: 200 },
+      { text: "[ __ ],", start: 200, end: 400 },
+      { text: "next", start: 400, end: 600 },
+    ];
+    const sentences = processSubtitles({
+      flatEvents,
+      usePause: true,
+      usePauseWords: false,
+      maxWords: 3,
+    });
+
+    expect(sentences.map((s) => s.text)).toEqual(["what [ __ ], next"]);
+  });
 });

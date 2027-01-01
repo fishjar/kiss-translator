@@ -28,6 +28,7 @@ import {
   encodeIconColor,
   ICON_COLOR_PRESETS,
   ICON_SATURATION_LEVELS,
+  resolveIconColor,
   resolveIconColorSettings,
   resolveIconHue,
   resolveM3ThemeMode,
@@ -347,16 +348,12 @@ function IconColorSlider({
   // A preset or level switch rounds the hue to the chosen ring's RGB grid.
   // Preview that exact color so a click never changes the swatch by a shade.
   const previewColor = (hue, option) =>
-    calculateAdaptiveIconColor(
-      resolveIconHue(encodeIconColor(hue, option.storage)),
-      dotColorMode,
-      option.strength
-    );
+    resolveIconColor(encodeIconColor(hue, option.storage), dotColorMode);
   // Only clamp the slider. The stored hue may be just above 359° after
   // quantization, and the badge must still match the applied theme.
   const displayHex =
     draft === value
-      ? calculateAdaptiveIconColor(hue, dotColorMode, level.strength)
+      ? resolveIconColor(iconColor, dotColorMode)
       : previewColor(draft, level);
 
   const trackStops = useMemo(() => {

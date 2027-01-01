@@ -51,11 +51,27 @@ function logLine(...args: unknown[]): void {
   );
 }
 
+// wllama 的内部 Worker 启动失败（如被 CSP 拦截）时，只会把 error 事件交给 logger，
+// loadModel 不会结束；这里据此让加载立即失败，而不是等到 RPC 超时。
+let rejectLoad: ((err: Error) => void) | null = null;
+
 const loadLogger = {
   debug: logLine,
   log: logLine,
   warn: logLine,
-  error: logLine,
+  error: (...args: unknown[]) => {
+    const event = args[0];
+    if (!(event instanceof Event)) {
+      logLine(...args);
+      return;
+    }
+    const detail = (event as Partial<ErrorEvent>).message;
+    rejectLoad?.(
+      new Error(
+        `wllama 内部 Worker 启动或运行失败${detail ? `: ${detail}` : ""}`
+      )
+    );
+  },
 };
 
 function ensureEngine(): Wllama {
@@ -105,15 +121,27 @@ async function doLoad(spec: LlmLoadSpec): Promise<"webgpu" | "cpu"> {
       spec.device === "webgpu" ? "WebGPU" : "WASM"
     }…`,
   });
-  await engine.loadModel(
-    blobs,
-    {
-      n_ctx: spec.nCtx,
-      // n_gpu_layers>0 时请求 WebGPU；adapter 不满足要求（如缺 shader-f16）会静默回退纯 CPU
-      n_gpu_layers: spec.device === "webgpu" ? 99999 : 0,
-      ...(spec.mmprojFile ? { image_max_tokens: 256 } : {}),
-    }
-  );
+  const workerFailure = new Promise<never>((_, reject) => {
+    rejectLoad = reject;
+  });
+  try {
+    await Promise.race([
+      engine.loadModel(blobs, {
+        n_ctx: spec.nCtx,
+        // n_gpu_layers>0 时请求 WebGPU；adapter 不满足要求（如缺 shader-f16）会静默回退纯 CPU
+        n_gpu_layers: spec.device === "webgpu" ? 99999 : 0,
+        ...(spec.mmprojFile ? { image_max_tokens: 256 } : {}),
+      }),
+      workerFailure,
+    ]);
+  } catch (err) {
+    // 清理残留的内部 Worker，否则重试会报 Module is already initialized
+    wllama = null;
+    await engine.exit().catch(() => undefined);
+    throw err;
+  } finally {
+    rejectLoad = null;
+  }
   return detectBackend();
 }
 

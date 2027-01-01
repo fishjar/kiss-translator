@@ -225,3 +225,35 @@ test("header secrets are still collected for relative URLs and extra Bearer whit
   expect(r.request.method).toBe("POST");
   expect(JSON.stringify(r)).not.toMatch(/TOP_SECRET_TOKEN|KEY_SECRET_42/);
 });
+
+test("omitBody suppresses request/response previews and body summaries even in detailed mode", async () => {
+  diagnosticDetail.mockResolvedValue({ enabled: true });
+  const d = await startHttpDiagnostic(
+    "https://s3.example.com/bucket/kiss-setting_v2.json",
+    {
+      method: "GET",
+      body: JSON.stringify({ value: "REQUEST_SECRET_VALUE" }),
+    },
+    { omitBody: true }
+  );
+  d.response(
+    new Response("", {
+      headers: { "content-type": "application/json", "content-length": "42" },
+    })
+  );
+  d.body(
+    JSON.stringify({
+      key: "kiss-setting_v2.json",
+      value: "CLOUD_SYNC_SECRET_VALUE",
+      updateAt: 123,
+    })
+  );
+  await d.finish();
+  const r = record();
+  expect(r.request.preview).toBeUndefined();
+  expect(r.response.preview).toBeUndefined();
+  expect(r.resultSummary).toEqual({ type: "omitted", bytes: 42 });
+  expect(JSON.stringify(r)).not.toMatch(
+    /REQUEST_SECRET_VALUE|CLOUD_SYNC_SECRET_VALUE/
+  );
+});

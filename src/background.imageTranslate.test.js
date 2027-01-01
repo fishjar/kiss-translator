@@ -31,19 +31,24 @@ test("registers image-only translation and keeps screenshot translation in the f
   );
   const imageId = messages.CMD_TRANSLATE_IMAGE;
   const screenshotId = messages.CMD_IMAGE_SCREENSHOT;
+  const areaSelectId = messages.CMD_AREA_SELECT_TRANSLATE;
 
   await context.addContextMenus(1);
   expect(menuItems.get(imageId).contexts).toEqual(["image"]);
   expect(menuItems.get(imageId)).not.toHaveProperty("parentId");
   expect(menuItems.has(screenshotId)).toBe(false);
+  expect(menuItems.has(areaSelectId)).toBe(false);
 
   await context.addContextMenus(2);
   const image = menuItems.get(imageId);
   const screenshot = menuItems.get(screenshotId);
+  const areaSelect = menuItems.get(areaSelectId);
   const parent = menuItems.get(image.parentId);
   expect(image.contexts).toEqual(["image"]);
   expect(screenshot.parentId).toBe(parent.id);
   expect(screenshot.contexts).toEqual(parent.contexts);
+  expect(areaSelect.parentId).toBe(parent.id);
+  expect(areaSelect.contexts).toEqual(parent.contexts);
   expect(screenshot.contexts).toEqual(
     expect.arrayContaining([
       "page",
@@ -97,6 +102,42 @@ test("routes image translation to the clicked frame and screenshots to the same 
     {},
     tab.id
   );
+  onClicked(
+    { menuItemId: messages.CMD_AREA_SELECT_TRANSLATE, frameId: 3 },
+    tab
+  );
+  expect(sendTopFrameMsg).toHaveBeenCalledWith(
+    messages.MSG_AREA_SELECT_TRANSLATE,
+    {},
+    tab.id
+  );
+});
+
+test("routes area select command to the active tab's top frame", () => {
+  const sendTabMsg = jest.fn();
+  const sendTopFrameMsg = jest.fn();
+  const openOptionsPage = jest.fn();
+  const addListener = jest.fn();
+  const browser = { commands: { onCommand: { addListener } } };
+  const context = vm.createContext({
+    browser,
+    sendTabMsg,
+    sendTopFrameMsg,
+    openOptionsPage,
+    messageHandlers: {},
+    ...messages,
+  });
+  const start = background.indexOf("browser.commands?.onCommand");
+  vm.runInContext(
+    background.slice(start, background.indexOf("\n/**", start)),
+    context
+  );
+  const [onCommand] = addListener.mock.calls[0];
+  onCommand(messages.CMD_AREA_SELECT_TRANSLATE);
+  expect(sendTopFrameMsg).toHaveBeenCalledWith(
+    messages.MSG_AREA_SELECT_TRANSLATE
+  );
+  expect(sendTabMsg).not.toHaveBeenCalled();
 });
 
 test("image progress has increasing sequence numbers and stops after cancellation or completion", async () => {

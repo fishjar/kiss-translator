@@ -225,7 +225,6 @@ const userscriptWebpack = (config, env) => {
   aliasLocalRuntime(config);
   config.resolve.alias = {
     ...config.resolve.alias,
-    webdav$: path.resolve(__dirname, "src/libs/stubs/webdav-stub.js"),
     "webextension-polyfill$": path.resolve(
       __dirname,
       "src/libs/stubs/empty-object.js"

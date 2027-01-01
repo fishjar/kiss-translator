@@ -252,6 +252,20 @@ test("malformed IDs, reversed times and falsely declared geometry are rejected",
     validateResult("translate", { items: [{ id: "other", text: "x" }] }, input)
   ).toThrow("IDs");
   expect(() =>
+    validateResult(
+      "translate",
+      { items: [{ id: "a", text: "甲", sourceLanguage: "en" }] },
+      input
+    )
+  ).not.toThrow();
+  expect(() =>
+    validateResult(
+      "translate",
+      { items: [{ id: "a", text: "甲", sourceLanguage: 123 }] },
+      input
+    )
+  ).toThrow("source language");
+  expect(() =>
     validateInput("segmentSubtitle", {
       items: [{ id: "0", text: "x", start: 2, end: 1 }],
     })

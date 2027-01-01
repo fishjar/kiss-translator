@@ -127,8 +127,8 @@ test("production native registry routes old settings without persisting or chang
     }).result
   ).resolves.toEqual({
     items: [
-      { id: "first", text: "甲" },
-      { id: "second", text: "乙" },
+      { id: "first", text: "甲", sourceLanguage: "en" },
+      { id: "second", text: "乙", sourceLanguage: "en" },
     ],
     sourceLanguage: "en",
   });
@@ -170,7 +170,7 @@ test.each(["text", "html"])(
         textFormat,
       }).result
     ).resolves.toEqual({
-      items: [{ id: "stable-id", text: "浏览器译文" }],
+      items: [{ id: "stable-id", text: "浏览器译文", sourceLanguage: "en" }],
       sourceLanguage: "en",
     });
     expect(apiTranslate).toHaveBeenLastCalledWith(
@@ -178,6 +178,36 @@ test.each(["text", "html"])(
     );
   }
 );
+
+test("native translate preserves per-item sourceLanguage in out-of-order mixed and partial batches", async () => {
+  handleTranslate.mockImplementationOnce(async function* () {
+    yield { id: 1, result: ["中文推文", "zh-CN"] };
+    yield { id: 0, result: ["17.7K次查看", "en"] };
+    yield { id: 2, result: ["无语种", ""] };
+  });
+  const registry = createNativeRegistry(() => ({
+    apiType: OPT_TRANS_OPENAI,
+    apiSlug: "mixed-batch",
+    useStream: false,
+    useBatchFetch: true,
+  }));
+  await expect(
+    registry.invoke("mixed-batch", "translate", {
+      items: [
+        { id: "0", text: "17.7KViews" },
+        { id: "1", text: "中文推文" },
+        { id: "2", text: "..." },
+      ],
+      targetLanguage: "zh-CN",
+    }).result
+  ).resolves.toEqual({
+    items: [
+      { id: "0", text: "17.7K次查看", sourceLanguage: "en" },
+      { id: "1", text: "中文推文", sourceLanguage: "zh-CN" },
+      { id: "2", text: "无语种" },
+    ],
+  });
+});
 
 test("native translate does not short-circuit page docInfo with an all-empty document", async () => {
   const api = {

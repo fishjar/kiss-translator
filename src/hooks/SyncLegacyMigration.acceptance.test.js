@@ -191,7 +191,7 @@ describe("legacy migration failure after sync adoption", () => {
       expect(await storage.getObj(STOKEY_WORDS)).toEqual(hook.favWords);
       expect(await storage.getObj(STOKEY_WORDS)).toHaveProperty("second");
     } finally {
-      migration.resolve();
+      migration.resolve(true);
       await flush();
     }
   });

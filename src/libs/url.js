@@ -42,6 +42,9 @@ export const truncateMiddle = (str, maxLen = 45) => {
  * @example
  * "file:///C:/docs/article.txt" -> ["/C:/docs/article.txt", "/C:/docs/*", "*.txt", "article.txt"]
  * "file:///home/user/test.md" -> ["/home/user/test.md", "/home/user/*", "*.md", "test.md"]
+ *
+ * Options stay percent-encoded: rules and the blacklist are matched against
+ * the encoded page URL, so a decoded "my notes.html" would never match.
  */
 const getFileOptions = (href) => {
   const path = href.replace(/^file:\/\//, "");
@@ -55,11 +58,7 @@ const getFileOptions = (href) => {
 
   // 完整路徑（最精確）
   if (path) {
-    try {
-      options.push(decodeURIComponent(path));
-    } catch {
-      options.push(path);
-    }
+    options.push(path);
   }
   // 目錄萬用
   if (dir) {
@@ -71,11 +70,7 @@ const getFileOptions = (href) => {
   }
   // 檔名（最寬鬆）
   if (filename && filename !== path) {
-    try {
-      options.push(decodeURIComponent(filename));
-    } catch {
-      options.push(filename);
-    }
+    options.push(filename);
   }
 
   return options;
@@ -173,4 +168,25 @@ export const getDomainOptions = (href) => {
   } catch {
     return [];
   }
+};
+
+// The popup startup switch uses the effective host and port (including the
+// implicit HTTP/HTTPS default). Invalid and non-web URLs have no site scope.
+export const getHttpSite = (href) => {
+  try {
+    const url = new URL(href);
+    if (!["http:", "https:"].includes(url.protocol) || !url.hostname)
+      return null;
+    return {
+      host: url.hostname,
+      port: url.port || (url.protocol === "https:" ? "443" : "80"),
+    };
+  } catch {
+    return null;
+  }
+};
+
+export const exactSitePattern = (href) => {
+  const site = getHttpSite(href);
+  return site ? `hostname:${site.host}:${site.port}` : "";
 };

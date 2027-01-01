@@ -8,7 +8,7 @@ export const KISS_UI_SELECTOR = `.${APP_LCNAME}-wrapper, .${APP_LCNAME}-hover-bu
   #${APP_CONSTS.boxID}, .${APP_CONSTS.boxID}_warpper, .${APP_CONSTS.boxID}_wrapper,
   #${APP_CONSTS.popupID}, .${APP_CONSTS.popupID}_warpper, .${APP_CONSTS.popupID}_wrapper,
   #${APP_CONSTS.imageBoxID}, .${APP_CONSTS.imageBoxID}_wrapper,
-  #kiss-rule-editor, #kiss-rule-highlights, [data-kiss-ui],
+  #kiss-rule-editor, #kiss-rule-highlights, #kiss-area-select-overlay, [data-kiss-ui],
   #kiss-subtitle-menus, .kiss-player-feedback,
   .kiss-youtube-tab-header, .kiss-word-tooltip, #KISS-Translator-Message,
   .kt-image-hover-root, .kt-image-manager-layout-root, .kt-image-layout-overlay,
