@@ -237,6 +237,54 @@ describe("page image hover", () => {
       expect(sendBgMsg).toHaveBeenCalledTimes(1);
     });
 
+    test.each([
+      ["row", "left", "offsetLeft", "scrollLeft", 140],
+      ["row-reverse", "left", "offsetLeft", "scrollLeft", -140],
+      ["column", "top", "offsetTop", "scrollTop", 120],
+    ])(
+      "tracks flex %s reordering and scroll snapping without a resize",
+      async (direction, axis, offset, scroll, delta) => {
+        const flex = document.createElement("div");
+        const sibling = document.createElement("div");
+        flex.style.cssText = `display:flex;flex-direction:${direction};overflow:auto`;
+        document.body.appendChild(flex);
+        flex.append(sibling, image);
+        // jsdom 不排版。模拟前一项重排后浏览器给出的布局偏移，定位祖先始终不变。
+        Object.defineProperties(image, {
+          offsetParent: { value: document.body },
+          [offset]: {
+            get: () =>
+              200 +
+              (sibling.style.order === "-1" && !sibling.hidden ? delta : 0),
+          },
+        });
+        const paint = () =>
+          new Promise((resolve) => requestAnimationFrame(resolve));
+        try {
+          await click();
+          Object.defineProperty(layer(), "offsetParent", {
+            value: document.body,
+          });
+          await paint();
+          expect(layer().style[axis]).toBe("200px");
+          sibling.style.order = "-1";
+          await paint();
+          expect(layer().style[axis]).toBe(`${200 + delta}px`);
+          // scroll-snap 会在重排后滚回原图。绝对定位的覆层不随静态容器滚动。
+          flex[scroll] = delta;
+          await paint();
+          expect(layer().style[axis]).toBe("200px");
+          sibling.hidden = true;
+          await paint();
+          expect(layer().style[axis]).toBe(`${200 - delta}px`);
+          expect(sendBgMsg).toHaveBeenCalledTimes(1);
+        } finally {
+          await click();
+          flex.remove();
+        }
+      }
+    );
+
     test.each(["td", "th"])(
       "aligns a translated image in a static %s with a different offset parent",
       async (tag) => {

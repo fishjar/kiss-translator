@@ -13,7 +13,7 @@ import { renderTranslatedCanvas } from "./synthesize";
 
 // 静态 td/th/table 会成为图片的 offsetParent，却不是绝对定位覆层的包含块。
 // 先在布局坐标中累加到共同的定位祖先，避免把外层缩放或图片自身的变换算两次。
-function layerPosition(image, layer) {
+function layerPosition(image, layer, style) {
   let left = image.offsetLeft;
   let top = image.offsetTop;
   const container = layer.offsetParent;
@@ -25,6 +25,22 @@ function layerPosition(image, layer) {
   ) {
     left += node.offsetLeft + node.clientLeft;
     top += node.offsetTop + node.clientTop;
+  }
+  // 静态滚动容器不会带动以外层为包含块的绝对定位覆层。Flex 重排还可能
+  // 触发滚动吸附，因此只扣除原图独自经历的滚动，保留反向排列时的负值。
+  if (
+    container &&
+    style.position !== "absolute" &&
+    style.position !== "fixed"
+  ) {
+    for (
+      let node = image.parentElement;
+      node && node !== container && node !== document.scrollingElement;
+      node = node.parentElement
+    ) {
+      left -= node.scrollLeft;
+      top -= node.scrollTop;
+    }
   }
   return { left, top, parent, container };
 }
@@ -73,9 +89,8 @@ function displayImage(image, canvas) {
   const invalidate = () => {
     dirty = true;
   };
-  const place = () => {
+  const place = (style = getComputedStyle(image)) => {
     dirty = false;
-    const style = getComputedStyle(image);
     set("display", image.getClientRects().length ? "block" : "none");
     set("position", style.position === "fixed" ? "fixed" : "absolute");
     // 复用图框、裁切和变换，避免 cover、圆角或缩放时错位。
@@ -98,7 +113,7 @@ function displayImage(image, canvas) {
     ])
       set(key, style.getPropertyValue(key));
     syncMotion(style);
-    position = layerPosition(image, layer);
+    position = layerPosition(image, layer, style);
     alignLayer(image, layer, set, position);
   };
   // 兄弟元素加载、flex 重排或祖先样式变化都能在不改变图片尺寸的情况下移动它。
@@ -109,16 +124,22 @@ function displayImage(image, canvas) {
       frame = null;
       return;
     }
-    const next = layerPosition(image, layer);
+    const style = getComputedStyle(image);
+    const next = dirty ? null : layerPosition(image, layer, style);
     if (
-      dirty ||
-      next.left !== position.left ||
-      next.top !== position.top ||
+      !next ||
       next.parent !== position.parent ||
       next.container !== position.container
-    )
-      place();
-    else syncMotion(getComputedStyle(image));
+    ) {
+      place(style);
+    } else {
+      syncMotion(style);
+      // 纯位移直接复用本帧的坐标，避免每次重排或滚动都再次读取布局。
+      if (next.left !== position.left || next.top !== position.top) {
+        position = next;
+        alignLayer(image, layer, set, position);
+      }
+    }
     frame = requestAnimationFrame(follow);
   };
   const track = (visible) => {
