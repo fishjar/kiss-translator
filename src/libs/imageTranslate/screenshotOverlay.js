@@ -87,15 +87,24 @@ export class ScreenshotOverlay {
     this.#render();
   }
 
-  // 预览层不写回截屏底图，重新框选、识别与下载始终使用原始像素。
+  ownsPreview(canvas) {
+    return this.#preview?.canvas === canvas;
+  }
+
+  // 预览层不写回截屏底图。选区已失效时释放传入的画布并通知面板保留文字结果。
   setPreview(canvas) {
-    if (!this.#preview && !canvas) return;
+    if ((!this.#preview && !canvas) || this.ownsPreview(canvas)) return true;
+    if (canvas && !this.#selection) {
+      canvas.width = canvas.height = 0;
+      return false;
+    }
     this.#clearPreview();
-    if (canvas && this.#selection) {
+    if (canvas) {
       this.#preview = { canvas, layer: canvasLayer(canvas) };
       this.#showLayoutOverlay = false;
     }
     this.#render();
+    return true;
   }
 
   #clearPreview() {

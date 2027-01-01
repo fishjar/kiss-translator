@@ -77,6 +77,7 @@ jest.mock("./screenshotOverlay", () => {
       this.destroy = mockDestroy;
       this.setLayoutState = mockSetScreenshotLayout;
       this.setTaskState = mockSetScreenshotTask;
+      this.ownsPreview = () => false;
       this.setPreview = mockSetPreview;
     },
   };
@@ -107,6 +108,7 @@ describe("ImageTranslateManager", () => {
     mockReadImage.mockReset().mockResolvedValue({ blob: new Blob(["image"]) });
     mockSendBgMsg.mockReset();
     mockRealScreenshot = false;
+    mockSetPreview.mockReturnValue(true);
     mockStart.mockReset();
     mockStart.mockImplementation(({ onComplete }) => {
       onComplete?.({ blob: new Blob(["dummy"]), action: "all" });
@@ -123,6 +125,12 @@ describe("ImageTranslateManager", () => {
     const preview = document.createElement("canvas");
     act(() => onScreenshotPreview(null, requestVersion));
     expect(props().boxVisible).toBe(true);
+    mockSetPreview.mockReturnValueOnce(false);
+    act(() =>
+      onScreenshotPreview(document.createElement("canvas"), requestVersion)
+    );
+    expect(props().boxVisible).toBe(true);
+    expect(callbacks.onRedrawPreview()).toBe(false);
     act(() => onScreenshotPreview(preview, requestVersion));
     expect(props().boxVisible).toBe(false);
     act(() => {
@@ -135,6 +143,9 @@ describe("ImageTranslateManager", () => {
     act(() => onScreenshotPreview(preview, requestVersion));
     expect(mockSetPreview).not.toHaveBeenCalled();
     act(() => manager.destroy());
+    const late = document.createElement("canvas");
+    act(() => onScreenshotPreview(late, requestVersion));
+    expect([late.width, late.height]).toEqual([0, 0]);
   });
 
   test("synchronizes screenshot layout, selection, busy state and exit with the popup", async () => {
@@ -998,6 +1009,15 @@ describe("ImageTranslateManager", () => {
         root().querySelector(".kt-image-dual-btn--translate").click()
       );
 
+    test("a stale callback cannot release the current screenshot preview", async () => {
+      const { canvas, onScreenshotPreview, requestVersion } =
+        await openPreview();
+      const size = [canvas.width, canvas.height];
+      act(() => onScreenshotPreview(canvas, requestVersion - 1));
+      expect(canvas.isConnected).toBe(true);
+      expect([canvas.width, canvas.height]).toEqual(size);
+    });
+
     test("restoring a complete preview frees the canvas and redisplays without recropping", async () => {
       const { canvas, imageBlob, requestVersion } = await openPreview();
       await togglePreview();
@@ -1052,12 +1072,9 @@ describe("ImageTranslateManager", () => {
         expect(props().initialAutoTranslate).toBe(false);
         expect(props().imageBlob).toBeInstanceOf(Blob);
         expect(props().imageBlob).not.toBe(previous.imageBlob);
-        act(() =>
-          previous.onScreenshotPreview(
-            document.createElement("canvas"),
-            previous.requestVersion
-          )
-        );
+        const late = document.createElement("canvas");
+        act(() => previous.onScreenshotPreview(late, previous.requestVersion));
+        expect([late.width, late.height]).toEqual([0, 0]);
         expect(root().querySelector(".kt-screenshot-preview")).toBeNull();
         await expectNewSource();
       }

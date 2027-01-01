@@ -143,14 +143,20 @@ export class ImageTranslateManager {
 
   #showScreenshotPreview = (preview, version, partial = false) => {
     if (
+      !this.#screenshotOverlay ||
       this.#sourceType !== "screenshot" ||
       version !== this.#boxProps.requestVersion
-    )
+    ) {
+      // 合成可能晚于重选或退出。只回收未被当前预览层持有的画布。
+      if (preview && !this.#screenshotOverlay?.ownsPreview(preview))
+        preview.width = preview.height = 0;
       return;
-    this.#reusablePreviewVersion = preview && !partial ? version : null;
-    this.#screenshotOverlay?.setPreview(preview);
+    }
+    const complete =
+      this.#screenshotOverlay.setPreview(preview) && preview && !partial;
+    this.#reusablePreviewVersion = complete ? version : null;
     // 工具栏直译成功时只收起一次。纯文本服务保留面板，手动打开菜单也不再自动收起。
-    if (preview && !partial && this.#boxProps.initialAutoTranslate) {
+    if (complete && this.#boxProps.initialAutoTranslate) {
       this.#boxProps = {
         ...this.#boxProps,
         initialAutoTranslate: false,

@@ -293,6 +293,14 @@ describe("ScreenshotOverlay", () => {
     }
   });
 
+  test("releases a late preview when the selection no longer exists", async () => {
+    await act(async () => overlay.start(callbacks));
+    const late = document.createElement("canvas");
+    expect(overlay.setPreview(late)).toBe(false);
+    expect([late.width, late.height]).toEqual([0, 0]);
+    expect(root().querySelector(".kt-screenshot-preview")).toBeNull();
+  });
+
   test("restores the original crop without translating again and releases replaced previews", () => {
     const paint = () => {
       const canvas = document.createElement("canvas");
@@ -303,6 +311,9 @@ describe("ScreenshotOverlay", () => {
     const preview = paint();
     expect(selected()).not.toBeNull();
     expect(preview.isConnected).toBe(true);
+    const size = [preview.width, preview.height];
+    act(() => overlay.setPreview(preview));
+    expect([preview.width, preview.height]).toEqual(size);
     expect(button("translate").title).toBe("恢复原图");
     act(() => button("translate").click());
     expect(selected()).toBeNull();
