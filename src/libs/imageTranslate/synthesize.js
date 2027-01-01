@@ -48,7 +48,7 @@ export function resolveFontFamily(fontKeyOrCss) {
 }
 
 const IMAGE_TEXT_MIN_FONT = 10;
-const IMAGE_TEXT_MAX_FONT = 64;
+const IMAGE_TEXT_DEFAULT_MAX_FONT = 64;
 const IMAGE_TEXT_LINE_HEIGHT = 1.2;
 const IMAGE_TEXT_CJK_RE =
   /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/u;
@@ -130,10 +130,16 @@ function wrapImageTextLines(text, maxWidth, measure, splitWords) {
  * 优先选择不拆分单词的排版；只有任何字号都放不下完整单词时，才允许拆词。
  * 最小字号仍放不下时返回 null，由调用方回退为单行压缩绘制。
  */
-export function layoutImageText(text, boxW, boxH, measure) {
+export function layoutImageText(text, boxW, boxH, measure, imageShortEdge = 0) {
+  // 固定 64 像素的上限会把高分辨率图上的标题和正文压成同一字号。
+  // 用短边的 10% 放宽上限，避免长截图过度放大，超大扫描件仍限制在 256 像素。
+  const limit = Math.max(
+    IMAGE_TEXT_DEFAULT_MAX_FONT,
+    Math.min(256, Math.round(imageShortEdge * 0.1))
+  );
   const maxFont = Math.max(
     IMAGE_TEXT_MIN_FONT,
-    Math.min(Math.round(boxH * 0.72), IMAGE_TEXT_MAX_FONT)
+    Math.min(Math.round(boxH * 0.72), limit)
   );
   const tryFont = (fontSize, splitWords) => {
     const lines = wrapImageTextLines(
@@ -283,10 +289,16 @@ export async function renderTranslatedCanvas(imageBlob, rows, options = {}) {
         ctx.fillText(line, x, y, boxW);
       };
 
-      const layout = layoutImageText(text, boxW, boxH, (s, size) => {
-        ctx.font = `bold ${size}px ${fontCss}`;
-        return ctx.measureText(s).width;
-      });
+      const layout = layoutImageText(
+        text,
+        boxW,
+        boxH,
+        (s, size) => {
+          ctx.font = `bold ${size}px ${fontCss}`;
+          return ctx.measureText(s).width;
+        },
+        Math.min(width, height)
+      );
       ctx.fillStyle = textColor;
 
       if (layout && layout.lines.length > 1) {

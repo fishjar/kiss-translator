@@ -313,6 +313,15 @@ describe("layoutImageText", () => {
     });
   });
 
+  test("preserves title hierarchy at double resolution without enlarging narrow screenshots", () => {
+    const size = (height, edge) =>
+      layoutImageText("标题", 800, height, measure, edge).fontSize;
+    expect(size(150, 1280)).toBe(size(75, 640) * 2);
+    expect(size(140, 1280)).toBeGreaterThan(size(96, 1280));
+    expect(size(140, 360)).toBe(64);
+    expect(size(1000, 8000)).toBe(256);
+  });
+
   test("splits a word wider than the box instead of overflowing it", () => {
     const layout = layoutImageText("Internationalization", 60, 200, measure);
 
