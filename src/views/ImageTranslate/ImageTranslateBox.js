@@ -218,11 +218,12 @@ export default function ImageTranslateBox({
       selectedRegions
     );
     if (!rows.length) return;
-    let active = true;
-    renderTranslatedCanvas(imageBlob, rows, { preservePolygons }).then(
+    const controller = new AbortController();
+    const { signal } = controller;
+    renderTranslatedCanvas(imageBlob, rows, { preservePolygons, signal }).then(
       (canvas) => {
         if (!canvas) return;
-        if (!active) {
+        if (signal.aborted) {
           canvas.width = canvas.height = 0;
           return;
         }
@@ -234,9 +235,7 @@ export default function ImageTranslateBox({
         );
       }
     );
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [
     onScreenshotPreview,
     requestVersion,

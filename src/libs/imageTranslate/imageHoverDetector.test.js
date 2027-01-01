@@ -103,7 +103,7 @@ describe("page image hover", () => {
       expect(renderTranslatedCanvas).toHaveBeenCalledWith(
         expect.any(Blob),
         [{ source: "Hello", target: "こんにちは", poly }],
-        { preservePolygons: [] }
+        { preservePolygons: [], signal: expect.any(AbortSignal) }
       );
       expect(layer()).not.toBeNull();
       expect(layer().style.pointerEvents).toBe("none");
@@ -440,21 +440,30 @@ describe("page image hover", () => {
       }
     );
 
-    test("rejects stale results if the source changes during composition", async () => {
-      let finish;
-      renderTranslatedCanvas.mockReturnValueOnce(
-        new Promise((resolve) => {
-          finish = resolve;
-        })
-      );
-      await click();
-      await act(async () => {
-        image.src = "replacement.png";
-        finish(canvas);
-      });
-      expect(image.style.content).toBe("");
-      expect(layer()).toBeNull();
-    });
+    test.each(["cancel", "src"])(
+      "stops pending composition on %s",
+      async (action) => {
+        let finish;
+        renderTranslatedCanvas.mockReturnValueOnce(
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+        );
+        await click();
+        const { signal } = renderTranslatedCanvas.mock.calls[0][2];
+        expect(signal.aborted).toBe(false);
+        if (action === "cancel") await click();
+        else
+          await act(async () => {
+            image.src = "replacement.png";
+          });
+        expect(signal.aborted).toBe(true);
+        await act(async () => finish(canvas));
+        expect(canvas.width).toBe(0);
+        expect(image.style.content).toBe("");
+        expect(layer()).toBeNull();
+      }
+    );
 
     test("leaves a text-only result untouched and allows retry without opening the panel", async () => {
       sendBgMsg.mockResolvedValueOnce({

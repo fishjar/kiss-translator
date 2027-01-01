@@ -144,7 +144,7 @@ describe("ImageTranslateBox staged actions", () => {
     expect(renderTranslatedCanvas).toHaveBeenCalledWith(
       imageBlob,
       [{ source: "text", target: "译文", poly }],
-      { preservePolygons: [] }
+      { preservePolygons: [], signal: expect.any(AbortSignal) }
     );
     expect(onScreenshotPreview).toHaveBeenLastCalledWith(translated, 1, false);
     let finish;
@@ -155,6 +155,8 @@ describe("ImageTranslateBox staged actions", () => {
         })
     );
     await act(async () => header().onRunAction("all"));
+    const { signal } = renderTranslatedCanvas.mock.calls[1][2];
+    expect(signal.aborted).toBe(false);
     act(() =>
       root.render(
         <ImageTranslateBox
@@ -165,7 +167,9 @@ describe("ImageTranslateBox staged actions", () => {
         />
       )
     );
+    expect(signal.aborted).toBe(true);
     await act(async () => finish(translated));
+    expect(translated.width).toBe(0);
     expect(onScreenshotPreview).toHaveBeenLastCalledWith(null, 2);
   });
 

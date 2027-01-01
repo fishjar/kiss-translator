@@ -191,6 +191,7 @@ export class InlineImages {
     image.removeEventListener("load", entry.check);
     image.removeEventListener("error", entry.check);
     entry.observer.disconnect();
+    entry.composition?.abort();
     if (entry.taskId)
       sendBgMsg(MSG_IMAGE_TRANSLATE_CANCEL, { taskId: entry.taskId })?.catch(
         () => {}
@@ -286,9 +287,12 @@ export class InlineImages {
       );
       if (!rows.length)
         throw new Error(items.find((item) => item.error)?.error || failed);
+      entry.composition = new AbortController();
       const translated = await renderTranslatedCanvas(blob, rows, {
         preservePolygons,
+        signal: entry.composition.signal,
       });
+      entry.composition = null;
       if (!current()) {
         if (translated) translated.width = translated.height = 0;
         return;

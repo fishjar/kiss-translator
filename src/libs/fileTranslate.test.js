@@ -154,6 +154,67 @@ test("returns no preview and releases the canvas when no OCR box can be drawn", 
   }
 });
 
+test.each(["putImageData", "fillText"])(
+  "cancelling after the first %s skips remaining work and frees the canvas",
+  async (stage) => {
+    const originalBitmap = globalThis.createImageBitmap;
+    const image = { width: 100, height: 80, close: jest.fn() };
+    globalThis.createImageBitmap = jest.fn(async () => image);
+    const controller = new AbortController();
+    let elapsed = 0;
+    const clock = jest
+      .spyOn(performance, "now")
+      .mockImplementation(() => elapsed);
+    const context = {
+      canvas: image,
+      drawImage: jest.fn(),
+      getImageData: (x, y, width, height) => ({
+        width,
+        height,
+        data: new Uint8ClampedArray(width * height * 4).fill(255),
+      }),
+      putImageData: jest.fn(),
+      measureText: () => ({ width: 10 }),
+      fillText: jest.fn(),
+    };
+    // 模拟一次耗时绘制，取消消息需等主线程让出后才能执行。
+    context[stage].mockImplementationOnce(() => {
+      elapsed = 50;
+      setTimeout(() => controller.abort(), 0);
+    });
+    const getContext = jest
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(context);
+    const row = {
+      target: "text",
+      poly: [
+        [1, 1],
+        [90, 1],
+        [90, 30],
+        [1, 30],
+      ],
+    };
+    try {
+      const preview = await renderTranslatedCanvas(
+        new Blob(["image"]),
+        [row, row],
+        {
+          signal: controller.signal,
+        }
+      );
+      expect(preview).toBeNull();
+      expect(controller.signal.aborted).toBe(true);
+      expect(context[stage]).toHaveBeenCalledTimes(1);
+      expect(getContext.mock.instances[0].width).toBe(0);
+      expect(image.close).toHaveBeenCalledTimes(1);
+    } finally {
+      getContext.mockRestore();
+      clock.mockRestore();
+      globalThis.createImageBitmap = originalBitmap;
+    }
+  }
+);
+
 describe("layoutImageText", () => {
   // Monospace stand-in: every character is half the font size wide.
   const measure = (text, fontSize) => text.length * fontSize * 0.5;

@@ -171,6 +171,8 @@ export function layoutImageText(text, boxW, boxH, measure) {
  * 绘制完成后将画布所有权交给调用方，网页和截图预览无需编码再解码。
  */
 export async function renderTranslatedCanvas(imageBlob, rows, options = {}) {
+  const signal = options?.signal;
+  if (signal?.aborted) return null;
   if (!imageBlob || !rows || rows.length === 0) return null;
   const hasPoly = rows.some((r) => r.poly && r.poly.length >= 3);
   if (!hasPoly) return null;
@@ -198,6 +200,7 @@ export async function renderTranslatedCanvas(imageBlob, rows, options = {}) {
       });
     }
 
+    if (signal?.aborted) return null;
     const width = img.naturalWidth || img.width;
     const height = img.naturalHeight || img.height;
     if (!width || !height) return null;
@@ -215,15 +218,18 @@ export async function renderTranslatedCanvas(imageBlob, rows, options = {}) {
     const preservePolygons = options.preservePolygons || [];
 
     const labels = [];
+    // 背景修补和文字排版都可能耗时。分批交还主线程，让取消、换图和
+    // 重新框选及时中止剩余工作，由 finally 统一释放尚未交付的画布。
     let lastYield = performance.now();
+    const yieldToPage = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      lastYield = performance.now();
+    };
     for (const row of rows) {
       const text = String(row.target ?? "").trim();
       if (!text || !row.poly || row.poly.length < 3) continue;
-      // 密集文字图片分批交还主线程，避免修补期间阻塞页面交互。
-      if (performance.now() - lastYield > 20) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        lastYield = performance.now();
-      }
+      if (performance.now() - lastYield > 20) await yieldToPage();
+      if (signal?.aborted) return null;
 
       const xs = row.poly.map((p) => p[0]);
       const ys = row.poly.map((p) => p[1]);
@@ -264,6 +270,8 @@ export async function renderTranslatedCanvas(imageBlob, rows, options = {}) {
       outline,
       text,
     } of labels) {
+      if (performance.now() - lastYield > 20) await yieldToPage();
+      if (signal?.aborted) return null;
       const textColor = brightness > 128 ? "#111827" : "#F9FAFB";
       const drawLine = (line, x, y, size) => {
         if (outline) {
@@ -344,8 +352,11 @@ export async function synthesizeTranslatedImage(imageBlob, rows, options) {
   const canvas = await renderTranslatedCanvas(imageBlob, rows, options);
   if (!canvas) return null;
   try {
-    if (!canvas.toBlob) return null;
-    return await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (options?.signal?.aborted || !canvas.toBlob) return null;
+    const blob = await new Promise((resolve) =>
+      canvas.toBlob(resolve, "image/png")
+    );
+    return options?.signal?.aborted ? null : blob;
   } catch (e) {
     logger.child("file-translate").error("synthesizeTranslatedImage error:", e);
     return null;
