@@ -9,6 +9,7 @@ import { PROMPT_MODE_FOLLOW_API } from "../../config";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let mockImport;
+let mockDownloads = {};
 
 jest.mock("../../hooks/I18n", () => ({
   useI18n: () => (key, fallback) => fallback || key,
@@ -55,7 +56,8 @@ jest.mock("../Selection/Zdic", () => () => null);
 
 jest.mock("./DownloadButton", () => {
   const React = require("react");
-  return function MockDownloadButton({ text }) {
+  return function MockDownloadButton({ text, handleData }) {
+    mockDownloads[text] = handleData;
     return React.createElement("button", { type: "button" }, text);
   };
 });
@@ -287,6 +289,121 @@ test("displays saved examples and supports importing phrases", async () => {
     );
   });
   expect(mergeWords).toHaveBeenCalledWith(["give up", "look up", "take off"]);
+
+  act(() => root.unmount());
+  container.remove();
+});
+
+test("round-trips multilingual favorited words and phrases through CSV export and re-import", async () => {
+  mockDownloads = {};
+  const mergeWords = jest.fn().mockResolvedValue(undefined);
+  const favEntries = [
+    [
+      "give up",
+      {
+        phonetic: "ɡɪv ʌp",
+        definition: 'v. "abandon",\nstop trying',
+        examples: [
+          {
+            eng: "Never give up, keep going.",
+            chs: "永不放弃，继续前进。",
+          },
+        ],
+        source: {
+          sentence: "Never give up, keep going.",
+          url: "https://www.youtube.com/watch?v=abc&t=15s",
+        },
+        timestamp: 15000,
+      },
+    ],
+    [
+      "buenos días",
+      {
+        definition: "interj. 早上好",
+        examples: [{ eng: "¡Buenos días a todos!", chs: "大家早上好！" }],
+        source: {
+          sentence: "¡Buenos días a todos!",
+          url: "https://www.youtube.com/watch?v=es1&t=5s",
+        },
+      },
+    ],
+    [
+      "s'il vous plaît",
+      {
+        definition: "phr. 请",
+        examples: [{ eng: "Un café, s'il vous plaît.", chs: "请来一杯咖啡。" }],
+      },
+    ],
+    [
+      "добрый день",
+      {
+        definition: "phr. 你好",
+        examples: [{ eng: "Добрый день, друзья.", chs: "朋友们好。" }],
+      },
+    ],
+    [
+      "café",
+      {
+        definition: "n. 咖啡",
+        examples: [{ eng: "Un café, s'il vous plaît.", chs: "请来一杯咖啡。" }],
+      },
+    ],
+    [
+      "مَرْحَبًا بِكُمْ",
+      {
+        definition: "phr. 欢迎光临",
+      },
+    ],
+  ];
+
+  useFavWords.mockReturnValue({
+    favList: favEntries,
+    wordList: favEntries.map(([word]) => word),
+    mergeWords,
+    clearWords: jest.fn(),
+  });
+  useSetting.mockReturnValue({
+    setting: {
+      transApis: [],
+      prompts: [],
+      subtitleSetting: {},
+      tranboxSetting: { enDict: "Bing", enSug: "-", aiDictApiSlug: "-" },
+    },
+  });
+
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => root.render(<FavWords />));
+
+  const exportedCsv = await mockDownloads["export (CSV)"]();
+  expect(exportedCsv.startsWith("\uFEFF")).toBe(true);
+  expect(exportedCsv).toContain("Word,Phonetic,Definition,");
+  expect(exportedCsv).toContain('"buenos días"');
+  expect(exportedCsv).toContain('"добрый день"');
+
+  await act(async () => {
+    await mockImport(exportedCsv);
+  });
+
+  // 完整保留全部多语种单词与短语，不误导入 CSV 表头 "Word" 或多行释义折行文本
+  expect(mergeWords).toHaveBeenCalledWith([
+    "give up",
+    "buenos días",
+    "s'il vous plaît",
+    "добрый день",
+    "café",
+    "مَرْحَبًا بِكُمْ",
+  ]);
+
+  // 混入非法行时应过滤无效条目；单列纯文本中的 "Word" 仍允许导入
+  mergeWords.mockClear();
+  await act(async () => {
+    await mockImport(
+      'Word\r\n"buenos di\u0301as",def\r\n你好 世界\r\ninvalid123\r\none two three four five six seven eight nine\r\n'
+    );
+  });
+  expect(mergeWords).toHaveBeenCalledWith(["Word", "buenos di\u0301as"]);
 
   act(() => root.unmount());
   container.remove();

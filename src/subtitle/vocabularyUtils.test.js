@@ -1,6 +1,7 @@
 import {
   extractSubtitlePhrase,
   isValidSubtitlePhrase,
+  isValidSubtitleWordOrPhrase,
 } from "./vocabularyUtils";
 
 describe("subtitle phrase extraction", () => {
@@ -32,5 +33,51 @@ describe("subtitle phrase extraction", () => {
     );
     expect(isValidSubtitlePhrase(null)).toBe(false);
     expect(isValidSubtitlePhrase(123)).toBe(false);
+  });
+});
+
+describe("isValidSubtitleWordOrPhrase", () => {
+  test("accepts 1-to-8-word ASCII and multilingual non-CJK entries including NFC/NFD diacritics", () => {
+    expect(isValidSubtitleWordOrPhrase("apple")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("well-known")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("don't")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("café")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("cafe\u0301")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("привет")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("مَرْحَبًا")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("give up")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("buenos días")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("buenos di\u0301as")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("s'il vous plaît")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("über alles")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("добрый день")).toBe(true);
+    expect(isValidSubtitleWordOrPhrase("مَرْحَبًا بِكُمْ")).toBe(true);
+    expect(
+      isValidSubtitleWordOrPhrase("one two three four five six seven eight")
+    ).toBe(true);
+  });
+
+  test("rejects CJK, digits, punctuation noise, empty strings, over-8-word sentences, and overlong entries", () => {
+    expect(isValidSubtitleWordOrPhrase("")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("   ")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("你好")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("你好 世界")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("生词本导出文件")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("こんにちは")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("안녕")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("invalid123")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("chapter 12")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("yes, no")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("hello!")).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("-")).toBe(false);
+    expect(
+      isValidSubtitleWordOrPhrase(
+        "one two three four five six seven eight nine"
+      )
+    ).toBe(false);
+    expect(isValidSubtitleWordOrPhrase("a".repeat(101))).toBe(false);
+    expect(isValidSubtitleWordOrPhrase(null)).toBe(false);
+    expect(isValidSubtitleWordOrPhrase(undefined)).toBe(false);
+    expect(isValidSubtitleWordOrPhrase(123)).toBe(false);
   });
 });

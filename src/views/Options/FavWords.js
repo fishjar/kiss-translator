@@ -33,6 +33,7 @@ import {
   isValidWordOrPhrase,
   normalizePhrase,
 } from "../../libs/utils";
+import { isValidSubtitleWordOrPhrase } from "../../subtitle/vocabularyUtils";
 import { logger } from "../../libs/log";
 import { useConfirm } from "../../hooks/Confirm";
 import { useSetting } from "../../hooks/Setting";
@@ -53,6 +54,97 @@ function getSafeSourceUrl(value) {
   } catch {
     return "";
   }
+}
+
+/**
+ * 解析导入的 CSV / TXT 文本为二维字段记录数组：
+ * - 自动去除文件开头的 UTF-8 BOM（\uFEFF）并兼容 CRLF / LF；
+ * - 正确处理双引号包裹字段、转义引号（""）以及含换行符的带引号释义/例句列，避免跨行字段被拆成伪记录。
+ */
+function parseImportedCsvRecords(rawData) {
+  const text = String(rawData || "").replace(/^\uFEFF/, "");
+  const records = [];
+  let row = [];
+  let field = "";
+  let inQuotes = false;
+  let fieldHasContent = false;
+  let afterClosingQuote = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+          afterClosingQuote = true;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"' && !fieldHasContent && !afterClosingQuote) {
+      // 允许引号前有前导空格（如 '  "take   off"  '）
+      field = "";
+      inQuotes = true;
+      continue;
+    }
+
+    if (ch === ",") {
+      row.push(field);
+      field = "";
+      fieldHasContent = false;
+      afterClosingQuote = false;
+      continue;
+    }
+
+    if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(field);
+      records.push(row);
+      row = [];
+      field = "";
+      fieldHasContent = false;
+      afterClosingQuote = false;
+      continue;
+    }
+
+    if (afterClosingQuote && (ch === " " || ch === "\t")) {
+      continue;
+    }
+
+    if (!fieldHasContent && (ch === " " || ch === "\t")) {
+      field += ch;
+      continue;
+    }
+
+    fieldHasContent = true;
+    afterClosingQuote = false;
+    field += ch;
+  }
+
+  if (row.length > 0 || field.length > 0) {
+    row.push(field);
+    records.push(row);
+  }
+
+  return records;
+}
+
+// 识别本页 CSV 导出生成的表头行，防止再导入时把表头第一列 "Word" 误当成生词保存；
+// 单列纯文本中的 "Word"（列数 < 3）不受影响。
+function isExportedCsvHeader(columns) {
+  return (
+    columns.length >= 3 &&
+    columns[0].trim().toLowerCase() === "word" &&
+    columns[1].trim().toLowerCase() === "phonetic" &&
+    columns[2].trim().toLowerCase() === "definition"
+  );
 }
 
 /**
@@ -339,16 +431,14 @@ export default function FavWords() {
     }
   };
 
-  // Parse the first CSV column and wait for persistence before releasing the action.
-  // 先按 \r?\n 切分并在去引号前 trim，兼容 Windows CRLF 与 UTF-8 BOM 导致的引号残留。
+  // Parse the first CSV/TXT column and wait for persistence before releasing the action.
+  // 使用多语种词元校验规则与字幕收藏保持一致，并跳过导出 CSV 的表头行。
   const handleImport = (data) =>
     persistWords(async () => {
-      const newWords = data
-        .split(/\r?\n/)
-        .map((line) =>
-          normalizePhrase(line.split(",")[0].trim().replace(/^"|"$/g, ""))
-        )
-        .filter(isValidWordOrPhrase);
+      const newWords = parseImportedCsvRecords(data)
+        .filter((columns) => !isExportedCsvHeader(columns))
+        .map((columns) => normalizePhrase(columns[0]))
+        .filter(isValidSubtitleWordOrPhrase);
       await mergeWords(newWords);
     });
 

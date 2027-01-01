@@ -87,6 +87,16 @@ export function isValidSubtitlePhrase(str) {
   return tokens.every((token) => SUBTITLE_PHRASE_TOKEN_RE.test(token));
 }
 
+// 校验非 CJK 多语种单词或短语（1~8 个词元、长度不超过 100），供生词本 CSV/TXT 导入与字幕收藏复用同一规则
+export function isValidSubtitleWordOrPhrase(str) {
+  if (typeof str !== "string") return false;
+  const normalized = normalizePhrase(str);
+  if (!normalized || normalized.length > 100) return false;
+  const tokens = normalized.split(" ");
+  if (tokens.length < 1 || tokens.length > 8) return false;
+  return tokens.every((token) => SUBTITLE_PHRASE_TOKEN_RE.test(token));
+}
+
 export function extractSubtitlePhrase(rawText) {
   const cleaned = normalizePhrase(rawText)
     .replace(SUBTITLE_PHRASE_EDGE_PUNCT_RE, "")
