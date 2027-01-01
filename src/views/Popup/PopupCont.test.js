@@ -2086,38 +2086,25 @@ describe("PopupCont capability parity", () => {
     }
   );
 
-  test("recognizes a stored site rule for the initially selected site without treating broader legacy rules as saved", async () => {
-    getRulesWithDefault.mockResolvedValueOnce([
-      { pattern: "*" },
-      { pattern: "://example.com/", apiSlug: "google" },
-    ]);
-    const savedView = renderPopupCont();
-    try {
-      await flushEffects();
-      const action = savedView.container.querySelector(".kt-popup-save-button");
-      expect(action.getAttribute("data-dirty-count")).toBe("0");
-      expect(action.textContent).toContain("popup_saved");
-      expect(saveRule).not.toHaveBeenCalled();
-    } finally {
-      savedView.cleanup();
+  test.each(["example.com", "://example.com/"])(
+    "recognizes a stored rule for the initially selected site: %s",
+    async (pattern) => {
+      getRulesWithDefault.mockResolvedValue([
+        { pattern: "*" },
+        { pattern, apiSlug: "google" },
+      ]);
+      const view = renderPopupCont();
+      try {
+        await flushEffects();
+        const action = view.container.querySelector(".kt-popup-save-button");
+        expect(action.getAttribute("data-dirty-count")).toBe("0");
+        expect(action.textContent).toContain("popup_saved");
+        expect(saveRule).not.toHaveBeenCalled();
+      } finally {
+        view.cleanup();
+      }
     }
-
-    getRulesWithDefault.mockResolvedValueOnce([
-      { pattern: "*" },
-      { pattern: "example.com", apiSlug: "google" },
-    ]);
-    const legacyView = renderPopupCont();
-    try {
-      await flushEffects();
-      const action = legacyView.container.querySelector(
-        ".kt-popup-save-button"
-      );
-      expect(action.textContent).toContain("popup_save_site");
-      expect(action.disabled).toBe(false);
-    } finally {
-      legacyView.cleanup();
-    }
-  });
+  );
 
   test("only persists popup-managed fields when saving a site rule", async () => {
     const view = renderPopupCont({
