@@ -1,3 +1,5 @@
+import { matchFrontMatter } from "../libs/frontMatter";
+
 const READ_SIZE = 64 * 1024;
 const SECTION_SIZE = 24 * 1024;
 export const LARGE_TEXT_BYTES = 256 * 1024;
@@ -51,6 +53,21 @@ export async function* readTextSections(file, markdown, signal) {
     paragraphEnd = 0;
     return section;
   };
+  // Front matter is one raw section, whatever its size. It is looked for in the
+  // file head only, so later sections never need their own detection.
+  if (markdown) {
+    const bytes = new Uint8Array(
+      await file.slice(0, LARGE_TEXT_BYTES).arrayBuffer()
+    );
+    const head = new TextDecoder().decode(bytes);
+    const meta = matchFrontMatter(head);
+    if (meta) {
+      const text = meta.raw + head.slice(meta.raw.length).match(/^(\r?\n)?/)[0];
+      const bom = bytes[0] === 0xef && bytes[1] === 0xbb ? 3 : 0;
+      yield { text, raw: true };
+      file = file.slice(bom + new TextEncoder().encode(text).length);
+    }
+  }
   for await (const { value, endOfLine } of lines(file, signal)) {
     const text = value.replace(/[\r\n]+$/, "");
     const boundary = !fragmentedLine;

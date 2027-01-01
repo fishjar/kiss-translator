@@ -630,3 +630,27 @@ test("chunked Markdown tables keep a rendering header and lossless source order"
   expect(sections[1].tableHead).toBe(header);
   expect(sections.map(({ text }) => text).join("")).toBe(markdown);
 });
+
+test.each(["\n", "\r\n"])(
+  "keeps front matter longer than a section whole (%j line ends)",
+  async (eol) => {
+    const meta = [
+      "---",
+      ..."x"
+        .repeat(5000)
+        .split("x")
+        .map(() => "k: 值 value"),
+      "---",
+      "",
+    ].join(eol);
+    const source = "\uFEFF" + meta + eol + "Body" + eol;
+    const sections = [];
+    for await (const section of readTextSections(new Blob([source]), true))
+      sections.push(section);
+    expect(meta.length).toBeGreaterThan(24 * 1024);
+    expect(sections[0]).toEqual({ text: meta, raw: true });
+    expect(sections.map((section) => section.text).join("")).toBe(
+      meta + eol + "Body" + eol
+    );
+  }
+);
