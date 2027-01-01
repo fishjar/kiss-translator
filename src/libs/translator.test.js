@@ -7435,6 +7435,73 @@ describe("Translator rule styles", () => {
     expect(target.contains(wrapper)).toBe(true);
   });
 
+  test.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])(
+    "resolves the first nested hover once (preInit=%s, shortcut=%s)",
+    async (preInit, shortcut) => {
+      document.body.innerHTML =
+        '<main id="root"><p>Hello <em>nested</em> hover</p></main>';
+      const translator = createTranslator(
+        { transOpen: "false" },
+        {
+          preInit,
+          mouseHoverSetting: {
+            useMouseHover: true,
+            mouseHoverKey: shortcut ? ["ControlLeft"] : [],
+            displayMode: "bubble",
+          },
+        }
+      );
+
+      await hoverNode(document.querySelector("em"));
+      if (shortcut) {
+        await flushAsync();
+        expect(apiTranslate).not.toHaveBeenCalled();
+        for (const type of ["keydown", "keyup"]) {
+          window.dispatchEvent(
+            new KeyboardEvent(type, { code: "ControlLeft", bubbles: true })
+          );
+        }
+      }
+      await flushAsync();
+
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate).toHaveBeenCalledWith(
+        expect.objectContaining({ text: expect.stringContaining("Hello") })
+      );
+      expect(translator.rule.transOpen).toBe("false");
+    }
+  );
+
+  test.each(["stop", "toggle"])(
+    "cancels a pending hover on %s",
+    async (action) => {
+      document.body.innerHTML = '<main id="root"><p>Pending hover</p></main>';
+      const translator = createTranslator(
+        { transOpen: "false" },
+        {
+          preInit: false,
+          mouseHoverSetting: { useMouseHover: true, displayMode: "bubble" },
+        }
+      );
+      document
+        .querySelector("p")
+        .dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+      if (action === "stop") {
+        translator.stop();
+      } else {
+        translator.toggleMouseHover();
+        translator.toggleMouseHover();
+      }
+      await flushAsync();
+      expect(apiTranslate).not.toHaveBeenCalled();
+    }
+  );
+
   test("shows mouse hover bubble without inserting translation wrappers", async () => {
     document.body.innerHTML =
       '<main id="root"><p id="target">Hello hover</p></main>';

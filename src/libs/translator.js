@@ -1673,9 +1673,18 @@ export class Translator {
     }
   }
 
+  #findObservedHoverTarget(node) {
+    while (node && node !== document.body) {
+      if (this.#observedNodes.has(node)) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
   // 节流的鼠标悬停事件
   #createDebounceMouseMover() {
     return debounce((targetNode) => {
+      if (!targetNode.isConnected) return;
       const startNode = targetNode;
       const favoriteWord = startNode.closest?.(
         `.${Translator.KISS_CLASS.highlight}`
@@ -1730,19 +1739,12 @@ export class Translator {
         this.#hideHoverBubble();
       }
 
-      let foundNode = null;
-      while (targetNode && targetNode !== document.body) {
-        if (this.#observedNodes.has(targetNode)) {
-          foundNode = targetNode;
-          break;
-        }
-        targetNode = targetNode.parentElement;
-      }
-      this.#hoveredNode = foundNode || startNode;
-
+      // A cold scan populates the target index. Shortcut users still wait for the key.
       if (!hasMouseHoverTrigger && !this.#isInitialized) {
         this.#init();
       }
+      const foundNode = this.#findObservedHoverTarget(startNode);
+      this.#hoveredNode = foundNode || startNode;
       if (!hasMouseHoverTrigger && foundNode) {
         this.#toggleTargetNode(foundNode);
       } else if (!foundNode && this.#isMouseHoverBubbleMode()) {
@@ -1782,9 +1784,9 @@ export class Translator {
       this.#showOriginalHoverBubble(targetNode);
       return;
     }
-    if (!targetNode || !this.#observedNodes.has(targetNode)) return;
-
-    this.#toggleTargetNode(targetNode);
+    if (targetNode?.classList?.contains(Translator.KISS_CLASS.warpper)) return;
+    targetNode = this.#findObservedHoverTarget(targetNode);
+    if (targetNode) this.#toggleTargetNode(targetNode);
   }
 
   // 触发段落翻译
@@ -6589,6 +6591,7 @@ overflow-wrap: anywhere !important;`;
   #disableMouseHover() {
     if (!this.#mouseHoverEnabled) return;
     this.#mouseHoverEnabled = false;
+    this.#dmm.cancel();
     this.#setting.mouseHoverSetting.useMouseHover = false;
     this.#hoveredNode = null;
     this.#hideHoverBubble();
