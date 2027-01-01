@@ -6389,6 +6389,133 @@ describe("Translator rule styles", () => {
     }
   );
 
+  describe("idle page initialization", () => {
+    let roots;
+    let targets;
+
+    beforeEach(() => {
+      document.body.innerHTML = '<main id="root"><p>Before edits</p></main>';
+      roots = jest.spyOn(MutationObserver.prototype, "observe");
+      targets = jest.spyOn(IntersectionObserver.prototype, "observe");
+    });
+
+    afterEach(() => {
+      roots.mockRestore();
+      targets.mockRestore();
+    });
+
+    test("defers indexing until enable and translates the current DOM once", async () => {
+      const translator = createTranslator(
+        { transOpen: "false" },
+        { preInit: true }
+      );
+      document.querySelector("p").textContent = "Updated paragraph";
+      await flushMutations();
+      expect(roots).not.toHaveBeenCalled();
+      expect(targets).not.toHaveBeenCalled();
+      translator.enable();
+      translator.enable();
+      await flushMutations();
+      expect(roots).toHaveBeenCalledTimes(1);
+      expect(targets).toHaveBeenCalledTimes(1);
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "Updated paragraph" })
+      );
+    });
+
+    test.each([
+      { highlightWords: OPT_HIGHLIGHT_WORDS_BEFORETRANS },
+      { highlightWords: OPT_HIGHLIGHT_WORDS_BOTH },
+      { injectCss: "p { color: blue; }" },
+      { isPlainText: true },
+      { hasShadowroot: "true" },
+      { scanAll: "true" },
+    ])("keeps early initialization for %j", (rule) => {
+      createTranslator({ transOpen: "false", ...rule }, { preInit: true });
+      expect(roots).toHaveBeenCalledWith(
+        document.getElementById("root"),
+        expect.objectContaining({ subtree: true })
+      );
+      expect(apiTranslate).not.toHaveBeenCalled();
+    });
+
+    test("builds the first viewport observer with the latest API margin", () => {
+      const margins = [];
+      const Original = global.IntersectionObserver;
+      global.IntersectionObserver = class extends Original {
+        constructor(callback, options) {
+          super(callback);
+          margins.push(options.rootMargin);
+        }
+      };
+      const api = createApiSetting(DEFAULT_API_SETTING.apiSlug);
+      try {
+        const translator = createTranslator(
+          { transOpen: "false" },
+          { preInit: true, transApis: [{ ...api, rootMargin: 2000 }] }
+        );
+        translator.updateApiSettings([{ ...api, rootMargin: 0 }]);
+        translator.enable();
+        expect(margins).toEqual(["0px 0px 0px 0px"]);
+      } finally {
+        global.IntersectionObserver = Original;
+      }
+    });
+
+    test("ignores late viewport notifications while editing rules", () => {
+      const translator = createTranslator();
+      const observer = targets.mock.instances[0];
+      const target = document.querySelector("p");
+      translator.beginRuleEditing();
+      observer.callback([{ target, isIntersecting: true }]);
+      expect(() =>
+        translator.updateRule({ textStyle: "underline" })
+      ).not.toThrow();
+    });
+
+    test.each([true, false])(
+      "respects preInit=%s on a large document",
+      (preInit) => {
+        const aside = document.createElement("aside");
+        aside.innerHTML = "<span></span>".repeat(3500);
+        document.body.append(aside);
+        createTranslator({ transOpen: "false" }, { preInit });
+        expect(roots).toHaveBeenCalledTimes(preInit ? 1 : 0);
+      }
+    );
+
+    test("starts observing when hover is enabled on an idle page", async () => {
+      const translator = createTranslator(
+        { transOpen: "false" },
+        {
+          preInit: true,
+          mouseHoverSetting: { displayMode: "bubble" },
+        }
+      );
+      expect(roots).not.toHaveBeenCalled();
+      translator.toggleMouseHover();
+      await hoverNode(document.querySelector("p"));
+      await flushAsync();
+      expect(roots).toHaveBeenCalledTimes(1);
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+    });
+
+    test("starts highlighting when an idle rule begins to require it", () => {
+      const translator = createTranslator(
+        { transOpen: "false" },
+        { preInit: true },
+        ["before"]
+      );
+      expect(roots).not.toHaveBeenCalled();
+      translator.updateRule({ highlightWords: OPT_HIGHLIGHT_WORDS_BOTH });
+      expect(roots).toHaveBeenCalledTimes(1);
+      expect(
+        document.querySelector(".kiss-translator-highlight").textContent
+      ).toBe("Before");
+    });
+  });
+
   describe("favorite highlights on dynamic pages", () => {
     const highlight = `.${Translator.KISS_CLASS.highlight}`;
     const changeFavorite = (word, isFavorite) => {

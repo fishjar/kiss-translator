@@ -115,6 +115,10 @@ const MOUSE_HOLD_MOVING_FLOOR = 3;
 // 同时设置兜底超时，避免慢图片或第三方资源阻塞翻译启动。
 const HYDRATION_WAIT_CAP_MS = 1500;
 
+// Keep pre-scanning large documents where a cold scan can stall the first
+// translation. Read a single bounded item instead of counting the whole DOM.
+const MAX_DEFERRED_SCAN_ELEMENTS = 3000;
+
 // 同一事件循环内单 wrapper 允许自动重挂 normalize() 清理文本的次数上限，
 // 防止宿主 MutationObserver 在每次 childList 变更后反复调用 normalize() 形成死循环。
 const MAX_NORMALIZE_RECOVERIES_PER_TICK = 4;
@@ -364,6 +368,7 @@ export class Translator {
   #setting; // 设置选项
   #rule; // 规则
   #isInitialized = false; // 初始化状态
+  #scanDeferred = false;
   #editorPaused = false;
   #isJsInjected = false; // 注入用户JS
   #isShadowRootJsInjected = false; //
@@ -1079,8 +1084,6 @@ export class Translator {
     this.#boundMouseMoveHandler = this.#handleMouseMove.bind(this);
     this.#boundKeyDownHandler = this.#handleKeyDown.bind(this);
 
-    this.#io = this.#createIntersectionObserver();
-    this.#mo = this.#createMutationObserver();
     this.#dmm = this.#createDebounceMouseMover();
 
     this.#windowMessageHandler = this.#handleWindowMessage.bind(this);
@@ -1183,14 +1186,48 @@ export class Translator {
     if (this.#editorPaused) return;
     if (this.#rule.transOpen === "true") {
       this.enable();
-    } else if (this.#setting.preInit) {
-      this.#init();
+    } else if (this.#setting.preInit && !this.#isInitialized) {
+      if (
+        this.#needsIdleScan() ||
+        document.body
+          ?.getElementsByTagName("*")
+          .item(MAX_DEFERRED_SCAN_ELEMENTS)
+      ) {
+        this.#init();
+      } else {
+        this.#ensureTextStyles();
+        this.#scanDeferred = true;
+      }
     }
   };
 
+  // These features depend on the page index or on side effects of initialization
+  // even when full-page translation is off.
+  #needsIdleScan() {
+    return (
+      this.#mouseHoverEnabled ||
+      this.#rule.highlightWords === OPT_HIGHLIGHT_WORDS_BEFORETRANS ||
+      this.#rule.highlightWords === OPT_HIGHLIGHT_WORDS_BOTH ||
+      this.#rule.isPlainText ||
+      this.#rule.injectCss ||
+      this.#rule.scanAll === "true" ||
+      this.#rule.hasShadowroot === "true"
+    );
+  }
+
+  #startDeferredScanIfNeeded() {
+    if (!this.#scanDeferred || !this.#needsIdleScan()) return false;
+    this.#init();
+    return true;
+  }
+
   // 初始化
   #init() {
+    this.#scanDeferred = false;
     this.#isInitialized = true;
+    // The API viewport margin may have changed while the page was idle.
+    this.#io = this.#createIntersectionObserver();
+    this.#mo = this.#createMutationObserver();
     this.#ensureTextStyles();
     // 重新初始化意味着规则/DOM 都可能变化，按住翻译的区域单元缓存全部失效
     this.#holdUnitsCache = new WeakMap();
@@ -1398,12 +1435,15 @@ export class Translator {
 
     const pending = new Set();
     const flush = debounce(() => {
+      if (this.#io !== observer) return;
       pending.forEach((node) => this.#syncViewportNode(node));
       pending.clear();
     }, transInterval);
 
-    return new IntersectionObserver(
+    const observer = new IntersectionObserver(
       (entries) => {
+        // Disconnecting cannot retract a notification already queued by the browser.
+        if (this.#io !== observer) return;
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
             this.#viewNodes.add(entry.target);
@@ -1416,6 +1456,7 @@ export class Translator {
       },
       { threshold: 0.01, rootMargin: `${rootMargin}px 0px ${rootMargin}px 0px` }
     );
+    return observer;
   }
 
   // 监控页面动态变化
@@ -6518,8 +6559,11 @@ overflow-wrap: anywhere !important;`;
     this.#holdGeneration += 1;
     this.#removeShadowRootListener();
 
-    this.#io.disconnect();
-    this.#mo.disconnect();
+    this.#debouncedFindShadowRoot.cancel();
+    this.#io?.disconnect();
+    this.#mo?.disconnect();
+    this.#io = null;
+    this.#mo = null;
     this.#restorePendingPlainTextPreSources();
     this.#viewNodes.clear();
     this.#rootNodes.forEach((root) => {
@@ -6538,7 +6582,6 @@ overflow-wrap: anywhere !important;`;
     this.#plainTextPreprocessingNodes = new Map();
     this.#ignoredMutationTargets = new WeakSet();
     this.#normalizeRecoveryCounts = new WeakMap();
-    this.#io = this.#createIntersectionObserver();
   }
 
   // 开启鼠标悬停翻译
@@ -6763,6 +6806,7 @@ overflow-wrap: anywhere !important;`;
     this.#mouseHoverEnabled
       ? this.#disableMouseHover()
       : this.#enableMouseHover();
+    this.#startDeferredScanIfNeeded();
   }
 
   // 统一加载当前规则与接口引用的术语表；enable() 与区域框选翻译共用该逻辑。
@@ -7219,6 +7263,7 @@ overflow-wrap: anywhere !important;`;
     // 编辑暂停会复用本实例；保留样式，避免恢复时重复执行初始化 JS。
     if (!preserveInjector) this.#removeInjector();
     this.#isInitialized = false;
+    this.#scanDeferred = false;
   }
 
   // 更新规则
@@ -7331,6 +7376,11 @@ overflow-wrap: anywhere !important;`;
       this.#terminologyLoading = null;
       if (this.#enabled && !hasSelectedTables) this.rescan();
       else this.enable();
+      return;
+    }
+
+    if (this.#startDeferredScanIfNeeded()) {
+      this.#syncTransOnlyRevert();
       return;
     }
 
