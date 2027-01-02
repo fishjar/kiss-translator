@@ -2991,6 +2991,9 @@ export class Translator {
         if (containers.size) {
           // 清理译文可能改变相邻节点的样式，重扫需要重新读取布局。
           const targetOptions = this.#targetOptions();
+          // Overlapping scans can reach the same visible unit before the next
+          // intersection callback. Share only its observer reset for this batch.
+          if (containers.size > 1) targetOptions.reobserved = new Set();
           containers.forEach((container) =>
             this.#scanNode(container, targetOptions)
           );
@@ -3154,6 +3157,9 @@ export class Translator {
 
     // 已监控，但未处理状态，且在可视范围
     if (!this.#processedNodes.has(node) && this.#viewNodes.has(node)) {
+      const reobserved = targetOptions?.reobserved;
+      if (reobserved?.has(node)) return;
+      reobserved?.add(node);
       this.#reIO(node);
     }
   }
