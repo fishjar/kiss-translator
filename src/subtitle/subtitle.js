@@ -1,6 +1,5 @@
 import { terminologyWarningHandler } from "../libs/terminologyWarning";
 import { loadTerminologySnapshot } from "../libs/terminologyStorage";
-import { YouTubeInitializer } from "./YouTubeCaptionProvider.js";
 import { isMatch } from "../libs/utils.js";
 import { availableApiForScene } from "../config/serviceSelection.js";
 import { DEFAULT_SUBTITLE_SETTING } from "../config/setting.js";
@@ -10,12 +9,18 @@ import { injectJs, INJECTOR } from "../injectors/index.js";
 import { saveEdit } from "../libs/storage.js";
 import { setIconStyleSnapshot } from "../styles/iconStyleStore.js";
 
+// Keep the player in the existing bundle but evaluate it only for matched pages.
+function startYouTube(options) {
+  const { YouTubeInitializer } = require("./YouTubeCaptionProvider.js");
+  return YouTubeInitializer(options);
+}
+
 // 各视频平台对应的字幕初始化拦截器配置
 // YouTube 桌面版与手机版（m.youtube.com）共用同一 provider：字幕数据层
 // （timedtext 拦截/抓取）一致，播放器 DOM 差异在 provider/UI 层适配。
 export const providers = [
-  { pattern: "https://www.youtube.com", start: YouTubeInitializer },
-  { pattern: "https://m.youtube.com", start: YouTubeInitializer },
+  { pattern: "https://www.youtube.com", start: startYouTube },
+  { pattern: "https://m.youtube.com", start: startYouTube },
 ];
 
 /** Persist only the subtitle position against the latest stored settings. */
