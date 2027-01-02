@@ -219,7 +219,7 @@ describe("Draggable FAB edge locking", () => {
     ["top", 250, -20, { x: 250, y: 0 }, { x: 500, y: 0 }],
     ["bottom", 250, 380, { x: 250, y: 360 }, { x: 500, y: 760 }],
   ])(
-    "keeps the %s edge fully visible and persisted when half-hide is disabled",
+    "keeps the %s edge fully visible without saving it when half-hide is disabled",
     (edge, left, top, initial, resized) => {
       const fab = renderFab({ edge, left, top, halfHide: false });
       act(() => jest.runOnlyPendingTimers());
@@ -227,8 +227,6 @@ describe("Draggable FAB edge locking", () => {
       expect(draggable.style.transform).toBe(
         `translate(${initial.x}px, ${initial.y}px)`
       );
-      expect(putFab).toHaveBeenLastCalledWith({ ...initial, edge });
-      putFab.mockClear();
 
       setViewport(1200, 800);
       act(() => window.dispatchEvent(new Event("resize")));
@@ -241,11 +239,7 @@ describe("Draggable FAB edge locking", () => {
       expect(draggable.style.transform).toBe(
         `translate(${resized.x}px, ${resized.y}px)`
       );
-      if (edge === "left" || edge === "top") {
-        expect(putFab).not.toHaveBeenCalled();
-      } else {
-        expect(putFab).toHaveBeenLastCalledWith({ ...resized, edge });
-      }
+      expect(putFab).not.toHaveBeenCalled();
     }
   );
 
@@ -437,7 +431,7 @@ describe("Draggable FAB edge locking", () => {
     act(() => jest.runOnlyPendingTimers());
     expect(draggable.style.transform).toBe("translate(580px, 200px)");
     expect(draggable.style.opacity).toBe("1");
-    expect(putFab).toHaveBeenLastCalledWith({ x: 580, y: 200, edge: "right" });
+    expect(putFab).not.toHaveBeenCalled();
   });
 
   test("keeps the transform transition disabled on mount until the first position is applied", () => {
@@ -586,6 +580,8 @@ describe("Draggable FAB edge locking", () => {
     });
     expect(onMove).toHaveBeenCalledTimes(1);
     expect(draggable.style.transform).toBe("translate(580px, 200px)");
+    act(() => jest.runOnlyPendingTimers());
+    expect(putFab).toHaveBeenCalledTimes(1);
   });
 
   test("deactivation preserves focus outside the snapped control", () => {
@@ -693,7 +689,13 @@ describe("Draggable FAB edge locking", () => {
       });
 
       expect(draggable.style.transform).toBe(`translate(${x}px, ${y}px)`);
-      expect(putFab).toHaveBeenLastCalledWith({ x, y, edge: "top" });
+      expect(putFab).toHaveBeenLastCalledWith({
+        x,
+        y,
+        edge: "top",
+        viewportWidth: 600,
+        viewportHeight: 400,
+      });
     }
   );
 
@@ -738,8 +740,15 @@ describe("Draggable FAB edge locking", () => {
 
     expect(draggable.style.transform).toBe("translate(0px, 200px)");
     expect(putFab).toHaveBeenCalledTimes(1);
-    expect(putFab).toHaveBeenLastCalledWith({ x: 0, y: 200, edge: "left" });
+    expect(putFab).toHaveBeenLastCalledWith({
+      x: 0,
+      y: 200,
+      edge: "left",
+      viewportWidth: 600,
+      viewportHeight: 400,
+    });
 
+    act(() => window.dispatchEvent(new Event("blur")));
     setViewport(1200, 800);
     rerenderFab(fab, { windowSize: { w: 1200, h: 800 } });
     act(() => jest.runOnlyPendingTimers());
@@ -748,12 +757,43 @@ describe("Draggable FAB edge locking", () => {
     expect(putFab).toHaveBeenCalledTimes(1);
   });
 
-  test("infers and persists an edge for legacy FAB positions", () => {
+  test("does not save the position fitted to a smaller window", () => {
+    const fab = renderFab({ top: 300, windowSize: { w: 300, h: 200 } });
+    act(() => jest.runOnlyPendingTimers());
+    expect(draggable.style.transform).toBe("translate(280px, 160px)");
+
+    rerenderFab(fab, { windowSize: { w: 200, h: 100 } });
+    act(() => jest.runOnlyPendingTimers());
+
+    expect(putFab).not.toHaveBeenCalled();
+  });
+
+  test("restores the position when a small window grows", () => {
+    const fab = renderFab({ windowSize: { w: 600, h: 400 } });
+    rerenderFab(fab, { windowSize: { w: 60, h: 40 } });
+    rerenderFab(fab, { windowSize: { w: 600, h: 400 } });
+    act(() => jest.runOnlyPendingTimers());
+
+    expect(draggable.style.transform).toBe("translate(580px, 200px)");
+    expect(putFab).not.toHaveBeenCalled();
+  });
+
+  test("keeps the position while the viewport has no size", () => {
+    const fab = renderFab();
+    rerenderFab(fab, { windowSize: { w: 0, h: 0 } });
+    rerenderFab(fab, { windowSize: { w: 600, h: 400 } });
+    act(() => jest.runOnlyPendingTimers());
+
+    expect(draggable.style.transform).toBe("translate(580px, 200px)");
+    expect(putFab).not.toHaveBeenCalled();
+  });
+
+  test("infers an edge for legacy FAB positions without saving it", () => {
     renderFab({ edge: undefined });
     act(() => jest.runOnlyPendingTimers());
 
     expect(draggable.style.transform).toBe("translate(580px, 200px)");
-    expect(putFab).toHaveBeenLastCalledWith({ x: 580, y: 200, edge: "right" });
+    expect(putFab).not.toHaveBeenCalled();
   });
 
   // Cancellation must clear the drag because no later pointerup is guaranteed.
@@ -814,7 +854,6 @@ describe("Draggable FAB edge locking", () => {
 
   test("clamps a saved position from a wider viewport while keeping the cross-axis visible", () => {
     // The top edge remains half-hidden; the cross-axis fits the narrower viewport.
-    // The mocked storage verifies only the persisted payload.
     setViewport(800, 600);
     renderFab({
       left: 1400,
@@ -825,7 +864,7 @@ describe("Draggable FAB edge locking", () => {
     act(() => jest.runOnlyPendingTimers());
 
     expect(draggable.style.transform).toBe("translate(760px, -20px)");
-    expect(putFab).toHaveBeenLastCalledWith({ x: 760, y: -20, edge: "top" });
+    expect(putFab).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -861,7 +900,7 @@ describe("Draggable FAB edge locking", () => {
 
     expect(draggable.style.transform).toBe("translate(0px, -20px)");
     expect(draggable.style.transform).not.toMatch(/NaN|Infinity/);
-    expect(putFab).toHaveBeenLastCalledWith({ x: 0, y: -20, edge: "top" });
+    expect(putFab).not.toHaveBeenCalled();
   });
 
   test("non-finite coordinates fall back safely instead of producing illegal transforms", () => {
@@ -875,7 +914,7 @@ describe("Draggable FAB edge locking", () => {
 
     expect(draggable.style.transform).toBe("translate(-20px, 0px)");
     expect(draggable.style.transform).not.toMatch(/NaN|Infinity/);
-    expect(putFab).toHaveBeenLastCalledWith({ x: -20, y: 0, edge: "left" });
+    expect(putFab).not.toHaveBeenCalled();
   });
 
   test("default edge (undefined) follows top semantics when clamping the orthogonal axis", () => {
