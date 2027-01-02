@@ -28,7 +28,13 @@ import UploadButton from "./UploadButton";
 import Button from "@mui/material/Button";
 import Link from "@mui/material/Link";
 import Alert from "@mui/material/Alert";
-import { isSingleChineseChar, isValidWord } from "../../libs/utils";
+import {
+  isSingleChineseChar,
+  isValidWord,
+  isValidWordOrPhrase,
+  normalizePhrase,
+} from "../../libs/utils";
+import { isValidSubtitleWordOrPhrase } from "../../subtitle/vocabularyUtils";
 import { logger } from "../../libs/log";
 import { useConfirm } from "../../hooks/Confirm";
 import { useSetting } from "../../hooks/Setting";
@@ -52,6 +58,175 @@ function getSafeSourceUrl(value) {
 }
 
 /**
+ * 解析单行（逗号或制表符分隔）的列数组；若引号未闭合则保留前导引号，
+ * 让上层词元校验把它视为异常行丢弃而不吞并后续有效行。
+ */
+function parseSingleLineColumns(line) {
+  const columns = [];
+  let field = "";
+  let inQuotes = false;
+  let fieldHasContent = false;
+  let afterClosingQuote = false;
+  let quoteStartIndex = -1;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+          afterClosingQuote = true;
+          quoteStartIndex = -1;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"' && !fieldHasContent && !afterClosingQuote) {
+      field = "";
+      inQuotes = true;
+      quoteStartIndex = i;
+      continue;
+    }
+
+    if (ch === "," || ch === "\t") {
+      columns.push(field);
+      field = "";
+      fieldHasContent = false;
+      afterClosingQuote = false;
+      continue;
+    }
+
+    if (afterClosingQuote && ch === " ") {
+      continue;
+    }
+
+    if (!fieldHasContent && ch === " ") {
+      field += ch;
+      continue;
+    }
+
+    fieldHasContent = true;
+    afterClosingQuote = false;
+    field += ch;
+  }
+
+  if (inQuotes && quoteStartIndex !== -1) {
+    columns.push(line.slice(quoteStartIndex));
+  } else {
+    columns.push(field);
+  }
+  return columns;
+}
+
+/**
+ * 解析导入的 CSV / TSV / TXT 文本为二维字段记录数组：
+ * - 自动去除文件开头的 UTF-8 BOM（\uFEFF）并兼容 CRLF / LF；
+ * - 正确处理双引号包裹字段、转义引号（""）以及含换行符的带引号释义/例句列，避免跨行字段被拆成伪记录；
+ * - 制表符（\t）在引号外同样作为列分隔符，避免把 TSV 的词和释义拼成一个短语；
+ * - 若文件末尾仍有未闭合引号，则仅对异常起始行之后的尾部按行回退解析，避免吞并后续正常行。
+ */
+function parseImportedCsvRecords(rawData) {
+  const text = String(rawData || "").replace(/^\uFEFF/, "");
+  const records = [];
+  let row = [];
+  let field = "";
+  let inQuotes = false;
+  let fieldHasContent = false;
+  let afterClosingQuote = false;
+  let recordStartIndex = 0;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+          afterClosingQuote = true;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"' && !fieldHasContent && !afterClosingQuote) {
+      // 允许引号前有前导空格（如 '  "take   off"  '）
+      field = "";
+      inQuotes = true;
+      continue;
+    }
+
+    if (ch === "," || ch === "\t") {
+      row.push(field);
+      field = "";
+      fieldHasContent = false;
+      afterClosingQuote = false;
+      continue;
+    }
+
+    if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(field);
+      records.push(row);
+      row = [];
+      field = "";
+      fieldHasContent = false;
+      afterClosingQuote = false;
+      recordStartIndex = i + 1;
+      continue;
+    }
+
+    if (afterClosingQuote && ch === " ") {
+      continue;
+    }
+
+    if (!fieldHasContent && ch === " ") {
+      field += ch;
+      continue;
+    }
+
+    fieldHasContent = true;
+    afterClosingQuote = false;
+    field += ch;
+  }
+
+  if (inQuotes) {
+    // 行首引号到文件末尾仍未闭合：从该异常记录起点按行回退，保住后续词条
+    const tailLines = text.slice(recordStartIndex).split(/\r\n|\r|\n/);
+    for (const line of tailLines) {
+      if (line.length > 0) records.push(parseSingleLineColumns(line));
+    }
+  } else if (row.length > 0 || field.length > 0) {
+    row.push(field);
+    records.push(row);
+  }
+
+  return records;
+}
+
+// 识别本页 CSV 导出生成的表头行，防止再导入时把表头第一列 "Word" 误当成生词保存；
+// 单列纯文本中的 "Word"（列数 < 3）不受影响。
+function isExportedCsvHeader(columns) {
+  return (
+    columns.length >= 3 &&
+    columns[0].trim().toLowerCase() === "word" &&
+    columns[1].trim().toLowerCase() === "phonetic" &&
+    columns[2].trim().toLowerCase() === "definition"
+  );
+}
+
+/**
  * 单个生词的折叠手风琴面板组件
  *
  * @param {Object} props
@@ -64,6 +239,7 @@ function FavAccordion({
   createdAt,
   phonetic,
   definition,
+  examples,
   source,
   tranboxSetting,
   transApis,
@@ -81,10 +257,10 @@ function FavAccordion({
   const defaultDictionaryPanelId = `${dictionaryTabsId}-default-panel`;
   const aiDictionaryTabId = `${dictionaryTabsId}-ai-tab`;
   const aiDictionaryPanelId = `${dictionaryTabsId}-ai-panel`;
-  const isWord = useMemo(() => isValidWord(word), [word]);
+  const isWordOrPhrase = useMemo(() => isValidWordOrPhrase(word), [word]);
   const isChineseChar = useMemo(() => isSingleChineseChar(word), [word]);
   const defaultDictAvailable =
-    (isWord && OPT_DICT_MAP.has(enDict)) || isChineseChar;
+    (isWordOrPhrase && OPT_DICT_MAP.has(enDict)) || isChineseChar;
   const aiDictApiSetting = useMemo(
     () =>
       resolveAiDictApiSetting({
@@ -100,6 +276,16 @@ function FavAccordion({
   const partOfSpeech = definitionPreview.match(
     /^(?:adj|adv|art|aux|conj|det|interj|num|prep|pron|n|v)(?:\.|(?=\s|$))/i
   )?.[0];
+  const savedExamples = useMemo(
+    () =>
+      (Array.isArray(examples) ? examples : [])
+        .map((item) => ({
+          eng: typeof item?.eng === "string" ? item.eng.trim() : "",
+          chs: typeof item?.chs === "string" ? item.chs.trim() : "",
+        }))
+        .filter((item) => item.eng),
+    [examples]
+  );
   const sourceSentence =
     typeof source?.sentence === "string" ? source.sentence.trim() : "";
   const sourceUrl = typeof source?.url === "string" ? source.url.trim() : "";
@@ -174,6 +360,30 @@ function FavAccordion({
                 </Box>
               </Box>
             )}
+            {savedExamples.length > 0 && (
+              <Box className="kt-word-card__examples">
+                <Typography className="kt-word-card__source-title">
+                  {i18n("favorite_word_examples", "例句")}
+                </Typography>
+                <Box className="kt-word-card__source-content">
+                  {savedExamples.map((example, exIdx) => (
+                    <Box
+                      key={`${example.eng}-${exIdx}`}
+                      className="kt-word-card__example-item"
+                    >
+                      <Typography className="kt-word-card__source-item">
+                        {example.eng}
+                      </Typography>
+                      {example.chs && (
+                        <Typography className="kt-word-card__example-translation">
+                          {example.chs}
+                        </Typography>
+                      )}
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+            )}
             {(defaultDictAvailable || aiDictAvailable) && (
               <Box>
                 {aiDictAvailable ? (
@@ -215,7 +425,7 @@ function FavAccordion({
                     >
                       {defaultDictAvailable && dictTab === "default" && (
                         <>
-                          {isWord && OPT_DICT_MAP.has(enDict) && (
+                          {isWordOrPhrase && OPT_DICT_MAP.has(enDict) && (
                             <DictCont
                               text={word}
                               enDict={enDict}
@@ -240,14 +450,14 @@ function FavAccordion({
                           toLang={toLang}
                           apiSetting={aiDictApiSetting}
                           source={source}
-                          canFavorite={isWord}
+                          canFavorite={isWordOrPhrase}
                         />
                       )}
                     </Box>
                   </>
                 ) : (
                   <>
-                    {isWord && OPT_DICT_MAP.has(enDict) && (
+                    {isWordOrPhrase && OPT_DICT_MAP.has(enDict) && (
                       <DictCont text={word} enDict={enDict} source={source} />
                     )}
                     {isChineseChar && <Zdic text={word} />}
@@ -300,13 +510,22 @@ export default function FavWords() {
     }
   };
 
-  // Parse the first CSV column and wait for persistence before releasing the action.
+  // Parse the first CSV/TXT column and wait for persistence before releasing the action.
+  // 使用多语种词元校验规则与字幕收藏保持一致，兼容旧版带连字符词缀（排除纯连字符），
+  // 并在检测到导出 CSV 表头时丢弃表头及其之前的视频标题/链接元数据行。
   const handleImport = (data) =>
     persistWords(async () => {
-      const newWords = data
-        .split("\n")
-        .map((line) => line.split(",")[0].trim())
-        .filter(isValidWord);
+      const records = parseImportedCsvRecords(data);
+      const headerIndex = records.findIndex(isExportedCsvHeader);
+      const dataRecords =
+        headerIndex !== -1 ? records.slice(headerIndex + 1) : records;
+      const newWords = dataRecords
+        .map((columns) => normalizePhrase(columns[0]))
+        .filter(
+          (word) =>
+            isValidSubtitleWordOrPhrase(word) ||
+            (/[a-zA-Z]/.test(word) && isValidWord(word))
+        );
       await mergeWords(newWords);
     });
 
@@ -354,10 +573,10 @@ export default function FavWords() {
         lines.push(`   释义: ${item.definition}`);
       }
 
-      // 如果有保存的例句，最多导出 2 条
+      // 如果有保存的例句，最多导出 3 条（字幕例句 + 词典例句）
       if (item.examples && item.examples.length > 0) {
         lines.push("   例句:");
-        item.examples.slice(0, 2).forEach((example, exIndex) => {
+        item.examples.slice(0, 3).forEach((example, exIndex) => {
           lines.push(`   ${exIndex + 1}. ${example.eng}`);
           if (example.chs) {
             lines.push(`      ${example.chs}`);
@@ -475,7 +694,7 @@ export default function FavWords() {
 
       if (item.examples && item.examples.length > 0) {
         lines.push("   *例句 Examples:*");
-        item.examples.slice(0, 2).forEach((example, exIndex) => {
+        item.examples.slice(0, 3).forEach((example, exIndex) => {
           lines.push(`   ${exIndex + 1}. ${example.eng}`);
           if (example.chs) {
             lines.push(`      ${example.chs}`);
@@ -614,6 +833,7 @@ export default function FavWords() {
                 createdAt={entry?.createdAt}
                 phonetic={entry?.phonetic}
                 definition={entry?.definition}
+                examples={entry?.examples}
                 source={entry?.source}
                 tranboxSetting={tranboxSetting}
                 transApis={resolvedTransApis}

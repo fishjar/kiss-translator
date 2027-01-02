@@ -5,6 +5,7 @@ import {
 import {
   apiMicrosoftDict,
   apiSummarizeVideo,
+  apiTranslate,
   getVideoSummarySignature,
 } from "../apis/index.js";
 import { getSettingWithDefault, saveEdit } from "../libs/storage.js";
@@ -20,6 +21,7 @@ jest.mock("../libs/storage.js", () => ({
 jest.mock("../apis/index.js", () => ({
   apiMicrosoftDict: jest.fn(),
   apiSummarizeVideo: jest.fn(),
+  apiTranslate: jest.fn(),
   getVideoSummarySignature: jest.fn(
     async ({ videoId, apiSetting, to, transcript, prompt }) =>
       `${videoId}:${apiSetting?.apiSlug}:${to}:${prompt?.slug || "default"}:${transcript}`
@@ -258,6 +260,7 @@ describe("YouTubeSubtitleList", () => {
   beforeEach(() => {
     apiMicrosoftDict.mockReset();
     apiSummarizeVideo.mockReset();
+    apiTranslate.mockReset();
     getVideoSummarySignature.mockReset();
     getVideoSummarySignature.mockImplementation(
       async ({ videoId, apiSetting, to, transcript, prompt } = {}) =>
@@ -428,7 +431,14 @@ describe("YouTubeSubtitleList", () => {
     });
 
     manager.initialize(
-      [{ ...subtitle, start: 33000, text: "ready to go" }],
+      [
+        {
+          ...subtitle,
+          start: 33000,
+          text: "ready to go now",
+          translation: "现在准备出发",
+        },
+      ],
       [],
       100
     );
@@ -444,13 +454,344 @@ describe("YouTubeSubtitleList", () => {
       ready: expect.objectContaining({
         phonetic: "/redi/",
         definition: "adj. 准备好的",
-        examples: [{ eng: "ready to go", chs: "准备出发" }],
+        examples: [
+          { eng: "ready to go now", chs: "现在准备出发" },
+          { eng: "ready to go", chs: "准备出发" },
+        ],
+        source: expect.objectContaining({
+          sentence: "ready to go now",
+        }),
       }),
     });
     expect(favoriteWords.ready.timestamp).toBeUndefined();
 
     manager.destroy();
     jest.useRealTimers();
+  });
+
+  test("adds drag-selected subtitle phrases with the subtitle sentence as an example", async () => {
+    apiMicrosoftDict.mockResolvedValue({
+      trs: [{ pos: "v.", def: "放弃" }],
+      sentences: [{ eng: "Never give up.", chs: "永不放弃。" }],
+    });
+    const videoEl = createVideoElement();
+    const manager = new YouTubeSubtitleList(videoEl, () => "", {
+      enableHoverLookup: true,
+    });
+
+    manager.initialize(
+      [
+        {
+          ...subtitle,
+          start: 15000,
+          text: "Do not give up on your dream.",
+          translation: "不要放弃你的梦想。",
+        },
+      ],
+      [],
+      100
+    );
+    renderVisibleSubtitleItems(manager);
+
+    const originalEl = document.querySelector(".kiss-youtube-original");
+    const wordSpans = Array.from(
+      originalEl.querySelectorAll(".kiss-subtitle-word")
+    );
+    const giveSpan = wordSpans.find((el) => el.dataset.word === "give");
+    const upSpan = wordSpans.find((el) => el.dataset.word === "up");
+    const range = document.createRange();
+    range.setStartBefore(giveSpan);
+    range.setEndAfter(upSpan);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    originalEl.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await apiMicrosoftDict.mock.results[0].value;
+    await flushPromises();
+
+    expect(apiMicrosoftDict).toHaveBeenCalledWith("give up");
+    expect(manager.vocabulary).toEqual([
+      expect.objectContaining({
+        word: "give up",
+        definition: "v. 放弃",
+        timestamp: 15000,
+        examples: [
+          { eng: "Do not give up on your dream.", chs: "不要放弃你的梦想。" },
+          { eng: "Never give up.", chs: "永不放弃。" },
+        ],
+      }),
+    ]);
+
+    selection.removeAllRanges();
+    manager.destroy();
+  });
+
+  test("supports reverse hover lookup and phrase selection on sidebar translation lines", async () => {
+    jest.useFakeTimers();
+    const apiSetting = { apiSlug: "google", apiType: "Google" };
+    apiTranslate
+      .mockResolvedValueOnce({ trText: "good" })
+      .mockResolvedValueOnce({ trText: "good morning" });
+
+    const videoEl = createVideoElement();
+    const manager = new YouTubeSubtitleList(videoEl, () => "", {
+      enableHoverLookup: true,
+      getTranslationConfig: () => ({
+        apiSetting,
+        fromLang: "en",
+        toLang: "es",
+        translateVariants: true,
+      }),
+    });
+
+    try {
+      manager.initialize(
+        [
+          {
+            start: 12000,
+            end: 14000,
+            text: "Good morning everyone.",
+            translation: "Buenos días a todos.",
+          },
+        ],
+        [],
+        100
+      );
+      renderVisibleSubtitleItems(manager);
+
+      const translationEl = document.querySelector(".kiss-youtube-translation");
+      const wordSpans = Array.from(
+        translationEl.querySelectorAll(".kiss-subtitle-word")
+      );
+      expect(wordSpans.map((el) => el.dataset.word)).toEqual([
+        "Buenos",
+        "días",
+        "a",
+        "todos",
+      ]);
+
+      // 悬停译文行单词应触发反向查词（es -> en）并附带当前字幕例句
+      wordSpans[0].dispatchEvent(new MouseEvent("pointerenter"));
+      jest.advanceTimersByTime(300);
+      await flushPromises();
+
+      expect(apiTranslate).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          text: "Buenos",
+          fromLang: "es",
+          toLang: "en",
+          apiSetting,
+        })
+      );
+      expect(manager.vocabulary).toEqual([
+        expect.objectContaining({
+          word: "Buenos",
+          definition: "good",
+          timestamp: 12000,
+          examples: [
+            {
+              eng: "Good morning everyone.",
+              chs: "Buenos días a todos.",
+            },
+          ],
+        }),
+      ]);
+
+      // 划选译文行多词短语同样触发反向查词并附带当前字幕例句（重新查询以避开虚拟渲染 RAF 重建后的旧节点）
+      const activeTranslationEl = document.querySelector(
+        ".kiss-youtube-translation"
+      );
+      const activeWordSpans = Array.from(
+        activeTranslationEl.querySelectorAll(".kiss-subtitle-word")
+      );
+      const range = document.createRange();
+      range.setStartBefore(activeWordSpans[0]);
+      range.setEndAfter(activeWordSpans[1]);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+
+      activeTranslationEl.dispatchEvent(
+        new MouseEvent("mouseup", { bubbles: true })
+      );
+      await flushPromises();
+
+      expect(apiTranslate).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          text: "Buenos días",
+          fromLang: "es",
+          toLang: "en",
+          apiSetting,
+        })
+      );
+      expect(manager.vocabulary).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            word: "Buenos días",
+            definition: "good morning",
+            timestamp: 12000,
+            examples: [
+              {
+                eng: "Good morning everyone.",
+                chs: "Buenos días a todos.",
+              },
+            ],
+          }),
+        ])
+      );
+
+      selection.removeAllRanges();
+    } finally {
+      manager.destroy();
+      jest.useRealTimers();
+    }
+  });
+
+  test("wraps incrementally updated sidebar translations for hover and phrase lookup", async () => {
+    jest.useFakeTimers();
+    const apiSetting = { apiSlug: "google", apiType: "Google" };
+    apiTranslate
+      .mockResolvedValueOnce({ trText: "good morning" })
+      .mockResolvedValueOnce({ trText: "days" });
+
+    const videoEl = createVideoElement();
+    const manager = new YouTubeSubtitleList(videoEl, () => "", {
+      enableHoverLookup: true,
+      getTranslationConfig: () => ({
+        apiSetting,
+        fromLang: "en",
+        toLang: "es",
+        translateVariants: true,
+      }),
+    });
+
+    try {
+      manager.initialize(
+        [
+          {
+            start: 20000,
+            end: 22000,
+            text: "Good morning everyone.",
+            translation: "",
+          },
+        ],
+        [],
+        100
+      );
+      renderVisibleSubtitleItems(manager);
+      jest.advanceTimersByTime(32);
+
+      const translationEl = document.querySelector(".kiss-youtube-translation");
+      expect(
+        translationEl.querySelectorAll(".kiss-subtitle-word")
+      ).toHaveLength(0);
+
+      manager.updateSingleSubtitle({
+        start: 20000,
+        translation: "Buenos días a todos",
+      });
+
+      // 在虚拟渲染 RAF 触发前，增量更新的原 DOM 节点应已生成可交互词元并支持划选与悬停查词
+      expect(document.querySelector(".kiss-youtube-translation")).toBe(
+        translationEl
+      );
+      const wordSpans = Array.from(
+        translationEl.querySelectorAll(".kiss-subtitle-word")
+      );
+      expect(wordSpans.map((el) => el.dataset.word)).toEqual([
+        "Buenos",
+        "días",
+        "a",
+        "todos",
+      ]);
+
+      const range = document.createRange();
+      range.setStartBefore(wordSpans[0]);
+      range.setEndAfter(wordSpans[1]);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+
+      translationEl.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      await flushPromises();
+
+      expect(apiTranslate).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          text: "Buenos días",
+          fromLang: "es",
+          toLang: "en",
+        })
+      );
+      expect(manager.vocabulary).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            word: "Buenos días",
+            definition: "good morning",
+            timestamp: 20000,
+            examples: [
+              {
+                eng: "Good morning everyone.",
+                chs: "Buenos días a todos",
+              },
+            ],
+          }),
+        ])
+      );
+
+      wordSpans[1].dispatchEvent(new MouseEvent("pointerenter"));
+      jest.advanceTimersByTime(300);
+      await flushPromises();
+
+      expect(apiTranslate).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          text: "días",
+          fromLang: "es",
+          toLang: "en",
+        })
+      );
+
+      selection.removeAllRanges();
+    } finally {
+      manager.destroy();
+      jest.useRealTimers();
+    }
+  });
+
+  test("merges subtitle examples without duplicates when adding an existing word again", () => {
+    const videoEl = createVideoElement();
+    const manager = new YouTubeSubtitleList(videoEl);
+    manager.initialize([subtitle], [], 100);
+
+    manager.addWord(
+      "look up",
+      "",
+      "查阅",
+      [{ eng: "Look up the word in the dictionary.", chs: "查字典。" }],
+      10000
+    );
+    manager.addWord(
+      "look up",
+      "",
+      "查阅",
+      [
+        { eng: "Let me look up the schedule.", chs: "我查一下日程。" },
+        { eng: "Look up the word in the dictionary.", chs: "查字典。" },
+      ],
+      25000
+    );
+
+    expect(manager.vocabulary).toHaveLength(1);
+    expect(manager.vocabulary[0].examples).toEqual([
+      { eng: "Let me look up the schedule.", chs: "我查一下日程。" },
+      { eng: "Look up the word in the dictionary.", chs: "查字典。" },
+    ]);
+
+    manager.destroy();
   });
 
   test("toggles a vocabulary item's global favorite state", async () => {
@@ -1348,4 +1689,62 @@ test("disables export buttons when subtitles or raw events are not ready and ena
   expect(list.downloadRawBtn.style.cursor).toBe("not-allowed");
 
   list.destroy();
+});
+
+test("preserves HTML-like characters safely in sidebar translations with hover lookup enabled", () => {
+  jest.useFakeTimers();
+  const video = createVideoElement();
+  const list = new YouTubeSubtitleList(video, (key) => key, {
+    enableHoverLookup: true,
+  });
+  try {
+    const samples = [
+      "使用 </div> 标签",
+      "写 <!-- 注释 --> 结束后还有文字",
+      "</标签>后文",
+      "<img src=x onerror=alert(1)>",
+    ];
+    list.initialize(
+      [{ start: 0, end: 1000, text: "hello world", translation: samples[0] }],
+      [],
+      100
+    );
+    renderVisibleSubtitleItems(list);
+    jest.advanceTimersByTime(32);
+
+    const translationEl = document.querySelector(".kiss-youtube-translation");
+    for (const sample of samples) {
+      list.updateSingleSubtitle({ start: 0, translation: sample });
+      expect(translationEl.textContent).toBe(sample);
+      expect(translationEl.querySelectorAll(":not(span)")).toHaveLength(0);
+    }
+  } finally {
+    list.destroy();
+    jest.useRealTimers();
+  }
+});
+
+test("escapes double quotes in video title when exporting vocabulary CSV", () => {
+  const video = createVideoElement();
+  const titleEl = document.createElement("yt-formatted-string");
+  titleEl.textContent = 'My "Cool" Video';
+  const h1 = document.createElement("h1");
+  h1.appendChild(titleEl);
+  document.body.appendChild(h1);
+
+  const list = new YouTubeSubtitleList(video, (key) => key);
+  const downloadSpy = jest
+    .spyOn(list, "_downloadFile")
+    .mockImplementation(() => {});
+  try {
+    list.vocabulary = [{ word: "give up", definition: "放弃" }];
+    list.exportVocabularyAsCsv();
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    const csv = downloadSpy.mock.calls[0][0];
+    const firstLine = csv.replace(/^\uFEFF/, "").split("\n")[0];
+    expect(firstLine).toBe('"My ""Cool"" Video",,,,,,,');
+  } finally {
+    downloadSpy.mockRestore();
+    list.destroy();
+  }
 });

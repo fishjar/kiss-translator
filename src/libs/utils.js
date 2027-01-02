@@ -328,6 +328,38 @@ export const isValidWord = (str) => {
 };
 
 /**
+ * 规范化英文短语文本（合并多余空白并去除首尾空格）
+ * @param {string} str
+ * @returns {string}
+ */
+export const normalizePhrase = (str) =>
+  String(str || "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * 判断字符串是否为合法的英文短语（2~8 个英文词，允许词内撇号与连字符）
+ * @param {string} str 待检测文本
+ * @returns {boolean}
+ */
+export const isValidPhrase = (str) => {
+  if (typeof str !== "string") return false;
+  const normalized = normalizePhrase(str);
+  if (!normalized || normalized.length > 100) return false;
+  const tokens = normalized.split(" ");
+  if (tokens.length < 2 || tokens.length > 8) return false;
+  return tokens.every((token) => /^[a-zA-Z]+(?:['’-][a-zA-Z]+)*$/.test(token));
+};
+
+/**
+ * 判断字符串是否为合法的英文单词或英文短语
+ * @param {string} str
+ * @returns {boolean}
+ */
+export const isValidWordOrPhrase = (str) =>
+  isValidWord(str) || isValidPhrase(str);
+
+/**
  * 将 Blob 文件数据异步转换为 Base64 编码的 DataURL
  * @param {Blob} blob
  * @returns {Promise<string>}

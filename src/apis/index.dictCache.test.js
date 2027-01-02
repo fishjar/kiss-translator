@@ -28,7 +28,7 @@ jest.mock("../libs/stream", () => ({
   getStreamDelta: jest.fn(),
 }));
 
-import { apiDict } from "./index";
+import { apiDict, apiMicrosoftDict } from "./index";
 import { withBuiltinProvider } from "../builtin-plugins";
 import { fetchData } from "../libs/fetch";
 import { getHttpCachePolyfill, putHttpCachePolyfill } from "../libs/cache";
@@ -188,5 +188,29 @@ describe("apiDict terminology cache", () => {
     });
     expect(fetchData).toHaveBeenCalledTimes(2);
     expect(getRequestUserPrompt(1)).toBe(getRequestUserPrompt(0));
+  });
+});
+
+describe("apiMicrosoftDict URL encoding", () => {
+  test("encodes spaces and reserved query characters in lookup text", async () => {
+    getHttpCachePolyfill.mockResolvedValueOnce(undefined);
+    getHttpCachePolyfill.mockResolvedValueOnce(undefined);
+    fetchData.mockResolvedValue("");
+
+    await apiMicrosoftDict("give up");
+    await apiMicrosoftDict("a&b=c#d?e%f");
+
+    expect(fetchData).toHaveBeenNthCalledWith(
+      1,
+      "https://www.bing.com/dict/search?q=give%20up&FORM=BDVSP6&cc=cn",
+      { credentials: "include" },
+      { useCache: false }
+    );
+    expect(fetchData).toHaveBeenNthCalledWith(
+      2,
+      "https://www.bing.com/dict/search?q=a%26b%3Dc%23d%3Fe%25f&FORM=BDVSP6&cc=cn",
+      { credentials: "include" },
+      { useCache: false }
+    );
   });
 });

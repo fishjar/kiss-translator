@@ -3,6 +3,7 @@ import { truncateWords, throttle } from "../libs/utils.js";
 import { decodeHTMLEntities } from "../libs/html.js";
 import { parseMathInText } from "../libs/mathParse.js";
 import { apiTranslate } from "../apis/index.js";
+import { mergeAbortSignals } from "../libs/request.js";
 import { resolveApiPromptSettings } from "../config/prompt.js";
 import {
   availableApiForScene,
@@ -46,6 +47,7 @@ export class BilingualSubtitleManager {
   #captionWindowEl = null; // 悬浮字幕窗口的内部 DOM 引用
   #paperEl = null; // 悬浮字幕外层背景画布 DOM 引用
   #currentSubtitleIndex = -1; // 当前正在显示的字幕在数组中的索引，-1 代表无字幕显示
+  #renderedSubtitle = null; // 当前实际渲染在字幕窗口中的字幕对象，避免与播放时间错位
   #setting = {}; // 全局设置项副本
   #isAdPlaying = false; // 当前视频是否正在播放 YouTube 广告
   #throttledTriggerTranslations; // 预翻译请求防抖节流函数
@@ -55,6 +57,10 @@ export class BilingualSubtitleManager {
   #abortController = null; // 用于在实例销毁时中止所有尚未返回的网络请求
   #captionHovered = false;
   #isDragging = false;
+  #isPhraseGestureActive = false;
+  #hasPendingCaptionRender = false;
+  #pendingCaptionSubtitle = undefined;
+  #lastRenderSignature = null;
   #cleanupDragging = null;
   #clearHoverPlaybackOwnership = () => {
     this.#wasPlayingBeforeHover = false;
@@ -98,6 +104,13 @@ export class BilingualSubtitleManager {
         getTranslationConfig:
           this.#setting.getTranslationConfig ||
           (() => buildHoverTranslationConfig(this.#setting)),
+        getSubtitleContext: () => this.#getCurrentSubtitleContext(),
+        translatePhrase: (phrase, subtitleContext, options) =>
+          this.translatePhrase(phrase, subtitleContext, options),
+        autoFavWord: this.#setting.autoFavWord === true,
+        ...(typeof this.#setting.i18n === "function"
+          ? { i18n: this.#setting.i18n }
+          : {}),
         closeDelay: this.#setting.hoverLookupCloseDelay,
         onClose: ({ relatedTarget }) =>
           this.#restoreHoverPlayback(relatedTarget),
@@ -137,6 +150,12 @@ export class BilingualSubtitleManager {
     logger.child("subtitle").debug("Bilingual Subtitle Manager: Destroying...");
     this.#wasPlayingBeforeHover = false;
     this.#captionHovered = false;
+    this.#isPhraseGestureActive = false;
+    this.#hasPendingCaptionRender = false;
+    this.#pendingCaptionSubtitle = undefined;
+    this.#lastRenderSignature = null;
+    this.#currentSubtitleIndex = -1;
+    this.#renderedSubtitle = null;
     this.#cleanupDragging?.();
     this.#cleanupDragging = null;
     this.#translationSessionId += 1; // 递增会话 ID，使当前在途的异步请求回调全部失效
@@ -387,10 +406,15 @@ export class BilingualSubtitleManager {
           this.#videoEl.pause();
         }
       });
-      this.#captionWindowEl.addEventListener("pointerleave", () => {
+      this.#captionWindowEl.addEventListener("pointerleave", (event) => {
         this.#captionHovered = false;
         this.#syncPaperPosition?.();
         this.#hoverTarget = null;
+        // 划选短语途中离开字幕框不提前启动关闭计时，待手势结束后统一处理；
+        // 其余情况（含在字幕框空白处松手后移出）补齐关闭计时，防止气泡常驻与视频永久暂停
+        if (!this.#isPhraseGestureActive) {
+          this.#wordTooltipController?.scheduleClose(event.relatedTarget);
+        }
         this.#restoreHoverPlayback();
       });
     }
@@ -403,8 +427,10 @@ export class BilingualSubtitleManager {
    * 为翻译分词后产生的每一个单词标签绑 hover 移入/移出事件
    */
   #restoreHoverPlayback(relatedTarget = null) {
+    // 划选短语途中 pointerleave 不应恢复播放，待手势结束后再统一判断
     if (
       this.#captionHovered ||
+      this.#isPhraseGestureActive ||
       this.#wordTooltipController?.isOpen ||
       (relatedTarget instanceof Node &&
         this.#captionWindowEl?.contains(relatedTarget))
@@ -415,6 +441,28 @@ export class BilingualSubtitleManager {
     if (resume && this.#videoEl?.paused) {
       this.#videoEl.play()?.catch(() => {});
     }
+  }
+
+  #hideCaptionWindow({ notifyHoverLeave = true } = {}) {
+    this.#lastRenderSignature = null;
+    this.#renderedSubtitle = null;
+    this.#paperEl.style.display = "none";
+    // 字幕框隐藏后不会再收到 pointerleave，同步复位悬浮态以避免后续状态卡死
+    if (this.#captionHovered) {
+      this.#captionHovered = false;
+      if (notifyHoverLeave) {
+        this.#wordTooltipController?.scheduleClose();
+        this.#restoreHoverPlayback();
+      }
+    }
+  }
+
+  #flushPendingCaptionRender({ notifyHoverLeave = true } = {}) {
+    if (!this.#hasPendingCaptionRender) return;
+    const pendingSubtitle = this.#pendingCaptionSubtitle;
+    this.#hasPendingCaptionRender = false;
+    this.#pendingCaptionSubtitle = undefined;
+    this.#updateCaptionDisplay(pendingSubtitle, { notifyHoverLeave });
   }
 
   #attachSpanListeners() {
@@ -436,6 +484,7 @@ export class BilingualSubtitleManager {
     dragEndCallback
   ) {
     let hasDragged = false;
+    let startX;
     let startY;
     let initialBottom;
     let dragElementHeight;
@@ -444,15 +493,105 @@ export class BilingualSubtitleManager {
     // 移动阈值：小于此位移视为点击（查词/选词），不算拖动，
     // 避免轻点字幕就把位置改掉或把点击吞掉。
     const DRAG_THRESHOLD = 4;
+    let gestureMode = "drag"; // "drag" | "pending" | "phrase"
+    let phraseStartWord = null;
+    let phraseEndWord = null;
+    let phraseParagraph = null;
+    let phraseSubtitleRef = null;
+    let phraseSubtitleSnapshot = null;
+    let phraseTimestampSnapshot = null;
+
+    const eventX = (e) =>
+      e.type.startsWith("touch")
+        ? (e.touches[0]?.clientX ?? e.changedTouches?.[0]?.clientX)
+        : e.clientX;
 
     const eventY = (e) =>
       e.type.startsWith("touch")
         ? (e.touches[0]?.clientY ?? e.changedTouches?.[0]?.clientY)
         : e.clientY;
 
+    const isMouseStartEvent = (e) =>
+      e.type === "mousedown" ||
+      (e.type === "pointerdown" && e.pointerType === "mouse");
+
+    const clearPhraseSelection = () => {
+      handleElement
+        .querySelectorAll(".kiss-word-phrase-select")
+        .forEach((el) => el.classList.remove("kiss-word-phrase-select"));
+      phraseStartWord = null;
+      phraseEndWord = null;
+      phraseParagraph = null;
+      phraseSubtitleRef = null;
+      phraseSubtitleSnapshot = null;
+      phraseTimestampSnapshot = null;
+      this.#wordTooltipController?.setPhraseSelecting(false);
+    };
+
+    const getOrderedPhraseRange = () => {
+      if (!phraseParagraph || !phraseStartWord || !phraseEndWord) return null;
+      const spans = Array.from(
+        phraseParagraph.querySelectorAll(".kiss-subtitle-word")
+      );
+      const startIdx = spans.indexOf(phraseStartWord);
+      const endIdx = spans.indexOf(phraseEndWord);
+      if (startIdx === -1 || endIdx === -1) return null;
+      const [from, to] =
+        startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+      return {
+        spans: spans.slice(from, to + 1),
+        firstEl: spans[from],
+        lastEl: spans[to],
+      };
+    };
+
+    const highlightPhraseSelection = () => {
+      handleElement
+        .querySelectorAll(".kiss-word-phrase-select")
+        .forEach((el) => el.classList.remove("kiss-word-phrase-select"));
+      const rangeInfo = getOrderedPhraseRange();
+      if (!rangeInfo) return;
+      rangeInfo.spans.forEach((span) =>
+        span.classList.add("kiss-word-phrase-select")
+      );
+    };
+
+    const extractSelectedPhraseText = () => {
+      const rangeInfo = getOrderedPhraseRange();
+      if (!rangeInfo || rangeInfo.spans.length < 2) return "";
+      if (typeof document.createRange === "function") {
+        try {
+          const range = document.createRange();
+          range.setStartBefore(rangeInfo.firstEl);
+          range.setEndAfter(rangeInfo.lastEl);
+          const text = range.toString();
+          if (text) return text;
+        } catch {
+          // fallback to joining spans
+        }
+      }
+      return rangeInfo.spans.map((span) => span.textContent || "").join(" ");
+    };
+
+    const resolveWordUnderPointer = (e) => {
+      if (e.target instanceof Element) {
+        const direct = e.target.closest(".kiss-subtitle-word");
+        if (direct && phraseParagraph?.contains(direct)) return direct;
+      }
+      if (typeof document.elementFromPoint === "function") {
+        const hit = document.elementFromPoint(e.clientX, e.clientY);
+        const wordEl = hit?.closest?.(".kiss-subtitle-word");
+        if (wordEl && phraseParagraph?.contains(wordEl)) return wordEl;
+      }
+      return null;
+    };
+
     const stopDragging = () => {
       this.#isDragging = false;
+      this.#isPhraseGestureActive = false;
       activePointerId = null;
+      gestureMode = "drag";
+      clearPhraseSelection();
       handleElement.style.cursor = "grab";
       document.removeEventListener("mousemove", onDragMove, { capture: true });
       document.removeEventListener("touchmove", onDragMove, { capture: true });
@@ -489,8 +628,31 @@ export class BilingualSubtitleManager {
       this.#isDragging = true;
       hasDragged = false;
       activePointerId = e.pointerId ?? null;
-      handleElement.style.cursor = "grabbing";
+      startX = eventX(e);
       startY = eventY(e);
+
+      // 仅桌面鼠标在字幕单词上按下时进入短语划选待定态；
+      // 触屏手势（touchstart / pointerType !== "mouse"）保持原有垂直拖拽行为，避免影响手机端播放器手势。
+      const startWord =
+        isMouseStartEvent(e) &&
+        this.#isHoverLookupEnabled() &&
+        e.target instanceof Element
+          ? e.target.closest(".kiss-subtitle-word")
+          : null;
+      if (startWord && handleElement.contains(startWord)) {
+        gestureMode = "pending";
+        this.#isPhraseGestureActive = true;
+        phraseStartWord = startWord;
+        phraseEndWord = startWord;
+        phraseParagraph = startWord.closest("p") || handleElement;
+        // 按下即快照当前字幕上下文与时间戳，避免划选途中切句导致错绑
+        phraseSubtitleRef = this.#getCurrentSubtitle();
+        phraseSubtitleSnapshot = this.#buildSubtitleContext(phraseSubtitleRef);
+        phraseTimestampSnapshot = this.#getCurrentSubtitleStartTime();
+      } else {
+        gestureMode = "drag";
+        handleElement.style.cursor = "grabbing";
+      }
 
       // 记录开始拖动时，字幕框底部与包裹容器底部的绝对间距数值 (bottom)
       initialBottom =
@@ -531,6 +693,53 @@ export class BilingualSubtitleManager {
       )
         return;
 
+      if (gestureMode === "pending") {
+        const currentX = eventX(e);
+        const currentY = eventY(e);
+        const hoveredWord = resolveWordUnderPointer(e);
+        const dx =
+          currentX !== undefined && startX !== undefined
+            ? Math.abs(currentX - startX)
+            : 0;
+        const dy =
+          currentY !== undefined && startY !== undefined
+            ? Math.abs(currentY - startY)
+            : 0;
+        // 先比较位移主方向，避免多行字幕上快速垂直拖动被误判为划选短语
+        if (dy >= 6 && dy >= dx) {
+          gestureMode = "drag";
+          this.#isPhraseGestureActive = false;
+          clearPhraseSelection();
+          this.#flushPendingCaptionRender();
+          handleElement.style.cursor = "grabbing";
+        } else if (
+          (dx >= 6 && dx > dy) ||
+          (hoveredWord && hoveredWord !== phraseStartWord && dx > dy)
+        ) {
+          gestureMode = "phrase";
+          handleElement.style.cursor = "text";
+          this.#wordTooltipController?.setPhraseSelecting(true);
+          if (hoveredWord) phraseEndWord = hoveredWord;
+          highlightPhraseSelection();
+          e.preventDefault();
+          e.stopPropagation?.();
+          return;
+        } else {
+          return;
+        }
+      }
+
+      if (gestureMode === "phrase") {
+        e.preventDefault();
+        e.stopPropagation?.();
+        const hoveredWord = resolveWordUnderPointer(e);
+        if (hoveredWord) {
+          phraseEndWord = hoveredWord;
+          highlightPhraseSelection();
+        }
+        return;
+      }
+
       const currentY = eventY(e);
       if (currentY === undefined) return;
       const deltaY = currentY - startY; // 垂直位移差值
@@ -561,11 +770,54 @@ export class BilingualSubtitleManager {
       )
         return;
 
-      if (hasDragged) {
+      const endedMode = gestureMode;
+      const isMouseEndEvent =
+        e.type === "mouseup" ||
+        (e.type === "pointerup" && e.pointerType === "mouse");
+      const selectedPhrase =
+        endedMode === "phrase" && isMouseEndEvent
+          ? extractSelectedPhraseText()
+          : "";
+      const phraseAnchorEl =
+        endedMode === "phrase"
+          ? getOrderedPhraseRange()?.firstEl || phraseStartWord
+          : null;
+      const phraseLineRole =
+        endedMode === "phrase"
+          ? phraseParagraph?.dataset?.kissLine || null
+          : null;
+      let snapshotTimestamp = phraseTimestampSnapshot;
+      let snapshotContext = phraseSubtitleSnapshot;
+      if (
+        endedMode === "phrase" &&
+        phraseSubtitleRef &&
+        snapshotContext &&
+        phraseSubtitleRef.text === snapshotContext.text &&
+        (phraseSubtitleRef.start ?? 0) === snapshotContext.start
+      ) {
+        snapshotContext = {
+          ...snapshotContext,
+          translation: phraseSubtitleRef.translation || "",
+          isTranslating: Boolean(
+            phraseSubtitleRef.isTranslating ||
+              phraseSubtitleRef._isDraftTranslation
+          ),
+        };
+      }
+
+      if (hasDragged || (endedMode === "phrase" && selectedPhrase)) {
         e.preventDefault();
         e.stopPropagation?.();
-        // 拖完紧随的 click 要吞掉，避免误触发查词/播放器点击。
+        // 拖完或划选短语后紧随的 click 要吞掉，避免误触发查词/播放器点击；
+        // 但允许直接点击已弹出的短语查词浮窗。
         const suppressClick = (clickEvent) => {
+          if (
+            endedMode === "phrase" &&
+            clickEvent.target instanceof Element &&
+            clickEvent.target.closest(".kiss-word-tooltip")
+          ) {
+            return;
+          }
           clickEvent.preventDefault();
           clickEvent.stopPropagation();
         };
@@ -585,6 +837,38 @@ export class BilingualSubtitleManager {
       // 卸载全局移动监听，避免内存泄漏与事件漂移
       stopDragging();
 
+      if (endedMode === "phrase") {
+        const openedPhraseTooltip = Boolean(
+          selectedPhrase &&
+            this.#wordTooltipController?.lookupPhrase(selectedPhrase, {
+              timestamp:
+                snapshotTimestamp ?? this.#getCurrentSubtitleStartTime(),
+              subtitleContext: snapshotContext,
+              sourceEl: phraseAnchorEl,
+              lineRole: phraseLineRole,
+              showInvalidHint: true,
+            })
+        );
+        this.#flushPendingCaptionRender({ notifyHoverLeave: false });
+        if (e.type === "blur") {
+          this.#captionHovered = false;
+          this.#syncPaperPosition?.();
+        } else if (e.type === "pointercancel") {
+          this.#syncPaperPosition?.();
+        }
+        if (!this.#captionHovered && this.#wordTooltipController?.isOpen) {
+          this.#wordTooltipController.scheduleClose(null, {
+            // 在字幕框外松手刚弹出短语气泡时，即便关闭延时设为 0 也保留 2s 宽限期，
+            // 防止气泡在松手瞬间同步关闭并中止查词请求
+            fallbackDelayMs: openedPhraseTooltip ? 2000 : 0,
+          });
+        }
+        this.#restoreHoverPlayback();
+        return;
+      }
+
+      this.#flushPendingCaptionRender({ notifyHoverLeave: false });
+
       // A cancelled gesture restores the saved position without persisting the drag.
       if (
         e.type === "touchcancel" ||
@@ -593,6 +877,10 @@ export class BilingualSubtitleManager {
       ) {
         if (e.type === "blur") this.#captionHovered = false;
         this.#syncPaperPosition?.();
+        if (!this.#captionHovered && this.#wordTooltipController?.isOpen) {
+          this.#wordTooltipController.scheduleClose();
+        }
+        this.#restoreHoverPlayback();
         return;
       }
 
@@ -602,6 +890,10 @@ export class BilingualSubtitleManager {
         typeof dragEndCallback === "function"
       )
         dragEndCallback(parseFloat(dragElement.style.bottom) || 0);
+      if (!this.#captionHovered && this.#wordTooltipController?.isOpen) {
+        this.#wordTooltipController.scheduleClose();
+      }
+      this.#restoreHoverPlayback();
       syncTimeout = setTimeout(() => {
         syncTimeout = null;
         this.#syncPaperPosition?.();
@@ -758,16 +1050,66 @@ export class BilingualSubtitleManager {
    *
    * @param {object | null} subtitle - 字幕条目对象，若为 null 则隐藏字幕窗口
    */
-  #updateCaptionDisplay(subtitle) {
+  #updateCaptionDisplay(subtitle, { notifyHoverLeave = true } = {}) {
     if (!this.#paperEl || !this.#captionWindowEl) return;
 
     // 播放广告时隐去我们的双语字幕框，避免遮挡广告
     if (this.#isAdPlaying) {
-      this.#paperEl.style.display = "none";
+      this.#hideCaptionWindow({ notifyHoverLeave });
+      return;
+    }
+
+    // 划选短语期间推迟字幕 DOM 重绘，防止流式译文更新或切句打断正在进行的选区
+    if (this.#isPhraseGestureActive) {
+      this.#hasPendingCaptionRender = true;
+      this.#pendingCaptionSubtitle = subtitle;
+      if (subtitle) {
+        this.#wordTooltipController?.updateActiveSubtitleContext(
+          this.#buildSubtitleContext(subtitle)
+        );
+      }
       return;
     }
 
     if (subtitle) {
+      const isHoverLookupEnabled = this.#isHoverLookupEnabled();
+      const renderSignature = JSON.stringify([
+        subtitle.text || "",
+        isHoverLookupEnabled,
+        Boolean(this.#setting.isBilingual),
+        this.#setting.displayOrder || "",
+        this.#setting.originStyle || "",
+        this.#setting.translationStyle || "",
+        Boolean(this.#setting.blurTranslation),
+      ]);
+
+      // 仅译文变化时原地更新译文节点，保留原文节点与已打开气泡的关联状态
+      if (this.#lastRenderSignature === renderSignature) {
+        const existingTranslationEl = this.#captionWindowEl.querySelector(
+          'p[data-kiss-line="translation"]'
+        );
+        if (existingTranslationEl) {
+          if (isHoverLookupEnabled) {
+            existingTranslationEl.innerHTML = trustedTypesHelper.createHTML(
+              wrapWordsWithSpans(subtitle.translation || "...")
+            );
+            this.#wordTooltipController?.attachSpanListeners(
+              existingTranslationEl
+            );
+          } else {
+            existingTranslationEl.textContent =
+              truncateWords(subtitle.translation) || "...";
+          }
+          this.#renderedSubtitle = subtitle;
+          this.#paperEl.style.display = "block";
+          this.#syncPaperPosition?.();
+          this.#wordTooltipController?.updateActiveSubtitleContext(
+            this.#buildSubtitleContext(subtitle)
+          );
+          return;
+        }
+      }
+
       // 1. 创建字幕原文 (text) 显示节点
       const p1 = document.createElement("p");
       p1.dataset.kissLine = "origin";
@@ -775,8 +1117,6 @@ export class BilingualSubtitleManager {
       p1.style.cssText = this.#setting.originStyle;
       p1.style.margin = "0";
       p1.style.unicodeBidi = "plaintext";
-
-      const isHoverLookupEnabled = this.#isHoverLookupEnabled();
 
       if (isHoverLookupEnabled) {
         // 如果开启划词查词，用 span 标记每个单词
@@ -831,10 +1171,15 @@ export class BilingualSubtitleManager {
         this.#attachSpanListeners();
       }
 
+      this.#lastRenderSignature = renderSignature;
+      this.#renderedSubtitle = subtitle;
       this.#paperEl.style.display = "block";
       this.#syncPaperPosition?.();
+      this.#wordTooltipController?.updateActiveSubtitleContext(
+        this.#buildSubtitleContext(subtitle)
+      );
     } else {
-      this.#paperEl.style.display = "none";
+      this.#hideCaptionWindow({ notifyHoverLeave });
     }
   }
 
@@ -963,6 +1308,7 @@ export class BilingualSubtitleManager {
       // 竞态校验：如翻译异步返回时会话 ID 已过时，丢弃结果防止脏数据覆盖
       if (sessionId !== this.#translationSessionId) return;
       subtitle._translationFailed = false;
+      subtitle.isTranslating = false;
       updateSubtitleTranslation(trText);
       subtitle._finalTranslation = subtitle.translation;
       this.#setting.onTranslationComplete?.({
@@ -1052,10 +1398,86 @@ export class BilingualSubtitleManager {
     }
   }
 
-  // 获取当前字幕的开始时间（以重新分段分句后的时间轴为准）
-  #getCurrentSubtitleStartTime() {
+  // 翻译短语（当在线词典无释义时的回退方案）
+  async translatePhrase(phrase, _subtitleContext = null, { signal } = {}) {
+    const text = String(phrase || "").trim();
+    if (!text || signal?.aborted) return "";
+    try {
+      const hoverConfig = this.#setting.getTranslationConfig?.();
+      const apiSetting =
+        hoverConfig?.apiSetting || resolveSubtitleTranslateApi(this.#setting);
+      if (!apiSetting) return "";
+      const fromLang = hoverConfig?.fromLang || this.#setting.fromLang;
+      const toLang = hoverConfig?.toLang || this.#setting.toLang;
+      const translateVariants =
+        hoverConfig?.translateVariants ??
+        this.#setting.translateVariants ??
+        true;
+      const response = await apiTranslate({
+        text,
+        scene: this.#setting,
+        terminologyTables: this.#setting.terminologyTables,
+        fromLang,
+        toLang,
+        apiSetting,
+        docInfo: this.#setting.docInfo,
+        translateVariants,
+        // 合并管理器生命周期与单次查词取消信号，确保销毁或切换查词时都能中止在途请求
+        signal: mergeAbortSignals([this.#abortController?.signal, signal]),
+      });
+      return decodeHTMLEntities(response?.trText || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  // 获取当前实际显示在字幕窗口中的字幕条目；
+  // 优先读取已渲染的字幕引用，避免播放时间已进入下一句但尚未收到 timeupdate 时
+  // 悬停或划选错绑到下一句的例句、译文、时间戳与跳转链接。
+  #getCurrentSubtitle() {
+    if (this.#renderedSubtitle) {
+      return this.#renderedSubtitle;
+    }
+    const renderedFallback =
+      this.#formattedSubtitles[this.#currentSubtitleIndex];
+    if (renderedFallback) {
+      return renderedFallback;
+    }
     const currentTimeMs = this.#videoEl.currentTime * 1000;
     const idx = this.#findSubtitleIndexForTime(currentTimeMs);
-    return idx !== -1 ? this.#formattedSubtitles[idx].start : currentTimeMs;
+    return idx !== -1 ? this.#formattedSubtitles[idx] : null;
+  }
+
+  // 根据指定字幕条目构造查词上下文（包含是否仍在流式翻译的状态标记）
+  #buildSubtitleContext(sub) {
+    if (!sub) return null;
+    const videoId = new URLSearchParams(window.location?.search || "").get("v");
+    const seconds = Math.floor((sub.start || 0) / 1000);
+    const url = videoId
+      ? seconds > 0
+        ? `https://www.youtube.com/watch?v=${videoId}&t=${seconds}s`
+        : `https://www.youtube.com/watch?v=${videoId}`
+      : window.location?.href || "";
+    return {
+      text: sub.text || "",
+      translation: sub.translation || "",
+      start: sub.start ?? 0,
+      url,
+      isTranslating: Boolean(sub.isTranslating || sub._isDraftTranslation),
+    };
+  }
+
+  // 获取当前字幕的上下文（原句、译文、起始时间、视频链接）
+  #getCurrentSubtitleContext() {
+    return this.#buildSubtitleContext(this.#getCurrentSubtitle());
+  }
+
+  // 获取当前显示字幕的开始时间（以实际渲染字幕为准，避免与播放时间错位）
+  #getCurrentSubtitleStartTime() {
+    const currentSubtitle = this.#getCurrentSubtitle();
+    if (currentSubtitle && Number.isFinite(currentSubtitle.start)) {
+      return currentSubtitle.start;
+    }
+    return this.#videoEl.currentTime * 1000;
   }
 }

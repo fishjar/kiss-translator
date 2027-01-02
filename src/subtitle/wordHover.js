@@ -6,6 +6,31 @@ import {
   createFavoriteButton,
   saveFavoriteWordIfMissing,
 } from "./favoriteWords.js";
+import {
+  buildSubtitleExample,
+  buildSubtitleSource,
+  extractSubtitlePhrase,
+  isIncompleteSubtitleTranslation,
+  mergeVocabularyExamples,
+  SUBTITLE_WORD_CHAR,
+  SUBTITLE_WORD_INNER_JOINER,
+} from "./vocabularyUtils.js";
+import { normalizePhrase } from "../libs/utils.js";
+
+// 短语查询未返回时自动关闭的等待上限：取关闭延迟设置的最大值 30 秒，足够覆盖较慢的大模型接口；
+// 不沿用默认 120 秒的 HTTP 超时，避免请求卡死时视频长时间停在暂停状态
+const PHRASE_LOOKUP_MAX_WAIT_MS = 30000;
+// 关闭延迟为 0 时，等待后才显示的短语结果仍保留的可读时间
+const PHRASE_RESULT_MIN_VISIBLE_MS = 2000;
+
+function escapeHtml(text) {
+  return String(text || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 /**
  * 动态向网页 document.head 中注入生词 hover 及详情气泡弹窗所需的 CSS 样式
@@ -23,6 +48,12 @@ export const addWordHoverStyles = () => {
       text-decoration: underline;
       text-decoration-color: #4fc3f7;
       text-decoration-thickness: 2px;
+    }
+
+    /* 字幕上拖拽划选短语时的高亮样式 */
+    .kiss-word-phrase-select {
+      background: rgba(79, 195, 247, 0.35);
+      border-radius: 3px;
     }
 
     /* 查词气泡弹窗主体样式 */
@@ -138,28 +169,57 @@ export const addWordHoverStyles = () => {
       line-height: 1.5;
       unicode-bidi: plaintext;
     }
+
+    /* 无效划选短语时的轻量提示条 */
+    .kiss-word-selection-hint {
+      position: fixed;
+      pointer-events: none;
+      background: rgba(0, 0, 0, 0.88);
+      color: #fff;
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      line-height: 1.4;
+      z-index: 2147483647;
+      max-width: 280px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-family: Arial, sans-serif;
+    }
   `;
   document.head.appendChild(style);
 };
 
 /**
- * 使用正则表达式，将英文字幕文本中的每一个独立英文单词（包括带单引号/撇号的如 it's）使用 span 标签包裹。
+ * 使用正则表达式，将字幕文本中的独立非 CJK 词元（保留词内撇号与 ZWNJ/ZWJ/中点）用 span 包裹，
+ * 并对所有文本片段逐段 HTML 转义，防止 `</`、`<!--` 等字符丢失或产生注入风险。
  *
  * @param {string} text - 原文字幕字符串
- * @returns {string} 替换为带 span 标签的 HTML 字符串
+ * @returns {string} 替换为带 span 标签的安全 HTML 字符串
  */
-const WORD_CHAR =
-  "(?![\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}])\\p{L}\\p{M}*";
 const WORD_SPAN_RE = new RegExp(
-  `((?:${WORD_CHAR})+(?:['’](?:${WORD_CHAR})+)*)`,
+  `((?:${SUBTITLE_WORD_CHAR})+(?:${SUBTITLE_WORD_INNER_JOINER}(?:${SUBTITLE_WORD_CHAR})+)*)`,
   "gu"
 );
 
 export function wrapWordsWithSpans(text) {
-  return String(text || "").replace(
-    WORD_SPAN_RE,
-    '<span class="kiss-subtitle-word" data-word="$1">$1</span>'
-  );
+  const input = String(text || "");
+  WORD_SPAN_RE.lastIndex = 0;
+  let result = "";
+  let lastIndex = 0;
+  let match;
+  while ((match = WORD_SPAN_RE.exec(input)) !== null) {
+    if (match.index > lastIndex) {
+      result += escapeHtml(input.slice(lastIndex, match.index));
+    }
+    const escapedWord = escapeHtml(match[0]);
+    result += `<span class="kiss-subtitle-word" data-word="${escapedWord}">${escapedWord}</span>`;
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < input.length) {
+    result += escapeHtml(input.slice(lastIndex));
+  }
+  return result;
 }
 
 const isChineseLang = (lang) =>
@@ -170,6 +230,8 @@ export class WordTooltipController {
     getVideoContainer,
     getTimestamp,
     getTranslationConfig = null,
+    getSubtitleContext = null,
+    translatePhrase = null,
     autoFavWord = false,
     i18n = (key, defaultText = key) => defaultText,
     closeDelay = 2,
@@ -178,6 +240,8 @@ export class WordTooltipController {
     this.getVideoContainer = getVideoContainer;
     this.getTimestamp = getTimestamp;
     this.getTranslationConfig = getTranslationConfig;
+    this.getSubtitleContext = getSubtitleContext;
+    this.translatePhrase = translatePhrase;
     this.autoFavWord = autoFavWord;
     this.i18n = i18n;
     this.closeDelayMs = normalizeHoverLookupCloseDelay(closeDelay) * 1000;
@@ -187,18 +251,27 @@ export class WordTooltipController {
     this.closeTimeout = null;
     this.activeWordEl = null;
     this.currentWord = null;
+    this.currentContextKey = null;
+    this.currentLineRole = null;
+    this.currentSubtitleContext = null;
+    this.activeSourceEl = null;
+    this.activeWordData = null;
+    this.hintEl = null;
+    this.hintTimeout = null;
     this.lookupAbortController = null;
+    this.isPhraseLookup = false;
     this.inTooltip = false;
+    this.isSelectingPhrase = false;
     this.destroyed = false;
     this.listeners = new AbortController();
     this.attachedSpans = new WeakSet();
+    this.attachedRoots = new WeakSet();
     document.addEventListener(
       "fullscreenchange",
       () => {
-        if (this.isOpen)
-          (document.fullscreenElement || document.body).appendChild(
-            this.tooltipEl
-          );
+        const host = document.fullscreenElement || document.body;
+        if (this.isOpen) host.appendChild(this.tooltipEl);
+        if (this.hintEl?.isConnected) host.appendChild(this.hintEl);
       },
       { signal: this.listeners.signal }
     );
@@ -212,13 +285,27 @@ export class WordTooltipController {
     return this.isOpen && (this.inTooltip || this.closeTimeout !== null);
   }
 
-  attachSpanListeners(root, getTimestamp = this.getTimestamp) {
+  setPhraseSelecting(selecting) {
+    this.isSelectingPhrase = Boolean(selecting);
+    if (this.isSelectingPhrase) {
+      this.#cancelTimers();
+      this.activeWordEl?.classList.remove("kiss-word-hover");
+      this.activeWordEl = null;
+    }
+  }
+
+  attachSpanListeners(
+    root,
+    getTimestamp = this.getTimestamp,
+    getSubtitleContext = this.getSubtitleContext
+  ) {
     if (!root || this.destroyed) return;
     root.querySelectorAll(".kiss-subtitle-word").forEach((span) => {
       if (this.attachedSpans.has(span)) return;
       span.addEventListener(
         "pointerenter",
-        (event) => this.#handleWordHover(event, getTimestamp),
+        (event) =>
+          this.#handleWordHover(event, getTimestamp, getSubtitleContext),
         { signal: this.listeners.signal }
       );
       span.addEventListener(
@@ -228,11 +315,82 @@ export class WordTooltipController {
       );
       this.attachedSpans.add(span);
     });
+
+    if (!this.attachedRoots.has(root)) {
+      root.addEventListener(
+        "mouseup",
+        () =>
+          this.#handleSelectionLookup(root, getTimestamp, getSubtitleContext),
+        { signal: this.listeners.signal }
+      );
+      this.attachedRoots.add(root);
+    }
+  }
+
+  #hideSelectionHint() {
+    clearTimeout(this.hintTimeout);
+    this.hintTimeout = null;
+    this.hintEl?.remove();
+    this.hintEl = null;
+  }
+
+  showSelectionHint(message, { sourceEl = null, duration = 2000 } = {}) {
+    if (this.destroyed || !message) return;
+    this.#hideSelectionHint();
+    const hint = document.createElement("div");
+    hint.className = "kiss-word-selection-hint";
+    hint.setAttribute("role", "status");
+    hint.setAttribute("aria-live", "polite");
+    hint.textContent = message;
+    this.hintEl = hint;
+    (document.fullscreenElement || document.body).appendChild(hint);
+    this.#positionFloatingEl(hint, sourceEl);
+    this.hintTimeout = setTimeout(() => {
+      if (this.hintEl === hint) this.#hideSelectionHint();
+    }, duration);
+  }
+
+  lookupPhrase(
+    rawPhrase,
+    {
+      timestamp = 0,
+      subtitleContext = null,
+      sourceEl = null,
+      lineRole = null,
+      showInvalidHint = false,
+    } = {}
+  ) {
+    if (this.destroyed) return false;
+    const phrase = extractSubtitlePhrase(rawPhrase);
+    if (!phrase) {
+      if (showInvalidHint) {
+        this.showSelectionHint(
+          this.i18n(
+            "subtitle_phrase_invalid_hint",
+            "Select a phrase of 2–8 words without punctuation or digits, or a hyphenated word."
+          ),
+          { sourceEl }
+        );
+      }
+      return false;
+    }
+    this.#cancelTimers();
+    this.activeWordEl?.classList.remove("kiss-word-hover");
+    this.activeWordEl = null;
+    void this.showWordTooltip(phrase, {
+      timestamp,
+      subtitleContext,
+      isPhrase: true,
+      sourceEl,
+      lineRole,
+    });
+    return true;
   }
 
   destroy() {
     this.destroyed = true;
     this.listeners.abort();
+    this.#hideSelectionHint();
     this.clearHoverState();
   }
 
@@ -248,22 +406,190 @@ export class WordTooltipController {
     this.hideWordTooltip();
   }
 
-  #handleWordHover(event, getTimestamp) {
+  #handleSelectionLookup(root, getTimestamp, getSubtitleContext) {
+    if (this.destroyed || typeof window.getSelection !== "function") return;
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed) return;
+    const { anchorNode, focusNode } = selection;
+    if (
+      !(anchorNode instanceof Node) ||
+      !(focusNode instanceof Node) ||
+      !root.contains(anchorNode) ||
+      !root.contains(focusNode)
+    ) {
+      return;
+    }
+
+    const rawText = selection.toString();
+    const phrase = extractSubtitlePhrase(rawText);
+    const anchorEl =
+      anchorNode instanceof Element ? anchorNode : anchorNode.parentElement;
+    const sourceEl = anchorEl?.closest?.(".kiss-subtitle-word") || anchorEl;
+    const lineRole =
+      (sourceEl || root).closest?.("[data-kiss-line]")?.dataset.kissLine ||
+      null;
+    if (!phrase) {
+      if (normalizePhrase(rawText).includes(" ")) {
+        this.showSelectionHint(
+          this.i18n(
+            "subtitle_phrase_invalid_hint",
+            "Select a phrase of 2–8 words without punctuation or digits, or a hyphenated word."
+          ),
+          { sourceEl }
+        );
+      }
+      return;
+    }
+
+    const subtitleContext = getSubtitleContext?.() ?? null;
+    const timestamp = getTimestamp?.() ?? subtitleContext?.start ?? 0;
+    this.lookupPhrase(phrase, {
+      timestamp,
+      subtitleContext,
+      sourceEl,
+      lineRole,
+    });
+  }
+
+  /**
+   * 构造当前查词对应的字幕上下文键，用于判断是否可复用已打开气泡。
+   * 刻意排除译文（translation），使流式译文更新时仅原地刷新例句而不反复重建或重查；
+   * 仍保留 lineRole、start、text 与 url，确保跨字幕行或切换原文/译文行时重新查词。
+   */
+  #buildContextKey(subtitleContext, lineRole) {
+    const role = lineRole || "";
+    if (!subtitleContext || typeof subtitleContext !== "object") {
+      return role;
+    }
+    return JSON.stringify([
+      role,
+      subtitleContext.start ?? null,
+      subtitleContext.text || "",
+      subtitleContext.url || "",
+    ]);
+  }
+
+  /**
+   * 当前气泡仍对应同一条字幕行时，原地更新例句译文而不重新请求或重建气泡 DOM。
+   */
+  updateActiveSubtitleContext(
+    subtitleContext,
+    lineRole = this.currentLineRole
+  ) {
+    if (
+      this.destroyed ||
+      !this.isOpen ||
+      !subtitleContext ||
+      typeof subtitleContext !== "object"
+    ) {
+      return;
+    }
+    if (
+      this.#buildContextKey(subtitleContext, lineRole) !==
+      this.currentContextKey
+    ) {
+      return;
+    }
+    this.currentSubtitleContext = { ...subtitleContext };
+    const displayExample = buildSubtitleExample(subtitleContext);
+    if (
+      this.activeWordData &&
+      !isIncompleteSubtitleTranslation(subtitleContext) &&
+      displayExample?.chs
+    ) {
+      this.activeWordData.examples = mergeVocabularyExamples(
+        [displayExample],
+        this.activeWordData.examples
+      );
+    }
+
+    const exampleEl = this.tooltipEl?.querySelector(
+      '[data-kiss-subtitle-example="true"]'
+    );
+    if (!exampleEl) return;
+    let translationEl = exampleEl.querySelector(
+      ".kiss-word-example-translation"
+    );
+    if (displayExample?.chs) {
+      if (!translationEl) {
+        translationEl = document.createElement("div");
+        translationEl.className = "kiss-word-example-translation";
+        translationEl.dir = "auto";
+        exampleEl.appendChild(translationEl);
+      }
+      translationEl.textContent = displayExample.chs;
+    } else if (translationEl) {
+      translationEl.remove();
+    }
+  }
+
+  #handleWordHover(event, getTimestamp, getSubtitleContext) {
+    if (this.isSelectingPhrase || (event.buttons && event.buttons & 1)) {
+      return;
+    }
     const target = event.currentTarget;
     this.#cancelTimers();
     this.activeWordEl?.classList.remove("kiss-word-hover");
     target.classList.add("kiss-word-hover");
     this.activeWordEl = target;
-    if (this.isOpen && this.currentWord === target.dataset.word) return;
-    const lineRole = target.closest?.("[data-kiss-line]")?.dataset.kissLine;
+    const lineRole =
+      target.closest?.("[data-kiss-line]")?.dataset.kissLine || null;
+    // 在 pointerenter 时刻即固化字幕快照，防止 300ms 等待期内字幕切换导致错绑例句与时间戳
+    const rawContext = getSubtitleContext?.() ?? null;
+    const snapshotContext = rawContext ? { ...rawContext } : null;
+    const snapshotTimestamp = getTimestamp?.() ?? snapshotContext?.start ?? 0;
+    const hoverContextKey = this.#buildContextKey(snapshotContext, lineRole);
+    if (
+      this.isOpen &&
+      this.currentWord === target.dataset.word &&
+      this.currentContextKey === hoverContextKey
+    ) {
+      this.updateActiveSubtitleContext(snapshotContext, lineRole);
+      return;
+    }
     this.openTimeout = setTimeout(() => {
       this.openTimeout = null;
+      const latestContext = getSubtitleContext?.() ?? null;
+      const resolvedContext =
+        latestContext &&
+        this.#buildContextKey(latestContext, lineRole) === hoverContextKey
+          ? { ...latestContext }
+          : snapshotContext;
       void this.showWordTooltip(target.dataset.word, {
-        timestamp: getTimestamp?.() ?? 0,
+        timestamp: snapshotTimestamp,
+        subtitleContext: resolvedContext,
         sourceEl: target,
         lineRole,
       });
     }, 300);
+  }
+
+  // 在指针已不在单词/字幕框或气泡内时按延时安排关闭；
+  // fallbackDelayMs 仅用于 closeDelayMs 为 0 且刚弹出短语气泡时，避免松手瞬间同步关闭。
+  // 短语查询未完成时只按等待上限计时，结果显示后由 showWordTooltip 换成正常的关闭延时
+  scheduleClose(relatedTarget = null, { fallbackDelayMs = 0 } = {}) {
+    if (
+      this.destroyed ||
+      !this.isOpen ||
+      this.inTooltip ||
+      (relatedTarget instanceof Node && this.tooltipEl?.contains(relatedTarget))
+    ) {
+      return;
+    }
+    const isPhrasePending =
+      this.isPhraseLookup && this.lookupAbortController !== null;
+    const delayMs = isPhrasePending
+      ? PHRASE_LOOKUP_MAX_WAIT_MS
+      : this.closeDelayMs || fallbackDelayMs;
+    if (delayMs === 0) {
+      this.hideWordTooltip(relatedTarget);
+      return;
+    }
+    if (this.closeTimeout !== null) return;
+    this.closeTimeout = setTimeout(() => {
+      this.closeTimeout = null;
+      this.hideWordTooltip();
+    }, delayMs);
   }
 
   #handleWordHoverOut(event) {
@@ -271,32 +597,56 @@ export class WordTooltipController {
     target.classList.remove("kiss-word-hover");
     if (this.activeWordEl === target) this.activeWordEl = null;
     this.#cancelTimers();
-    if (
-      event.relatedTarget instanceof Node &&
-      this.tooltipEl?.contains(event.relatedTarget)
-    )
-      return;
-    if (!this.isOpen || this.inTooltip) return;
-    if (this.closeDelayMs === 0) this.hideWordTooltip(event.relatedTarget);
-    else
-      this.closeTimeout = setTimeout(
-        () => this.hideWordTooltip(),
-        this.closeDelayMs
-      );
+    this.scheduleClose(event.relatedTarget);
+  }
+
+  async #resolveFallbackPhraseDefinition(word, subtitleContext, signal) {
+    if (typeof this.translatePhrase !== "function" || signal?.aborted) {
+      return "";
+    }
+    try {
+      const translated = await this.translatePhrase(word, subtitleContext, {
+        signal,
+      });
+      if (signal?.aborted) return "";
+      return typeof translated === "string" ? translated.trim() : "";
+    } catch (err) {
+      // 查词气泡关闭或切换新词触发的主动中止属于正常流程，静默返回不打告警日志
+      if (signal?.aborted || err?.name === "AbortError") return "";
+      logger
+        .child("subtitle")
+        .warn("Phrase translation fallback failed:", word, err);
+      return "";
+    }
   }
 
   async showWordTooltip(
     word,
-    { timestamp = 0, sourceEl = null, lineRole = null } = {}
+    {
+      timestamp = 0,
+      subtitleContext = null,
+      isPhrase = false,
+      sourceEl = null,
+      lineRole = null,
+    } = {}
   ) {
     if (this.destroyed) return;
+    this.#hideSelectionHint();
     this.#cancelTimers();
     this.lookupAbortController?.abort();
     const lookupController = new AbortController();
     this.lookupAbortController = lookupController;
+    this.isPhraseLookup = isPhrase;
     this.tooltipEl?.remove();
     this.inTooltip = false;
     this.currentWord = word;
+    this.currentLineRole = lineRole;
+    this.currentSubtitleContext = subtitleContext
+      ? { ...subtitleContext }
+      : null;
+    this.currentContextKey = this.#buildContextKey(subtitleContext, lineRole);
+    this.activeSourceEl = sourceEl;
+    this.activeWordData = null;
     this.tooltipEl = document.createElement("div");
     const tooltip = this.tooltipEl;
     const current = () =>
@@ -350,20 +700,46 @@ export class WordTooltipController {
     (document.fullscreenElement || document.body).appendChild(this.tooltipEl);
     this.#positionTooltip(sourceEl);
 
+    const getSubtitleMeta = () => {
+      const effectiveContext = this.currentSubtitleContext || subtitleContext;
+      return {
+        displaySubtitleExample: buildSubtitleExample(effectiveContext),
+        persistableSubtitleExample: buildSubtitleExample(effectiveContext, {
+          omitIncompleteTranslation: true,
+        }),
+        source: buildSubtitleSource(effectiveContext),
+      };
+    };
+    let hasNonChineseTarget = false;
+
     try {
       const transConfig = this.getTranslationConfig?.();
-      const hasNonChineseTarget =
-        transConfig?.toLang && !isChineseLang(transConfig.toLang);
+      hasNonChineseTarget = Boolean(
+        transConfig?.toLang && !isChineseLang(transConfig.toLang)
+      );
 
       if (hasNonChineseTarget) {
         if (!transConfig.apiSetting) {
+          const { displaySubtitleExample, persistableSubtitleExample, source } =
+            getSubtitleMeta();
+          const wordData = {
+            timestamp,
+            phonetic: "",
+            definition: "",
+            examples: persistableSubtitleExample
+              ? [persistableSubtitleExample]
+              : [],
+            ...(source ? { source } : {}),
+          };
+          this.activeWordData = wordData;
           this.#renderTranslationResult(
             word,
             "",
             transConfig.fromLang,
             transConfig.toLang,
-            { timestamp, phonetic: "", definition: "", examples: [] },
-            "Translation service unavailable"
+            wordData,
+            "Translation service unavailable",
+            { subtitleExample: displaySubtitleExample }
           );
           return;
         }
@@ -375,13 +751,26 @@ export class WordTooltipController {
         const isFromTranslation = lineRole === "translation";
 
         if (isFromTranslation && !knownFromLang) {
+          const { displaySubtitleExample, persistableSubtitleExample, source } =
+            getSubtitleMeta();
+          const wordData = {
+            timestamp,
+            phonetic: "",
+            definition: "",
+            examples: persistableSubtitleExample
+              ? [persistableSubtitleExample]
+              : [],
+            ...(source ? { source } : {}),
+          };
+          this.activeWordData = wordData;
           this.#renderTranslationResult(
             word,
             "",
             "auto",
             transConfig.toLang,
-            { timestamp, phonetic: "", definition: "", examples: [] },
-            "Source language unavailable for reverse lookup"
+            wordData,
+            "Source language unavailable for reverse lookup",
+            { subtitleExample: displaySubtitleExample }
           );
           return;
         }
@@ -405,20 +794,24 @@ export class WordTooltipController {
         if (!current()) return;
 
         const translated = res?.trText?.trim() || "";
+        const { displaySubtitleExample, persistableSubtitleExample, source } =
+          getSubtitleMeta();
         const wordData = {
           timestamp,
           phonetic: "",
           definition: translated,
-          examples: [],
+          examples: persistableSubtitleExample
+            ? [persistableSubtitleExample]
+            : [],
+          ...(source ? { source } : {}),
         };
+        this.activeWordData = wordData;
         this.#dispatchAddWord({
           word,
-          phonetic: "",
-          definition: translated,
-          examples: [],
-          timestamp,
+          ...wordData,
         });
-        if (this.autoFavWord && translated) {
+        // 短语与单词一致：仅在查词得到有效释义时自动收藏
+        if (this.autoFavWord && Boolean(translated)) {
           await saveFavoriteWordIfMissing(word, wordData);
         }
         if (!current()) return;
@@ -427,44 +820,104 @@ export class WordTooltipController {
           translated,
           effectiveFrom,
           effectiveTo,
-          wordData
+          wordData,
+          "No translation found",
+          { subtitleExample: displaySubtitleExample }
         );
         return;
       }
 
       const dictResult = await apiMicrosoftDict(word);
       if (!current()) return;
-      const { phonetic, definition, examples } =
-        this.#extractDictionaryData(dictResult);
+      const extracted = this.#extractDictionaryData(dictResult);
+      let { phonetic, definition } = extracted;
+      if (!definition && isPhrase) {
+        definition = await this.#resolveFallbackPhraseDefinition(
+          word,
+          this.currentSubtitleContext || subtitleContext,
+          lookupController.signal
+        );
+        if (!current() || lookupController.signal.aborted) return;
+      }
 
-      this.#dispatchAddWord({
-        word,
+      const { displaySubtitleExample, persistableSubtitleExample, source } =
+        getSubtitleMeta();
+      const examples = mergeVocabularyExamples(
+        persistableSubtitleExample ? [persistableSubtitleExample] : [],
+        extracted.examples
+      );
+
+      const wordData = {
+        timestamp,
         phonetic,
         definition,
         examples,
-        timestamp,
+        ...(source ? { source } : {}),
+      };
+      this.activeWordData = wordData;
+      this.#dispatchAddWord({
+        word,
+        ...wordData,
       });
-      const wordData = { timestamp, phonetic, definition, examples };
+
       const hasDictionaryResult = Boolean(
-        dictResult && (dictResult.trs || dictResult.aus || dictResult.sentences)
+        dictResult &&
+          (dictResult.trs?.length ||
+            dictResult.aus?.length ||
+            dictResult.sentences?.length)
       );
-      if (this.autoFavWord && hasDictionaryResult) {
+      if (
+        this.autoFavWord &&
+        (isPhrase
+          ? Boolean(definition)
+          : hasDictionaryResult || Boolean(definition))
+      ) {
         await saveFavoriteWordIfMissing(word, wordData);
       }
       if (!current()) return;
-      this.#renderDictionaryResult(word, dictResult, wordData);
+      this.#renderDictionaryResult(word, dictResult, wordData, {
+        subtitleExample: displaySubtitleExample,
+      });
     } catch (error) {
       if (!current() || error?.name === "AbortError") return;
       logger
         .child("subtitle")
         .warn("Dictionary lookup failed for word:", word, error);
+
+      // 非中文目标语言下已直接走 apiTranslate（且译文行可能反转语言方向），失败时不应再回退到固定方向的 translatePhrase，避免方向反转或发出无法取消的重复请求。
+      const fallbackDefinition =
+        isPhrase && !hasNonChineseTarget
+          ? await this.#resolveFallbackPhraseDefinition(
+              word,
+              this.currentSubtitleContext || subtitleContext,
+              lookupController.signal
+            )
+          : "";
+      if (!current() || lookupController.signal.aborted) return;
+
+      const { displaySubtitleExample, persistableSubtitleExample, source } =
+        getSubtitleMeta();
+      const examples = persistableSubtitleExample
+        ? [persistableSubtitleExample]
+        : [];
+      const wordData = {
+        timestamp,
+        phonetic: "",
+        definition: fallbackDefinition,
+        examples,
+        ...(source ? { source } : {}),
+      };
+      this.activeWordData = wordData;
+
       this.#dispatchAddWord({
         word,
-        phonetic: "",
-        definition: "",
-        examples: [],
-        timestamp,
+        ...wordData,
       });
+
+      if (this.autoFavWord && Boolean(fallbackDefinition)) {
+        await saveFavoriteWordIfMissing(word, wordData);
+      }
+      if (!current()) return;
 
       if (this.tooltipEl) {
         const header = document.createElement("div");
@@ -479,14 +932,28 @@ export class WordTooltipController {
         header.appendChild(title);
         header.appendChild(closeBtn);
         const body = document.createElement("div");
+        body.dir = "auto";
         body.className = "kiss-word-definition";
-        body.textContent = "Failed to load definition";
-        this.tooltipEl.replaceChildren(header, body);
-        this.#addFavoriteButton(word, { timestamp });
+        body.textContent = fallbackDefinition || "Failed to load definition";
+        const exampleEl = this.#createSubtitleExampleEl(displaySubtitleExample);
+        this.tooltipEl.replaceChildren(
+          header,
+          body,
+          ...(exampleEl ? [exampleEl] : [])
+        );
+        this.#addFavoriteButton(word, wordData);
       }
     } finally {
       if (this.lookupAbortController === lookupController) {
         this.lookupAbortController = null;
+        // 等待期间已安排关闭（且未因移入气泡等操作取消）时，从结果显示这一刻重新计时
+        if (isPhrase && this.closeTimeout !== null) {
+          clearTimeout(this.closeTimeout);
+          this.closeTimeout = null;
+          this.scheduleClose(null, {
+            fallbackDelayMs: PHRASE_RESULT_MIN_VISIBLE_MS,
+          });
+        }
       }
       if (current()) {
         this.#positionTooltip(sourceEl);
@@ -494,41 +961,45 @@ export class WordTooltipController {
     }
   }
 
-  #positionTooltip(sourceEl) {
-    if (!this.tooltipEl) return;
-    const tooltipRect = this.tooltipEl.getBoundingClientRect();
-    const tooltipWidth = tooltipRect.width || 240;
-    const tooltipHeight = tooltipRect.height || 64;
+  #positionFloatingEl(el, sourceEl) {
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const width = rect.width || 240;
+    const height = rect.height || 64;
     const gap = 10;
     const margin = 10;
 
     if (sourceEl?.isConnected) {
       const wordRect = sourceEl.getBoundingClientRect();
-      const centeredLeft = wordRect.left + wordRect.width / 2 - tooltipWidth / 2;
-      const maxLeft = window.innerWidth - tooltipWidth - margin;
+      const centeredLeft = wordRect.left + wordRect.width / 2 - width / 2;
+      const maxLeft = window.innerWidth - width - margin;
       const left = Math.min(maxLeft, Math.max(margin, centeredLeft));
 
-      let top = wordRect.top - tooltipHeight - gap;
+      let top = wordRect.top - height - gap;
       if (top < margin) {
         top = Math.min(
-          window.innerHeight - tooltipHeight - margin,
+          window.innerHeight - height - margin,
           wordRect.bottom + gap
         );
       }
-      this.tooltipEl.style.left = `${left}px`;
-      this.tooltipEl.style.top = `${Math.max(margin, top)}px`;
+      el.style.left = `${left}px`;
+      el.style.top = `${Math.max(margin, top)}px`;
       return;
     }
 
     const videoContainer = this.getVideoContainer?.();
     if (videoContainer) {
       const containerRect = videoContainer.getBoundingClientRect();
-      const left = containerRect.right - tooltipWidth - 45;
+      const left = containerRect.right - width - 45;
       const top = containerRect.top + 20;
-      const maxLeft = window.innerWidth - tooltipWidth - margin;
-      this.tooltipEl.style.left = `${Math.min(maxLeft, Math.max(margin, left))}px`;
-      this.tooltipEl.style.top = `${Math.max(margin, top)}px`;
+      const maxLeft = window.innerWidth - width - margin;
+      el.style.left = `${Math.min(maxLeft, Math.max(margin, left))}px`;
+      el.style.top = `${Math.max(margin, top)}px`;
     }
+  }
+
+  #positionTooltip(sourceEl) {
+    this.#positionFloatingEl(this.tooltipEl, sourceEl);
   }
 
   #renderTranslationResult(
@@ -537,7 +1008,8 @@ export class WordTooltipController {
     fromLang,
     toLang,
     wordData,
-    emptyText = "No translation found"
+    emptyText = "No translation found",
+    { subtitleExample = null } = {}
   ) {
     if (!this.tooltipEl) return;
     const header = document.createElement("div");
@@ -571,7 +1043,12 @@ export class WordTooltipController {
       : "kiss-word-definition";
     body.textContent = translated || emptyText;
 
-    this.tooltipEl.replaceChildren(header, body);
+    const exampleEl = this.#createSubtitleExampleEl(subtitleExample);
+    this.tooltipEl.replaceChildren(
+      header,
+      body,
+      ...(exampleEl ? [exampleEl] : [])
+    );
     this.#addFavoriteButton(word, wordData);
   }
 
@@ -583,6 +1060,11 @@ export class WordTooltipController {
     this.tooltipEl?.remove();
     this.tooltipEl = null;
     this.currentWord = null;
+    this.currentContextKey = null;
+    this.currentLineRole = null;
+    this.currentSubtitleContext = null;
+    this.activeSourceEl = null;
+    this.activeWordData = null;
     this.inTooltip = false;
     if (wasOpen && !this.destroyed) this.onClose({ relatedTarget });
   }
@@ -632,56 +1114,113 @@ export class WordTooltipController {
     );
   }
 
-  #renderDictionaryResult(word, dictResult, wordData) {
-    if (
-      dictResult &&
-      (dictResult.trs || dictResult.aus || dictResult.sentences)
-    ) {
-      let content = `<div class="kiss-word-tooltip-header">
-          <span>${word}</span>
-          <button class="kiss-word-tooltip-close" type="button">×</button>
-        </div>`;
+  #createSubtitleExampleEl(subtitleExample) {
+    if (!subtitleExample?.eng) return null;
+    const container = document.createElement("div");
+    container.className = "kiss-word-example";
+    container.dataset.kissSubtitleExample = "true";
 
+    const title = document.createElement("div");
+    title.className = "kiss-word-example-title";
+    title.textContent = this.i18n("subtitle_example", "字幕例句");
+    container.appendChild(title);
+
+    const sentence = document.createElement("div");
+    sentence.className = "kiss-word-example-sentence";
+    sentence.dir = "auto";
+    sentence.textContent = subtitleExample.eng;
+    container.appendChild(sentence);
+
+    if (subtitleExample.chs) {
+      const translation = document.createElement("div");
+      translation.className = "kiss-word-example-translation";
+      translation.dir = "auto";
+      translation.textContent = subtitleExample.chs;
+      container.appendChild(translation);
+    }
+    return container;
+  }
+
+  #renderSubtitleExampleHtml(subtitleExample) {
+    if (!subtitleExample?.eng) return "";
+    const title = escapeHtml(this.i18n("subtitle_example", "字幕例句"));
+    let html = `<div class="kiss-word-example" data-kiss-subtitle-example="true">
+      <div class="kiss-word-example-title">${title}</div>
+      <div class="kiss-word-example-sentence" dir="auto">${escapeHtml(subtitleExample.eng)}</div>`;
+    if (subtitleExample.chs) {
+      html += `<div class="kiss-word-example-translation" dir="auto">${escapeHtml(subtitleExample.chs)}</div>`;
+    }
+    html += "</div>";
+    return html;
+  }
+
+  #renderDictionaryResult(
+    word,
+    dictResult,
+    wordData,
+    { subtitleExample = null } = {}
+  ) {
+    const hasDict = Boolean(
+      dictResult && (dictResult.trs || dictResult.aus || dictResult.sentences)
+    );
+    const subtitleExampleKey = subtitleExample?.eng
+      ? subtitleExample.eng.replace(/\s+/g, " ").toLowerCase()
+      : "";
+    const dictSentences = (dictResult?.sentences || [])
+      .slice(0, 2)
+      .filter((sentence) => {
+        if (!subtitleExampleKey) return true;
+        return (
+          String(sentence?.eng || "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .toLowerCase() !== subtitleExampleKey
+        );
+      });
+
+    let content = `<div class="kiss-word-tooltip-header">
+        <span dir="auto">${escapeHtml(word)}</span>
+        <button class="kiss-word-tooltip-close" type="button">×</button>
+      </div>`;
+
+    if (hasDict) {
       if (dictResult.aus && dictResult.aus.length > 0) {
         content += "<div>";
         dictResult.aus.forEach((au) => {
           if (au.phonetic) {
-            content += `<span class="kiss-word-phonetic">${au.phonetic}</span>`;
+            content += `<span class="kiss-word-phonetic">${escapeHtml(au.phonetic)}</span>`;
           }
         });
         content += "</div>";
       }
 
-      if (dictResult.trs) {
+      if (dictResult.trs && dictResult.trs.length > 0) {
         dictResult.trs.slice(0, 3).forEach((tr) => {
-          content += `<div class="kiss-word-definition">${tr.pos ? '<span class="kiss-word-pos">' + tr.pos + "</span> " : ""}${tr.def}</div>`;
+          content += `<div class="kiss-word-definition">${tr.pos ? '<span class="kiss-word-pos">' + escapeHtml(tr.pos) + "</span> " : ""}${escapeHtml(tr.def)}</div>`;
         });
+      } else if (wordData.definition) {
+        content += `<div class="kiss-word-definition">${escapeHtml(wordData.definition)}</div>`;
       }
+    } else if (wordData.definition) {
+      content += `<div class="kiss-word-definition">${escapeHtml(wordData.definition)}</div>`;
+    } else {
+      content += `<div class="kiss-word-definition">No definition found</div>`;
+    }
 
-      if (dictResult.sentences && dictResult.sentences.length > 0) {
-        content += `<div class="kiss-word-example">
-            <div class="kiss-word-example-title">例句</div>`;
-        dictResult.sentences.slice(0, 2).forEach((sentence) => {
-          content += `<div class="kiss-word-example-sentence">${sentence.eng}</div>
-              <div class="kiss-word-example-translation">${sentence.chs}</div>`;
-        });
-        content += "</div>";
-      }
+    content += this.#renderSubtitleExampleHtml(subtitleExample);
 
-      if (this.tooltipEl) {
-        this.tooltipEl.innerHTML = trustedTypesHelper.createHTML(content);
-        this.#addFavoriteButton(word, wordData);
-      }
-      return;
+    if (dictSentences.length > 0) {
+      content += `<div class="kiss-word-example">
+          <div class="kiss-word-example-title">${escapeHtml(this.i18n("favorite_word_examples", "例句"))}</div>`;
+      dictSentences.forEach((sentence) => {
+        content += `<div class="kiss-word-example-sentence">${escapeHtml(sentence.eng)}</div>
+            <div class="kiss-word-example-translation">${escapeHtml(sentence.chs)}</div>`;
+      });
+      content += "</div>";
     }
 
     if (this.tooltipEl) {
-      this.tooltipEl.innerHTML =
-        trustedTypesHelper.createHTML(`<div class="kiss-word-tooltip-header">
-          <span>${word}</span>
-          <button class="kiss-word-tooltip-close" type="button">×</button>
-        </div>
-        <div class="kiss-word-definition">No definition found</div>`);
+      this.tooltipEl.innerHTML = trustedTypesHelper.createHTML(content);
       this.#addFavoriteButton(word, wordData);
     }
   }

@@ -323,7 +323,7 @@ export const apiMicrosoftDict = async (text) => {
   }
 
   const host = "https://www.bing.com";
-  const url = `${host}/dict/search?q=${text}&FORM=BDVSP6&cc=cn`;
+  const url = `${host}/dict/search?q=${encodeURIComponent(text)}&FORM=BDVSP6&cc=cn`;
   const str = await fetchData(
     url,
     { credentials: "include" }, // 携带 credentials 以免遭到网站人机拦截限制

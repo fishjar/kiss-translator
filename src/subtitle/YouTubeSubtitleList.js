@@ -21,6 +21,7 @@ import {
   wrapWordsWithSpans,
 } from "./wordHover.js";
 import { createFavoriteButton } from "./favoriteWords.js";
+import { mergeVocabularyExamples } from "./vocabularyUtils.js";
 
 /**
  * YouTube 字幕列表管理器
@@ -167,6 +168,7 @@ export class YouTubeSubtitleList {
       autoFavWord = false,
       hoverLookupCloseDelay = 2,
       getTranslationConfig = null,
+      translatePhrase = null,
       getSummaryConfig = null,
       getVideoMetadata = null,
       asrActions = null,
@@ -179,6 +181,7 @@ export class YouTubeSubtitleList {
     this.enableHoverLookup = enableHoverLookup;
     this.autoFavWord = autoFavWord;
     this.getTranslationConfig = getTranslationConfig;
+    this.translatePhrase = translatePhrase;
     this.getSummaryConfig = getSummaryConfig;
     this.getVideoMetadata = getVideoMetadata;
     this.asrActions = asrActions;
@@ -283,6 +286,7 @@ export class YouTubeSubtitleList {
         getVideoContainer: () => this._getPlayerElement(),
         getTimestamp: () => this.videoEl.currentTime * 1000,
         getTranslationConfig: this.getTranslationConfig,
+        translatePhrase: this.translatePhrase,
         autoFavWord: this.autoFavWord,
         closeDelay: hoverLookupCloseDelay,
         i18n: this.i18n,
@@ -767,9 +771,19 @@ export class YouTubeSubtitleList {
         event.detail.phonetic || "",
         event.detail.definition || "",
         event.detail.examples || [],
-        event.detail.timestamp || null
+        event.detail.timestamp || null,
+        event.detail.source || null
       );
     }
+  }
+
+  _buildVideoUrl(timestamp = 0) {
+    const videoId = this._getYouTubeVideoId();
+    if (!videoId) return window.location?.href || "";
+    const seconds = Math.floor((timestamp || 0) / 1000);
+    return seconds > 0
+      ? `https://www.youtube.com/watch?v=${videoId}&t=${seconds}s`
+      : `https://www.youtube.com/watch?v=${videoId}`;
   }
 
   /**
@@ -780,9 +794,12 @@ export class YouTubeSubtitleList {
     phonetic = "",
     definition = "",
     examples = [],
-    timestamp = null
+    timestamp = null,
+    source = null
   ) {
     if (!word) return;
+
+    const normalizedExamples = mergeVocabularyExamples(examples);
 
     // 根据拼写检索该词汇是否已经收录过
     const existingIndex = this.vocabulary.findIndex(
@@ -794,11 +811,24 @@ export class YouTubeSubtitleList {
       const currentItem = this.vocabulary[existingIndex];
       if (phonetic) currentItem.phonetic = phonetic;
       if (definition) currentItem.definition = definition;
-      if (examples.length > 0) currentItem.examples = examples;
+      if (normalizedExamples.length > 0) {
+        currentItem.examples = mergeVocabularyExamples(
+          normalizedExamples,
+          currentItem.examples
+        );
+      }
       if (timestamp) currentItem.timestamp = timestamp;
+      if (source) currentItem.source = source;
     } else {
       // 否则，新添一条生词本数据记录
-      this.vocabulary.push({ word, phonetic, definition, examples, timestamp });
+      this.vocabulary.push({
+        word,
+        phonetic,
+        definition,
+        examples: normalizedExamples,
+        timestamp,
+        ...(source ? { source } : {}),
+      });
     }
 
     // 惰性重绘优化：
@@ -1732,24 +1762,14 @@ export class YouTubeSubtitleList {
     textSpan.dataset.kissLine = "origin";
     textSpan.dir = "auto";
     textSpan.style.cssText = `color: var(--kt-text); font-size: 14px; line-height: 1.4; margin-bottom: 4px; unicode-bidi: plaintext;`;
-    if (this.enableHoverLookup) {
-      textSpan.innerHTML = trustedTypesHelper.createHTML(
-        wrapWordsWithSpans(sub.text || "")
-      );
-      this._wordTooltipController?.attachSpanListeners(
-        textSpan,
-        () => sub.start
-      );
-    } else {
-      textSpan.textContent = sub.text || "";
-    }
+    this._renderSubtitleLineContent(textSpan, sub.text, sub);
 
     // 字幕译文（在翻译未返回前默认隐藏 display: none）
     const translationEl = document.createElement("div");
     translationEl.className = "kiss-youtube-translation";
     translationEl.dataset.kissLine = "translation";
     translationEl.dir = "auto";
-    translationEl.textContent = sub.translation || "";
+    this._renderSubtitleLineContent(translationEl, sub.translation, sub);
     translationEl.style.display = sub.translation ? "block" : "none";
     translationEl.style.cssText = `color: var(--kt-subtext); font-size: 13px; line-height: 1.4; font-style: italic; min-height: 18px; unicode-bidi: plaintext;`;
 
@@ -1768,6 +1788,31 @@ export class YouTubeSubtitleList {
     li._translationEl = translationEl;
 
     return li;
+  }
+
+  /**
+   * 渲染字幕列表中的单行原文或译文内容；启用悬停查词时统一包裹词元并绑定监听，
+   * 供初始渲染与流式增量更新复用，避免译文异步到达后退化为不可查词的纯文本。
+   */
+  _renderSubtitleLineContent(lineEl, text, sub) {
+    if (this.enableHoverLookup) {
+      lineEl.innerHTML = trustedTypesHelper.createHTML(
+        wrapWordsWithSpans(text || "")
+      );
+      this._wordTooltipController?.attachSpanListeners(
+        lineEl,
+        () => sub.start,
+        () => ({
+          text: sub.text || "",
+          translation: sub.translation || "",
+          start: sub.start,
+          url: this._buildVideoUrl(sub.start),
+          isTranslating: Boolean(sub.isTranslating || sub._isDraftTranslation),
+        })
+      );
+    } else {
+      lineEl.textContent = text || "";
+    }
   }
 
   /**
@@ -1889,8 +1934,18 @@ export class YouTubeSubtitleList {
     if (targetIndex === -1) return;
 
     // 修改本地缓存数据
-    this.bilingualSubtitles[targetIndex].translation = translation;
+    const targetSubtitle = this.bilingualSubtitles[targetIndex];
+    targetSubtitle.translation = translation;
     this._updateDownloadButtonsState();
+    this._wordTooltipController?.updateActiveSubtitleContext({
+      text: targetSubtitle.text || "",
+      translation: targetSubtitle.translation || "",
+      start: targetSubtitle.start,
+      url: this._buildVideoUrl(targetSubtitle.start),
+      isTranslating: Boolean(
+        targetSubtitle.isTranslating || targetSubtitle._isDraftTranslation
+      ),
+    });
 
     // 获取缓存的 li 节点引用进行局部修改，只更新当前可见行；不可见字幕稍后会根据数据源重新渲染。
     const item = this._cachedSubtitleItems[targetIndex];
@@ -1898,7 +1953,11 @@ export class YouTubeSubtitleList {
       const translationEl =
         item._translationEl || item.querySelector(".kiss-youtube-translation");
       if (translationEl) {
-        translationEl.textContent = translation || "";
+        this._renderSubtitleLineContent(
+          translationEl,
+          translation,
+          this.bilingualSubtitles[targetIndex]
+        );
         translationEl.style.display = translation ? "block" : "none";
         // 译文展示状态会改变行高，调度一次强制渲染以便重新测量可见行。
         this._scheduleVirtualRender(true);
@@ -1979,7 +2038,10 @@ export class YouTubeSubtitleList {
     } else {
       // 提示暂无生词
       const emptyTip = document.createElement("span");
-      emptyTip.textContent = "暂无生词，在字幕中添加";
+      emptyTip.textContent = this._t(
+        "vocabulary_empty_tip",
+        "暂无生词，悬停单词或划选短语即可添加"
+      );
       emptyTip.style.color = "var(--kt-subtext)";
       emptyTip.style.fontSize = "12px";
       exportContainer.appendChild(emptyTip);
@@ -2028,6 +2090,7 @@ export class YouTubeSubtitleList {
         phonetic: item.phonetic,
         definition: item.definition,
         examples: item.examples,
+        ...(item.source ? { source: item.source } : {}),
       },
       i18n: this.i18n,
     });
@@ -2160,8 +2223,12 @@ export class YouTubeSubtitleList {
 
     // 关键修正：在 CSV 文本头部硬性追加 UTF-8 BOM 字符 "\uFEFF"，
     // 使得导出的中文 CSV 文件在 Windows 版 Microsoft Excel 双击直接打开时能够被正确识别编码，彻底告别乱码。
+    const escapedTitle = String(this._getYouTubeVideoTitle() || "").replace(
+      /"/g,
+      '""'
+    );
     const csvContent = [
-      `"${this._getYouTubeVideoTitle()}",,,,,,,`,
+      `"${escapedTitle}",,,,,,,`,
       `"${videoId ? `https://www.youtube.com/watch?v=${videoId}` : "生词本"}",,,,,,,`,
       `,,,,,,,,`,
       header,
@@ -2192,7 +2259,7 @@ export class YouTubeSubtitleList {
 
       if (item.examples && item.examples.length > 0) {
         lines.push("   例句:");
-        item.examples.slice(0, 2).forEach((ex, i) => {
+        item.examples.slice(0, 3).forEach((ex, i) => {
           lines.push(`   ${i + 1}. ${ex.eng}`);
           if (ex.chs) lines.push(`      ${ex.chs}`);
         });
@@ -2232,7 +2299,7 @@ export class YouTubeSubtitleList {
 
       if (item.examples && item.examples.length > 0) {
         lines.push("   *例句 Examples:*");
-        item.examples.slice(0, 2).forEach((ex, i) => {
+        item.examples.slice(0, 3).forEach((ex, i) => {
           lines.push(`   ${i + 1}. ${ex.eng}`);
           if (ex.chs) lines.push(`      ${ex.chs}`);
         });
