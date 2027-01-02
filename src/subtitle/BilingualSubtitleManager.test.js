@@ -1,4 +1,4 @@
-import { getWordsWithDefault } from "../libs/storage.js";
+import { getWordsWithDefault, saveEdit } from "../libs/storage.js";
 import { BilingualSubtitleManager } from "./BilingualSubtitleManager";
 import { apiTranslate, apiMicrosoftDict } from "../apis/index.js";
 
@@ -1908,5 +1908,208 @@ describe("lookup panel playback ownership", () => {
       window.history.replaceState({}, "", prevUrl);
       document.removeEventListener("kiss-add-word", onAddWord);
     }
+  });
+
+  describe("slow phrase lookup released outside the caption", () => {
+    const phraseCues = () => [
+      { start: 0, end: 1000, text: "never give up", translation: "A译" },
+    ];
+    const tooltip = () => document.querySelector(".kiss-word-tooltip");
+    const releasePhraseOutside = (from = 1, to = 2) => {
+      point(caption, "pointerenter");
+      const words = caption.querySelectorAll(".kiss-subtitle-word");
+      point(words[from], "pointerenter");
+      words[from].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+      point(words[from], "pointerleave");
+      words[to].dispatchEvent(makeMousePointer("pointermove", 60, 100));
+      point(words[to], "pointerleave");
+      point(caption, "pointerleave");
+      document.dispatchEvent(makeMousePointer("pointerup", 400, 100));
+    };
+
+    beforeEach(() => {
+      apiMicrosoftDict.mockReset();
+      // CRA 的 resetMocks 会清掉模块级实现，自动收藏前需重新提供
+      saveEdit.mockReset();
+      saveEdit.mockImplementation(async (_key, update) => ({
+        value: update({}),
+        changed: true,
+      }));
+    });
+
+    // closeDelay 为 0 时，结果显示后仍保留 2 秒可读时间
+    test.each([
+      [2, 2000],
+      [0, 2000],
+      [5, 5000],
+    ])(
+      "keeps the tooltip until a slow result has been shown for the close delay (closeDelay=%p)",
+      async (hoverLookupCloseDelay, visibleMs) => {
+        const lookup = createDeferred();
+        apiMicrosoftDict.mockReturnValueOnce(lookup.promise);
+        setupWithCues(phraseCues(), false, {
+          hoverLookupCloseDelay,
+          autoFavWord: true,
+        });
+        releasePhraseOutside();
+        await tick(8000);
+        const panel = tooltip();
+        expect(panel?.textContent).toContain("Looking up");
+        expect(video.play).not.toHaveBeenCalled();
+
+        lookup.resolve({ trs: [{ def: "放弃" }] });
+        await tick(0);
+        expect(panel.textContent).toContain("放弃");
+        expect(saveEdit).toHaveBeenCalledTimes(1);
+
+        await tick(visibleMs - 1);
+        expect(tooltip()).toBe(panel);
+        expect(video.play).not.toHaveBeenCalled();
+        await tick(1);
+        expect(tooltip()).toBeNull();
+        expect(video.play).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    test("shows a slow lookup failure for the close delay", async () => {
+      const lookup = createDeferred();
+      apiMicrosoftDict.mockReturnValueOnce(lookup.promise);
+      setupWithCues(phraseCues());
+      releasePhraseOutside();
+      await tick(8000);
+      lookup.reject(new Error("network"));
+      await tick(0);
+      expect(tooltip()?.textContent).toContain("Failed to load definition");
+
+      await tick(1999);
+      expect(tooltip()).not.toBeNull();
+      expect(video.play).not.toHaveBeenCalled();
+      await tick(1);
+      expect(tooltip()).toBeNull();
+      expect(video.play).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      [2, false],
+      [0, false],
+      [2, true],
+    ])(
+      "closes a lookup that never settles at the upper bound (closeDelay=%p, manually paused=%p)",
+      async (hoverLookupCloseDelay, initiallyPaused) => {
+        // 词典无结果后卡在翻译回退请求，顺带验证到上限时请求被中止
+        apiMicrosoftDict.mockResolvedValueOnce(null);
+        apiTranslate.mockClear();
+        apiTranslate.mockReturnValueOnce(new Promise(() => {}));
+        setupWithCues(phraseCues(), initiallyPaused, { hoverLookupCloseDelay });
+        releasePhraseOutside();
+        await tick(29999);
+        expect(tooltip()?.textContent).toContain("Looking up");
+        const { signal } = apiTranslate.mock.calls.at(-1)[0];
+        expect(signal.aborted).toBe(false);
+        expect(video.play).not.toHaveBeenCalled();
+
+        await tick(1);
+        expect(tooltip()).toBeNull();
+        expect(signal.aborted).toBe(true);
+        expect(video.play).toHaveBeenCalledTimes(initiallyPaused ? 0 : 1);
+      }
+    );
+
+    test("a new lookup invalidates the previous wait and its late result", async () => {
+      const first = createDeferred();
+      const second = createDeferred();
+      apiMicrosoftDict
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      setupWithCues(phraseCues());
+      releasePhraseOutside(1, 2);
+      await tick(20000);
+      releasePhraseOutside(0, 1);
+      await tick(0);
+      const panel = tooltip();
+      expect(panel.textContent).toContain("never give");
+
+      // 旧结果既不能覆盖新气泡，也不能替它启动关闭计时；旧上限同样不再生效
+      first.resolve({ trs: [{ def: "旧结果" }] });
+      await tick(15000);
+      expect(tooltip()).toBe(panel);
+      expect(panel.textContent).toContain("Looking up");
+      expect(video.play).not.toHaveBeenCalled();
+
+      second.resolve({ trs: [{ def: "新结果" }] });
+      await tick(0);
+      await tick(1999);
+      expect(tooltip()).toBe(panel);
+      expect(panel.textContent).toContain("新结果");
+      await tick(1);
+      expect(tooltip()).toBeNull();
+      expect(video.play).toHaveBeenCalledTimes(1);
+    });
+
+    test("entering the tooltip while waiting cancels both the wait and the later close", async () => {
+      const lookup = createDeferred();
+      apiMicrosoftDict.mockReturnValueOnce(lookup.promise);
+      setupWithCues(phraseCues());
+      releasePhraseOutside();
+      await tick(8000);
+      const panel = tooltip();
+      expect(panel).not.toBeNull();
+      point(panel, "pointerenter");
+      await tick(40000);
+      expect(tooltip()).toBe(panel);
+
+      lookup.resolve({ trs: [{ def: "放弃" }] });
+      await tick(0);
+      await tick(10000);
+      expect(tooltip()).toBe(panel);
+      expect(panel.textContent).toContain("放弃");
+      expect(video.play).not.toHaveBeenCalled();
+
+      point(panel, "pointerleave");
+      expect(tooltip()).toBeNull();
+      expect(video.play).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(["close button", "destroy"])(
+      "%s while waiting leaves no timer that affects a later tooltip",
+      async (action) => {
+        const lookup = createDeferred();
+        apiMicrosoftDict.mockReturnValueOnce(lookup.promise);
+        setupWithCues(phraseCues());
+        releasePhraseOutside();
+        // 避开划选后 350ms 的 click 吞除窗口
+        await tick(8000);
+        if (action === "destroy") {
+          manager.destroy();
+          expect(video.play).not.toHaveBeenCalled();
+          setupWithCues(phraseCues());
+        } else {
+          document.querySelector(".kiss-word-tooltip-close").click();
+          expect(video.play).toHaveBeenCalledTimes(1);
+        }
+        expect(tooltip()).toBeNull();
+
+        apiMicrosoftDict.mockResolvedValue({ trs: [{ def: "definition" }] });
+        await open();
+        const panel = tooltip();
+        expect(panel).not.toBeNull();
+        lookup.resolve({ trs: [{ def: "旧结果" }] });
+        await tick(40000);
+        expect(tooltip()).toBe(panel);
+        expect(panel.textContent).not.toContain("旧结果");
+      }
+    );
+
+    test("a slow word lookup still closes on the normal hover delay", async () => {
+      apiMicrosoftDict.mockReturnValueOnce(new Promise(() => {}));
+      setupWithCues(phraseCues());
+      await open();
+      leaveCaption();
+      await tick(1999);
+      expect(tooltip()).not.toBeNull();
+      await tick(1);
+      expect(tooltip()).toBeNull();
+      expect(video.play).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -17,6 +17,12 @@ import {
 } from "./vocabularyUtils.js";
 import { normalizePhrase } from "../libs/utils.js";
 
+// 短语查询未返回时自动关闭的等待上限：取关闭延迟设置的最大值 30 秒，足够覆盖较慢的大模型接口；
+// 不沿用默认 120 秒的 HTTP 超时，避免请求卡死时视频长时间停在暂停状态
+const PHRASE_LOOKUP_MAX_WAIT_MS = 30000;
+// 关闭延迟为 0 时，等待后才显示的短语结果仍保留的可读时间
+const PHRASE_RESULT_MIN_VISIBLE_MS = 2000;
+
 function escapeHtml(text) {
   return String(text || "")
     .replace(/&/g, "&amp;")
@@ -253,6 +259,7 @@ export class WordTooltipController {
     this.hintEl = null;
     this.hintTimeout = null;
     this.lookupAbortController = null;
+    this.isPhraseLookup = false;
     this.inTooltip = false;
     this.isSelectingPhrase = false;
     this.destroyed = false;
@@ -558,7 +565,8 @@ export class WordTooltipController {
   }
 
   // 在指针已不在单词/字幕框或气泡内时按延时安排关闭；
-  // fallbackDelayMs 仅用于 closeDelayMs 为 0 且刚弹出短语气泡时，避免松手瞬间同步关闭并中止查词请求
+  // fallbackDelayMs 仅用于 closeDelayMs 为 0 且刚弹出短语气泡时，避免松手瞬间同步关闭。
+  // 短语查询未完成时只按等待上限计时，结果显示后由 showWordTooltip 换成正常的关闭延时
   scheduleClose(relatedTarget = null, { fallbackDelayMs = 0 } = {}) {
     if (
       this.destroyed ||
@@ -568,7 +576,11 @@ export class WordTooltipController {
     ) {
       return;
     }
-    const delayMs = this.closeDelayMs > 0 ? this.closeDelayMs : fallbackDelayMs;
+    const isPhrasePending =
+      this.isPhraseLookup && this.lookupAbortController !== null;
+    const delayMs = isPhrasePending
+      ? PHRASE_LOOKUP_MAX_WAIT_MS
+      : this.closeDelayMs || fallbackDelayMs;
     if (delayMs === 0) {
       this.hideWordTooltip(relatedTarget);
       return;
@@ -624,6 +636,7 @@ export class WordTooltipController {
     this.lookupAbortController?.abort();
     const lookupController = new AbortController();
     this.lookupAbortController = lookupController;
+    this.isPhraseLookup = isPhrase;
     this.tooltipEl?.remove();
     this.inTooltip = false;
     this.currentWord = word;
@@ -933,6 +946,14 @@ export class WordTooltipController {
     } finally {
       if (this.lookupAbortController === lookupController) {
         this.lookupAbortController = null;
+        // 等待期间已安排关闭（且未因移入气泡等操作取消）时，从结果显示这一刻重新计时
+        if (isPhrase && this.closeTimeout !== null) {
+          clearTimeout(this.closeTimeout);
+          this.closeTimeout = null;
+          this.scheduleClose(null, {
+            fallbackDelayMs: PHRASE_RESULT_MIN_VISIBLE_MS,
+          });
+        }
       }
       if (current()) {
         this.#positionTooltip(sourceEl);
