@@ -43,7 +43,12 @@ export class TransboxManager {
   }
 
   isEnabled() {
-    return Boolean(this.#container?.isConnected);
+    // The event controller starts detached. After first use, a removed host
+    // must still follow the existing replacement and reconnect paths.
+    return Boolean(
+      this.#container &&
+        (!this.#cleanupHostMount || this.#container.isConnected)
+    );
   }
 
   enable() {
@@ -54,9 +59,6 @@ export class TransboxManager {
       this.#container.className = "notranslate";
       isolateShadowHost(this.#container);
 
-      this.#cleanupHostMount = mountShadowHost(this.#container, undefined, {
-        onReconnect: () => this.#refreshStyles(),
-      });
       this.#shadowContainer = this.#container.attachShadow({ mode: "open" });
       const shadowRootElement = document.createElement("div");
       shadowRootElement.className = `${APP_CONSTS.boxID}_wrapper notranslate`;
@@ -84,10 +86,17 @@ export class TransboxManager {
       return;
     }
 
+    const host = this.#container;
+    const onFirstShow = () => {
+      if (host !== this.#container || this.#cleanupHostMount) return;
+      this.#cleanupHostMount = mountShadowHost(host, undefined, {
+        onReconnect: () => this.#refreshStyles(),
+      });
+    };
     this.#reactRoot.render(
       <React.StrictMode>
         <CacheProvider value={this.#cache}>
-          <Slection {...this.#props} />
+          <Slection {...this.#props} onFirstShow={onFirstShow} />
         </CacheProvider>
       </React.StrictMode>
     );

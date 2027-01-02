@@ -20,6 +20,10 @@ beforeEach(() => {
   );
 });
 
+function showPanel() {
+  act(() => lastSelectionProps().onFirstShow());
+}
+
 function lastSelectionProps() {
   const calls = Selection.mock.calls;
   return calls[calls.length - 1]?.[0];
@@ -42,6 +46,9 @@ describe("TransboxManager", () => {
       });
     });
 
+    expect(manager.isEnabled()).toBe(true);
+    expect(document.getElementById(APP_CONSTS.boxID)).toBeNull();
+    showPanel();
     expect(document.getElementById(APP_CONSTS.boxID)).not.toBeNull();
     const initialRenderCount = Selection.mock.calls.length;
     expect(lastSelectionProps().tranboxSetting.triggerMode).toBe("select");
@@ -69,6 +76,7 @@ describe("TransboxManager", () => {
       });
     });
 
+    showPanel();
     const host = document.getElementById(APP_CONSTS.boxID);
     expect(host.parentElement).toBe(document.documentElement);
     expect(host.style.getPropertyValue("all")).toBe("initial");
@@ -94,6 +102,7 @@ describe("TransboxManager", () => {
       });
     });
 
+    showPanel();
     act(() => {
       manager.update({ tranboxSetting: { transOpen: false } });
     });
@@ -118,12 +127,29 @@ describe("TransboxManager", () => {
       });
     });
 
+    expect(document.getElementById(APP_CONSTS.boxID)).toBeNull();
+    showPanel();
     expect(document.getElementById(APP_CONSTS.boxID)).not.toBeNull();
     expect(lastSelectionProps().tranboxSetting.triggerMode).toBe("click");
 
     act(() => {
       manager.disable();
     });
+  });
+
+  test("updates the idle controller and discards a pending first mount on disable", () => {
+    let manager;
+    act(() => {
+      manager = new TransboxManager({ tranboxSetting: { transOpen: true } });
+    });
+    act(() => manager.update({ uiLang: "fr" }));
+    expect(lastSelectionProps().uiLang).toBe("fr");
+    expect(document.getElementById(APP_CONSTS.boxID)).toBeNull();
+    const mount = lastSelectionProps().onFirstShow;
+    act(() => manager.disable());
+    act(() => mount());
+    expect(manager.isEnabled()).toBe(false);
+    expect(document.getElementById(APP_CONSTS.boxID)).toBeNull();
   });
 
   test("keeps API prompt resolution on update renders", () => {
@@ -203,6 +229,7 @@ describe("TransboxManager fullscreen lifecycle", () => {
         tranboxSetting: { transOpen: true, triggerMode: "select" },
       });
     });
+    showPanel();
   }
 
   function addSection() {
@@ -273,6 +300,7 @@ describe("TransboxManager fullscreen lifecycle", () => {
     expect(manager.isEnabled()).toBe(false);
 
     act(() => manager.enable());
+    showPanel();
     const newHost = document.getElementById(APP_CONSTS.boxID);
     expect(newHost).not.toBe(oldHost);
     expect(oldHost.shadowRoot.querySelector("input")).toBeNull();

@@ -58,3 +58,25 @@ test.each([
     jest.useRealTimers();
   }
 });
+
+test("attaches the host once for the first visible panel and preserves it on close", () => {
+  const onFirstShow = jest.fn();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (showBox) => {
+    useSelectionController.mockReturnValue({ showBox });
+    act(() => root.render(<Selection onFirstShow={onFirstShow} />));
+  };
+  try {
+    render(false);
+    expect(onFirstShow).not.toHaveBeenCalled();
+    expect(container.childNodes).toHaveLength(0);
+    render(true);
+    expect(onFirstShow).toHaveBeenCalledTimes(1);
+    render(false);
+    render(true);
+    expect(onFirstShow).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+  }
+});
