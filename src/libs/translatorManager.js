@@ -6,7 +6,6 @@ import {
 } from "../config";
 import { browser } from "./browser";
 import { Translator } from "./translator";
-import { InputTranslator } from "./inputTranslate";
 import { TransboxManager } from "./tranbox";
 import { shortcutRegister } from "./shortcut";
 import { sendIframeMsg, sendTopMsg } from "./iframe";
@@ -19,9 +18,6 @@ import {
   newI18n,
 } from "../config";
 import { touchTapListener } from "./touch";
-import { PopupManager } from "./popupManager";
-import { FabManager } from "./fabManager";
-import { RuleEditorManager } from "./ruleEditorManager";
 import { AreaSelectOverlay } from "./areaSelectOverlay";
 import { ImageTranslateManager } from "./imageTranslate/imageTranslateManager";
 import {
@@ -308,6 +304,11 @@ export default class TranslatorManager {
 
     // Frames keep page, selection, and hover translation, but no top-level UI.
     if (!this.#isIframe) {
+      // Keep top-frame UI out of child-frame startup without loading page scripts.
+      const { InputTranslator } = require("./inputTranslate");
+      const { PopupManager } = require("./popupManager");
+      const { FabManager } = require("./fabManager");
+      const { RuleEditorManager } = require("./ruleEditorManager");
       this._inputTranslator = new InputTranslator(
         this.#cloneConfig(this.#setting)
       );
