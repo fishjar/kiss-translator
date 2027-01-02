@@ -312,9 +312,10 @@ export async function run(isUserscript = false) {
     // 7. 匹配当前网页专用的规则 (三级规则合并：个人 > 订阅 > 内置全局)
     const rule = await matchRule(href, setting);
     const favWords = await getFavWords(rule);
-    const fabConfig = { ...(await getFabWithDefault()) };
-    // Resolve the same page preference used by the FAB visibility action.
+    // Only top-level, non-PDF runtimes create a FAB, including on SPA restarts.
+    let fabConfig = {};
     if (!isIframe && !isPdfDocument) {
+      fabConfig = { ...(await getFabWithDefault()) };
       fabConfig.isHide = isFabHiddenOnPage(fabConfig, href);
     }
 
