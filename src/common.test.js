@@ -198,6 +198,9 @@ describe("common iframe startup", () => {
 
     await run();
 
+    expect(getFabWithDefault).not.toHaveBeenCalled();
+    expect(TranslatorManager.mock.calls[0][0].fabConfig).toEqual({});
+
     expect(matchRule).toHaveBeenCalledTimes(1);
     expect(TranslatorManager).toHaveBeenCalledTimes(1);
     expect(mockTranslatorManagerStart).toHaveBeenCalledTimes(1);
@@ -304,6 +307,9 @@ describe("common iframe startup", () => {
     setContentType("application/pdf");
 
     await run();
+
+    expect(getFabWithDefault).not.toHaveBeenCalled();
+    expect(TranslatorManager.mock.calls[0][0].fabConfig).toEqual({});
 
     expect(matchRule).toHaveBeenCalledTimes(1);
     expect(TranslatorManager).toHaveBeenCalledTimes(1);

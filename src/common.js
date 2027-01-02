@@ -325,9 +325,10 @@ export async function run(isUserscript = false) {
       }
     }
     const favWords = await getFavWords(rule);
-    const fabConfig = { ...(await getFabWithDefault()) };
-    // Resolve the same page preference used by the FAB visibility action.
+    // Only top-level, non-PDF runtimes create a FAB, including on SPA restarts.
+    let fabConfig = {};
     if (!isIframe && !isPdfDocument) {
+      fabConfig = { ...(await getFabWithDefault()) };
       fabConfig.isHide = isFabHiddenOnPage(fabConfig, href);
     }
 
