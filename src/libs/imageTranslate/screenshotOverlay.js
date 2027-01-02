@@ -4,7 +4,9 @@ import { logger } from "../log";
  * @description 网页视口截图固化、全屏蒙版与可交互框选层（支持多重取消、选区保留、版面分析与线框点选）。
  */
 
-import { automaticLayoutRegions } from "./layoutSelection";
+import { canvasLayer } from "./canvasLayer";
+import { dataUrlToArrayBuffer } from "../audioPlayer";
+import { automaticLayoutRegions, manualLayoutRegions } from "./layoutSelection";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -18,6 +20,7 @@ import {
 } from "../../config";
 import { cropAndCompressImage, blobToDataUrl } from "./imageReader";
 import { downloadImageBlob } from "./downloadImage";
+import { createImageTaskId } from "./taskId";
 import DualActionButton from "../../views/ImageTranslate/DualActionButton";
 import ImageLayoutOverlay from "../../views/ImageTranslate/ImageLayoutOverlay";
 import {
@@ -32,6 +35,8 @@ export class ScreenshotOverlay {
   #selectionElement = null;
   #selectionFrame = null;
   #imgElement = null;
+  #preview = null;
+  #captureLayer = null;
   #dpr = 1;
 
   #onComplete = null;
@@ -66,6 +71,7 @@ export class ScreenshotOverlay {
   #onLayoutStart = null;
   #onLocalBusyChange = null;
   #onToggleBox = null;
+  #onRedrawPreview = null;
 
   get #busy() {
     return (
@@ -79,6 +85,35 @@ export class ScreenshotOverlay {
   setTaskState(busy) {
     this.#taskBusy = busy;
     this.#render();
+  }
+
+  ownsPreview(canvas) {
+    return this.#preview?.canvas === canvas;
+  }
+
+  // 预览层不写回截屏底图。选区已失效时释放传入的画布并通知面板保留文字结果。
+  setPreview(canvas) {
+    if ((!this.#preview && !canvas) || this.ownsPreview(canvas)) return true;
+    if (canvas && !this.#selection) {
+      canvas.width = canvas.height = 0;
+      return false;
+    }
+    this.#clearPreview();
+    if (canvas) {
+      this.#preview = { canvas, layer: canvasLayer(canvas) };
+      this.#showLayoutOverlay = false;
+    }
+    this.#render();
+    return true;
+  }
+
+  #clearPreview() {
+    if (this.#preview) {
+      const { canvas, layer } = this.#preview;
+      layer.remove();
+      canvas.width = canvas.height = 0;
+    }
+    this.#preview = null;
   }
 
   setLayoutState(regions, visible = true) {
@@ -133,6 +168,7 @@ export class ScreenshotOverlay {
     onLayoutStart,
     onLocalBusyChange,
     onToggleBox,
+    onRedrawPreview,
   }) {
     if (document.hidden || document.visibilityState !== "visible") {
       onCancel?.();
@@ -153,6 +189,7 @@ export class ScreenshotOverlay {
     this.#onLayoutStart = onLayoutStart;
     this.#onLocalBusyChange = onLocalBusyChange;
     this.#onToggleBox = onToggleBox;
+    this.#onRedrawPreview = onRedrawPreview;
     this.#layoutState = "idle";
     this.#layoutRegions = [];
     this.#showLayoutOverlay = true;
@@ -202,13 +239,30 @@ export class ScreenshotOverlay {
     }
 
     // 3. 加载图片以获取实际像素尺寸及换算 DPR
-    const img = new Image();
+    let img;
     try {
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = reject;
-        img.src = captureRes.dataUrl;
-      });
+      // 截屏来自扩展后台，直接在内存解码，严格 img-src 的页面也可使用。
+      if (typeof createImageBitmap === "function") {
+        const bytes = dataUrlToArrayBuffer(captureRes.dataUrl);
+        const bitmap = await createImageBitmap(
+          new Blob([bytes], { type: "image/png" })
+        );
+        try {
+          img = document.createElement("canvas");
+          img.width = bitmap.width;
+          img.height = bitmap.height;
+          img.getContext("2d").drawImage(bitmap, 0, 0);
+        } finally {
+          bitmap.close();
+        }
+      } else {
+        img = new Image();
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = captureRes.dataUrl;
+        });
+      }
     } catch {
       if (this.#currentSessionId === sessionId) {
         this.#onCancel?.();
@@ -226,8 +280,11 @@ export class ScreenshotOverlay {
     }
 
     this.#imgElement = img;
+    if (!img.src) this.#captureLayer = canvasLayer(img);
     this.#dpr =
-      img.naturalWidth / window.innerWidth || window.devicePixelRatio || 1;
+      (img.naturalWidth || img.width) / window.innerWidth ||
+      window.devicePixelRatio ||
+      1;
 
     // 4. 构建全屏蒙版容器
     this.#initDom();
@@ -347,6 +404,7 @@ export class ScreenshotOverlay {
   }
 
   #invalidateSelection() {
+    this.#clearPreview();
     this.setLayoutState(null);
     this.#cropSize = null;
     this.#onSelectionChange?.();
@@ -648,7 +706,7 @@ export class ScreenshotOverlay {
       this.#onLocalBusyChange?.(true);
       this.#render();
 
-      const taskId = crypto.randomUUID();
+      const taskId = createImageTaskId();
       this.#layoutTaskId = taskId;
       this.#abortController = new AbortController();
       try {
@@ -680,13 +738,7 @@ export class ScreenshotOverlay {
           return;
         }
 
-        const regions = res?.result?.layout?.regions || [];
-        if (!res?.success) throw new Error(res?.error || "分析布局失败");
-        this.#layoutRegions = regions.map((r, i) => ({
-          ...r,
-          order: i,
-          enabled: true,
-        }));
+        this.#layoutRegions = manualLayoutRegions(res, this.#i18n);
         this.#layoutState = "active";
         this.#showLayoutOverlay = true;
         this.#onLayoutChange?.(this.#layoutRegions);
@@ -789,6 +841,10 @@ export class ScreenshotOverlay {
   async #confirmSelection(action) {
     if (action === "menu" && this.#onToggleBox?.()) return;
     if (this.#busy) return;
+    if (action === "all" && this.#preview) {
+      this.setPreview(null);
+      return;
+    }
     if (!this.#selection || !this.#imgElement) {
       this.destroy();
       this.#onCancel?.();
@@ -812,6 +868,7 @@ export class ScreenshotOverlay {
       }
     }
 
+    if (action === "all" && this.#onRedrawPreview?.()) return;
     const sel = { ...this.#selection };
     const img = this.#imgElement;
     const dpr = this.#dpr;
@@ -907,6 +964,10 @@ export class ScreenshotOverlay {
         {/* 静态截屏底图 */}
         <div
           className="kt-screenshot-background"
+          ref={(node) => {
+            if (node && this.#captureLayer && !node.firstChild)
+              node.appendChild(this.#captureLayer);
+          }}
           style={{
             all: "initial",
             position: "absolute",
@@ -914,7 +975,9 @@ export class ScreenshotOverlay {
             left: 0,
             width: "100vw",
             height: "100vh",
-            backgroundImage: `url(${this.#imgElement.src})`,
+            backgroundImage: this.#captureLayer
+              ? undefined
+              : `url(${this.#imgElement.src})`,
             backgroundSize: "100% 100%",
             backgroundRepeat: "no-repeat",
             pointerEvents: "none",
@@ -998,6 +1061,26 @@ export class ScreenshotOverlay {
               <CloseRoundedIcon style={{ fontSize: "16px" }} />
             </button>
           </div>
+        )}
+
+        {hasSelection && this.#preview && (
+          <div
+            className="kt-screenshot-preview"
+            ref={(node) => {
+              const layer = this.#preview?.layer;
+              if (node && layer && node.firstChild !== layer)
+                node.replaceChildren(layer);
+            }}
+            style={{
+              all: "initial",
+              position: "absolute",
+              pointerEvents: "none",
+              left: "var(--kt-selection-x)",
+              top: "var(--kt-selection-y)",
+              width: "var(--kt-selection-width)",
+              height: "var(--kt-selection-height)",
+            }}
+          />
         )}
 
         {/* 选区高亮框 (绿色相框，避免与蓝色布局线框混淆) */}
@@ -1085,6 +1168,7 @@ export class ScreenshotOverlay {
             layoutState={this.#layoutState}
             showLayoutOverlay={this.#showLayoutOverlay}
             hasLayoutService={hasLayoutService}
+            translateState={this.#preview ? "translated" : "idle"}
             onMenuClick={() => this.#confirmSelection("menu")}
             onLayoutClick={(action) => this.#handleLayoutClick(action)}
             onTranslateClick={() => this.#confirmSelection("all")}
@@ -1102,6 +1186,7 @@ export class ScreenshotOverlay {
 
   destroy(clearHighlight = true) {
     this.#currentSessionId++;
+    this.#clearPreview();
     this.#cancelSelectionFrame();
     this.#cleanupGesture?.();
     this.#cleanupGesture = null;
@@ -1131,6 +1216,10 @@ export class ScreenshotOverlay {
     this.#container?.remove();
     this.#container = null;
     this.#reactRoot = null;
+    if (this.#captureLayer) {
+      this.#imgElement.width = this.#imgElement.height = 0;
+      this.#captureLayer = null;
+    }
     this.#imgElement = null;
     this.#selection = null;
     this.#layoutState = "idle";

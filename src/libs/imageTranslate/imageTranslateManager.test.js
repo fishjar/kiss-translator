@@ -63,6 +63,7 @@ const mockStart = jest.fn(({ onComplete }) => {
 const mockDestroy = jest.fn();
 const mockSetScreenshotLayout = jest.fn();
 const mockSetScreenshotTask = jest.fn();
+const mockSetPreview = jest.fn();
 
 jest.mock("./screenshotOverlay", () => {
   return {
@@ -76,6 +77,8 @@ jest.mock("./screenshotOverlay", () => {
       this.destroy = mockDestroy;
       this.setLayoutState = mockSetScreenshotLayout;
       this.setTaskState = mockSetScreenshotTask;
+      this.ownsPreview = () => false;
+      this.setPreview = mockSetPreview;
     },
   };
 });
@@ -105,10 +108,44 @@ describe("ImageTranslateManager", () => {
     mockReadImage.mockReset().mockResolvedValue({ blob: new Blob(["image"]) });
     mockSendBgMsg.mockReset();
     mockRealScreenshot = false;
+    mockSetPreview.mockReturnValue(true);
     mockStart.mockReset();
     mockStart.mockImplementation(({ onComplete }) => {
       onComplete?.({ blob: new Blob(["dummy"]), action: "all" });
     });
+  });
+
+  test("only the first current screenshot preview collapses the auto-opened text panel", async () => {
+    const manager = new ImageTranslateManager({ setting: {}, isIframe: false });
+    await act(async () => manager.startScreenshot());
+    const props = () =>
+      require("../../views/ImageTranslate").mock.calls.slice(-1)[0][0];
+    const callbacks = mockStart.mock.calls.slice(-1)[0][0];
+    const { onScreenshotPreview, requestVersion } = props();
+    const preview = document.createElement("canvas");
+    act(() => onScreenshotPreview(null, requestVersion));
+    expect(props().boxVisible).toBe(true);
+    mockSetPreview.mockReturnValueOnce(false);
+    act(() =>
+      onScreenshotPreview(document.createElement("canvas"), requestVersion)
+    );
+    expect(props().boxVisible).toBe(true);
+    expect(callbacks.onRedrawPreview()).toBe(false);
+    act(() => onScreenshotPreview(preview, requestVersion));
+    expect(props().boxVisible).toBe(false);
+    act(() => {
+      callbacks.onToggleBox();
+    });
+    act(() => onScreenshotPreview(preview, requestVersion));
+    expect(props().boxVisible).toBe(true);
+    act(() => callbacks.onSelectionChange());
+    mockSetPreview.mockClear();
+    act(() => onScreenshotPreview(preview, requestVersion));
+    expect(mockSetPreview).not.toHaveBeenCalled();
+    act(() => manager.destroy());
+    const late = document.createElement("canvas");
+    act(() => onScreenshotPreview(late, requestVersion));
+    expect([late.width, late.height]).toEqual([0, 0]);
   });
 
   test("synchronizes screenshot layout, selection, busy state and exit with the popup", async () => {
@@ -250,8 +287,14 @@ describe("ImageTranslateManager", () => {
       require("../../views/ImageTranslate").mock.calls.slice(-1)[0][0];
     const waitForRead = () =>
       act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    // 右键入口仍自动翻译并打开面板，悬停的翻译按钮走独立的原位流程。
+    const openPanel = (action) => {
+      if (action === "context")
+        manager.openImage(image, "all", { selectedRegions: regions });
+      else button(action).click();
+    };
     const open = async (action) => {
-      act(() => button(action).click());
+      act(() => openPanel(action));
       await waitForRead();
     };
 
@@ -299,7 +342,7 @@ describe("ImageTranslateManager", () => {
       frameSpy.mockRestore();
     });
 
-    test.each(["translate", "menu"])(
+    test.each(["context", "menu"])(
       "keeps outlines while %s waits for image data and hands off once",
       async (action) => {
         let resolveRead;
@@ -309,8 +352,8 @@ describe("ImageTranslateManager", () => {
           })
         );
         act(() => {
-          button(action).click();
-          button(action).click();
+          openPanel(action);
+          openPanel(action);
         });
         // 游离 polygon 常驻注入：模拟将来按钮内 Lucide 图标混入文档的形态，
         // 布局图形查询必须限定在布局 SVG 容器内，不受文档级污染影响。
@@ -332,9 +375,128 @@ describe("ImageTranslateManager", () => {
         expect(layoutPolygons()).toHaveLength(4);
         expect(boxProps().showBox).toBe(true);
         expect(boxProps().sourceBusy).toBe(false);
-        expect(boxProps().initialAutoTranslate).toBe(action === "translate");
+        expect(boxProps().initialAutoTranslate).toBe(action === "context");
       }
     );
+
+    test("a responsive source change invalidates a pending panel read and its outlines", async () => {
+      let finish;
+      mockReadImage.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      await open("context");
+      const stale = boxProps();
+      expect(stale.sourceBusy).toBe(true);
+      act(() => {
+        Object.defineProperty(image, "currentSrc", {
+          value: "https://example.com/other.png",
+        });
+        image.dispatchEvent(new Event("load"));
+      });
+      await act(async () => finish({ blob: new Blob(["stale"]) }));
+      act(() => stale.onLayoutDetected(regions));
+      expect(boxProps().showBox).toBe(false);
+      act(() => hover());
+      expect(layoutPolygons()).toHaveLength(0);
+      await open("menu");
+      expect(boxProps().selectedRegions).toBeNull();
+    });
+
+    test("moving to another slide cancels an in-flight layout and rejects late results", async () => {
+      const slide = image.cloneNode();
+      Object.defineProperties(slide, {
+        complete: { value: true },
+        naturalWidth: { value: 400 },
+        naturalHeight: { value: 300 },
+      });
+      slide.getBoundingClientRect = image.getBoundingClientRect;
+      document.body.appendChild(slide);
+      act(() =>
+        slide.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))
+      );
+      let finish;
+      mockSendBgMsg.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      await act(async () => button("layout").click());
+      const { taskId } = mockSendBgMsg.mock.lastCall[1];
+      await act(async () => {
+        slide.src = "other.png";
+      });
+      expect(mockSendBgMsg).toHaveBeenLastCalledWith("image_translate_cancel", {
+        taskId,
+      });
+      await act(async () =>
+        finish({ success: true, result: { layout: { regions } } })
+      );
+      expect(layoutPolygons()).toHaveLength(0);
+      await open("menu");
+      expect(boxProps().selectedRegions).toBeNull();
+    });
+
+    test.each([
+      [{ success: false, error: "layout failed" }, "layout failed"],
+      [
+        { success: true, result: { layout: { regions: [] } } },
+        "未在图片中识别到文本",
+      ],
+    ])(
+      "allows retry after a failed or empty layout analysis (%j)",
+      async (response, message) => {
+        const alert = jest.spyOn(window, "alert").mockImplementation(() => {});
+        try {
+          await open("menu");
+          act(() => boxProps().onSettingResetLayout());
+          mockSendBgMsg.mockResolvedValueOnce(response);
+          await act(async () => button("layout").click());
+          expect(alert).toHaveBeenCalledWith(message);
+          expect(button("layout").getAttribute("aria-pressed")).toBe("false");
+          await act(async () => button("layout").click());
+          expect(layoutPolygons()).toHaveLength(4);
+        } finally {
+          alert.mockRestore();
+        }
+      }
+    );
+
+    test("uses the transmitted dimensions for large images across hover and panel layouts", async () => {
+      const large = image.cloneNode();
+      Object.defineProperties(large, {
+        complete: { value: true },
+        naturalWidth: { value: 4096 },
+        naturalHeight: { value: 3072 },
+      });
+      large.getBoundingClientRect = image.getBoundingClientRect;
+      document.body.appendChild(large);
+      mockReadImage.mockResolvedValue({
+        blob: new Blob(["scaled"]),
+        width: 2048,
+        height: 1536,
+      });
+      const viewBox = () =>
+        document
+          .querySelector(".kt-image-layout-overlay")
+          .getAttribute("viewBox");
+      const hoverLarge = () =>
+        large.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      act(() => hoverLarge());
+      await act(async () => button("layout").click());
+      expect(viewBox()).toBe("0 0 2048 1536");
+      await open("menu");
+      expect(viewBox()).toBe("0 0 2048 1536");
+      act(() => boxProps().onSettingResetLayout());
+      act(() => boxProps().onLayoutDetected(regions));
+      expect(viewBox()).toBe("0 0 2048 1536");
+      act(() => manager.closeBox());
+      act(() => hoverLarge());
+      expect(viewBox()).toBe("0 0 2048 1536");
+      act(() => hover());
+      expect(viewBox()).toBe("0 0 400 300");
+    });
 
     test("retains disabled regions after translation, re-hover, and visibility toggles", async () => {
       // 选中区域为两枚 polygon（衬底在下、内核在上），
@@ -345,7 +507,7 @@ describe("ImageTranslateManager", () => {
           new MouseEvent("click", { bubbles: true })
         )
       );
-      await open("translate");
+      await open("menu");
       expect(boxProps().selectedRegions[1].enabled).toBe(false);
       act(() => boxProps().onLayoutDetected(regions));
       // 区域 2 禁用后无衬底：其内核落到索引 2（区域 1 选中态占 0/1）。
@@ -406,12 +568,12 @@ describe("ImageTranslateManager", () => {
       );
       act(() => hover());
       expect(document.querySelectorAll("polygon")).toHaveLength(0);
-      await open("translate");
+      await open("menu");
       expect(boxProps().selectedRegions).toBeNull();
     });
 
     test("preserves layout on OCR changes and invalidates it on layout service changes", async () => {
-      await open("translate");
+      await open("menu");
       act(() =>
         manager.updateSetting({
           ...setting,
@@ -437,7 +599,7 @@ describe("ImageTranslateManager", () => {
       expect(mockSendBgMsg).toHaveBeenCalledTimes(1);
     });
 
-    test.each(["translate", "menu"])(
+    test.each(["context", "menu"])(
       "keeps the selection after a %s read failure and allows retry",
       async (action) => {
         mockReadImage.mockRejectedValueOnce(new Error("read failed"));
@@ -449,7 +611,7 @@ describe("ImageTranslateManager", () => {
         await waitForRead();
         expect(boxProps().sourceError).toBe("");
         expect(boxProps().showBox).toBe(true);
-        expect(boxProps().initialAutoTranslate).toBe(action === "translate");
+        expect(boxProps().initialAutoTranslate).toBe(action === "context");
       }
     );
 
@@ -460,7 +622,7 @@ describe("ImageTranslateManager", () => {
           resolveRead = resolve;
         })
       );
-      act(() => button("translate").click());
+      act(() => button("menu").click());
       await waitForRead();
       act(() => manager.closeBox());
       await act(async () => resolveRead({ blob: new Blob(["image"]) }));
@@ -469,7 +631,7 @@ describe("ImageTranslateManager", () => {
     });
 
     test("closing before the first paint skips image preparation", async () => {
-      act(() => button("translate").click());
+      act(() => button("menu").click());
       act(() => boxProps().onCancelSource());
       await waitForRead();
       expect(mockReadImage).toHaveBeenCalledTimes(1);
@@ -483,7 +645,7 @@ describe("ImageTranslateManager", () => {
           resolveRead = resolve;
         })
       );
-      await open("translate");
+      await open("context");
       const version = boxProps().requestVersion;
       act(() => button("menu").click());
       expect(boxProps().boxVisible).toBe(false);
@@ -497,7 +659,7 @@ describe("ImageTranslateManager", () => {
       expect(mockReadImage).toHaveBeenCalledTimes(2); // analysis plus a single preparation
     });
 
-    test.each(["menu", "translate", "layout", "hidden"])(
+    test.each(["menu", "context", "layout", "hidden"])(
       "clears %s UI before screenshot capture and retains only cached layout",
       async (state) => {
         if (state !== "layout") await open(state === "hidden" ? "menu" : state);
@@ -534,7 +696,7 @@ describe("ImageTranslateManager", () => {
     );
 
     test("switches to another image's layout and rejects the previous popup callbacks", async () => {
-      await open("translate");
+      await open("menu");
       const stale = boxProps();
       const other = image.cloneNode();
       Object.defineProperties(other, {
@@ -570,7 +732,7 @@ describe("ImageTranslateManager", () => {
           resolveRead = resolve;
         })
       );
-      await open("translate");
+      await open("menu");
       mockStart.mockImplementation(() => {});
       await act(async () => manager.startScreenshot());
       await act(async () => resolveRead({ blob: new Blob(["late image"]) }));
@@ -809,75 +971,157 @@ describe("ImageTranslateManager", () => {
       ).not.toBeNull();
     });
 
-    test.each(["move", "resize", "unchanged", "unopened", "small", "failure"])(
-      "%s cancellation settles the source and permits another gesture",
-      async (scenario) => {
-        if (scenario !== "unopened") {
-          await act(async () =>
-            root().querySelector(".kt-image-dual-btn--menu").click()
+    const openPreview = async (partial = false) => {
+      await act(async () =>
+        root().querySelector(".kt-image-dual-btn--menu").click()
+      );
+      const { onScreenshotPreview, requestVersion, imageBlob } = props();
+      const canvas = document.createElement("canvas");
+      act(() => onScreenshotPreview(canvas, requestVersion, partial));
+      expect(canvas.isConnected).toBe(true);
+      return { imageBlob, canvas, onScreenshotPreview, requestVersion };
+    };
+    const drag = (target, startX = 150, endX = 170, endY = 180) => {
+      act(() => {
+        pointer(target, "pointerdown", startX, 150);
+        pointer(document, "pointermove", endX, endY);
+      });
+    };
+    const cancel = () =>
+      act(async () => pointer(document, "pointercancel", 170, 180));
+    const nextSelection = async () => {
+      await act(async () => {
+        pointer(root().firstElementChild, "pointerdown", 20, 20);
+        pointer(document, "pointermove", 80, 80);
+        pointer(document, "pointerup", 80, 80);
+      });
+      expect(
+        root().firstElementChild.style.getPropertyValue("--kt-selection-x")
+      ).toBe("20px");
+    };
+    const expectNewSource = async () => {
+      await nextSelection();
+      expect(props().imageBlob).toBeInstanceOf(Blob);
+      expect(props().sourceBusy).toBe(false);
+    };
+    const togglePreview = () =>
+      act(async () =>
+        root().querySelector(".kt-image-dual-btn--translate").click()
+      );
+
+    test("a stale callback cannot release the current screenshot preview", async () => {
+      const { canvas, onScreenshotPreview, requestVersion } =
+        await openPreview();
+      const size = [canvas.width, canvas.height];
+      act(() => onScreenshotPreview(canvas, requestVersion - 1));
+      expect(canvas.isConnected).toBe(true);
+      expect([canvas.width, canvas.height]).toEqual(size);
+    });
+
+    test("restoring a complete preview frees the canvas and redisplays without recropping", async () => {
+      const { canvas, imageBlob, requestVersion } = await openPreview();
+      await togglePreview();
+      expect(canvas.width).toBe(0);
+      await togglePreview();
+      expect(mockCropImage).toHaveBeenCalledTimes(1);
+      expect(props().imageBlob).toBe(imageBlob);
+      expect(props()).toMatchObject({
+        requestVersion,
+        screenshotPreviewVersion: 1,
+      });
+
+      // A failed redraw reports no canvas. The next attempt must run normally.
+      act(() => props().onScreenshotPreview(null, requestVersion));
+      await togglePreview();
+      expect(mockCropImage).toHaveBeenCalledTimes(2);
+      expect(props().requestVersion).not.toBe(requestVersion);
+    });
+
+    test.each(["partial result", "new settings", "new selection"])(
+      "does not reuse a screenshot preview after %s",
+      async (change) => {
+        await openPreview(change === "partial result");
+        await togglePreview();
+        if (change === "new settings") {
+          act(() =>
+            manager.updateSetting({ imageTranslateSetting: { toLang: "ja" } })
           );
         }
-        const previousBlob = scenario !== "unopened" ? props().imageBlob : null;
-        if (scenario === "failure")
-          mockCropImage.mockRejectedValueOnce(new Error("crop failed"));
-        act(() => {
-          const resize = scenario === "resize";
-          pointer(
-            resize
-              ? root().querySelectorAll(".kt-screenshot-handle")[4]
-              : root().firstElementChild,
-            "pointerdown",
-            scenario === "small" ? 500 : 150,
-            150
-          );
-          if (scenario !== "unchanged")
-            pointer(
-              document,
-              "pointermove",
-              scenario === "small" ? 505 : 170,
-              scenario === "small" ? 155 : 180
-            );
-        });
-        if (!["unchanged", "unopened"].includes(scenario)) {
-          expect(props().imageBlob).toBeNull();
-          expect(props().sourceBusy).toBe(true);
-        }
-        await act(async () => pointer(document, "pointercancel", 170, 180));
-        if (scenario === "small") {
-          expect(root()).toBeNull();
-          expect(props().showBox).toBe(false);
-          expect(props().sourceBusy).toBe(false);
-          return;
-        }
-        if (scenario === "unopened") {
-          expect(document.getElementById(APP_CONSTS.imageBoxID)).toBeNull();
-          expect(mockCropImage).not.toHaveBeenCalled();
-        } else {
-          expect(props().sourceBusy).toBe(false);
-          expect(props().initialAutoTranslate).toBe(false);
-          if (scenario === "unchanged")
-            expect(props().imageBlob).toBe(previousBlob);
-          else if (scenario === "failure")
-            expect(alertSpy).toHaveBeenCalledWith("crop failed");
-          else {
-            expect(props().imageBlob).toBeInstanceOf(Blob);
-            expect(props().imageBlob).not.toBe(previousBlob);
-          }
-        }
-        await act(async () => {
-          pointer(root().firstElementChild, "pointerdown", 20, 20);
-          pointer(document, "pointermove", 80, 80);
-          pointer(document, "pointerup", 80, 80);
-        });
-        expect(
-          root().firstElementChild.style.getPropertyValue("--kt-selection-x")
-        ).toBe("20px");
-        if (scenario !== "unopened") {
-          expect(props().imageBlob).toBeInstanceOf(Blob);
-          expect(props().sourceBusy).toBe(false);
-        }
+        if (change === "new selection") await nextSelection();
+        const version = props().requestVersion;
+        await togglePreview();
+        expect(props().requestVersion).not.toBe(version);
+        expect(props().initialAutoTranslate).toBe(true);
       }
     );
+
+    test.each(["move", "resize"])(
+      "%s cancellation replaces the source and rejects late previews for the old selection",
+      async (gesture) => {
+        const previous = await openPreview();
+        drag(
+          gesture === "resize"
+            ? root().querySelectorAll(".kt-screenshot-handle")[4]
+            : root().firstElementChild
+        );
+        expect(props().imageBlob).toBeNull();
+        expect(props().sourceBusy).toBe(true);
+        expect(previous.canvas.width).toBe(0);
+        await cancel();
+        expect(props().sourceBusy).toBe(false);
+        expect(props().initialAutoTranslate).toBe(false);
+        expect(props().imageBlob).toBeInstanceOf(Blob);
+        expect(props().imageBlob).not.toBe(previous.imageBlob);
+        const late = document.createElement("canvas");
+        act(() => previous.onScreenshotPreview(late, previous.requestVersion));
+        expect([late.width, late.height]).toEqual([0, 0]);
+        expect(root().querySelector(".kt-screenshot-preview")).toBeNull();
+        await expectNewSource();
+      }
+    );
+
+    test("cancelling without movement keeps the original crop and preview", async () => {
+      const previous = await openPreview();
+      act(() => pointer(root().firstElementChild, "pointerdown", 150, 150));
+      await cancel();
+      expect(props().sourceBusy).toBe(false);
+      expect(props().initialAutoTranslate).toBe(false);
+      expect(props().imageBlob).toBe(previous.imageBlob);
+      expect(previous.canvas.isConnected).toBe(true);
+      await expectNewSource();
+    });
+
+    test("cancelling an unopened selection skips the crop and still permits another gesture", async () => {
+      drag(root().firstElementChild);
+      await cancel();
+      expect(document.getElementById(APP_CONSTS.imageBoxID)).toBeNull();
+      expect(mockCropImage).not.toHaveBeenCalled();
+      await nextSelection();
+    });
+
+    test("cancelling a tiny new selection closes the screenshot session", async () => {
+      await openPreview();
+      drag(root().firstElementChild, 500, 505, 155);
+      expect(props().imageBlob).toBeNull();
+      expect(props().sourceBusy).toBe(true);
+      await cancel();
+      expect(root()).toBeNull();
+      expect(props().showBox).toBe(false);
+      expect(props().sourceBusy).toBe(false);
+    });
+
+    test("a failed recrop on cancellation releases the toolbar for a new selection", async () => {
+      await openPreview();
+      mockCropImage.mockRejectedValueOnce(new Error("crop failed"));
+      drag(root().firstElementChild);
+      expect(props().imageBlob).toBeNull();
+      expect(props().sourceBusy).toBe(true);
+      await cancel();
+      expect(props().sourceBusy).toBe(false);
+      expect(props().initialAutoTranslate).toBe(false);
+      expect(alertSpy).toHaveBeenCalledWith("crop failed");
+      await expectNewSource();
+    });
   });
 
   test("initializes without mounting container until openBox is called", () => {

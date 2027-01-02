@@ -20,10 +20,17 @@ import {
 import { sendBgMsg } from "../../libs/msg";
 import { blobToDataUrl } from "../../libs/imageTranslate/imageReader";
 import { browser } from "../../libs/browser";
-import { recognitionFeature } from "../../fileTranslation/recognition";
+import {
+  hasCompleteCoordinates,
+  recognitionFeature,
+} from "../../fileTranslation/recognition";
+import { renderTranslatedCanvas } from "../../libs/imageTranslate/synthesize";
+import { createImageTaskId } from "../../libs/imageTranslate/taskId";
 import {
   automaticLayoutRegions,
+  imageDrawingRows,
   isStaleAutomaticLayout,
+  manualLayoutRegions,
 } from "../../libs/imageTranslate/layoutSelection";
 
 export default function ImageTranslateBox({
@@ -39,6 +46,8 @@ export default function ImageTranslateBox({
   onLayoutDetected,
   onSettingResetLayout,
   onTaskStateChange,
+  onScreenshotPreview,
+  screenshotPreviewVersion = 0,
   sourceBusy = false,
   sourceError = "",
   onCancelSource,
@@ -195,6 +204,58 @@ export default function ImageTranslateBox({
     .join(";");
   const lastRegionsKeyRef = useRef(currentRegionsKey);
 
+  // 截图沿用面板已完成的识别和翻译。选区变化、重试或退出后，过期的异步绘制不能回填。
+  useEffect(() => {
+    if (!onScreenshotPreview || !showBox) return;
+    onScreenshotPreview(null, requestVersion);
+    if (
+      busy ||
+      sourceBusy ||
+      error ||
+      sourceError ||
+      !imageBlob ||
+      !hasCompleteCoordinates(items, "original")
+    )
+      return;
+    const { rows, preservePolygons, partial } = imageDrawingRows(
+      items,
+      selectedRegions
+    );
+    if (!rows.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    renderTranslatedCanvas(imageBlob, rows, { preservePolygons, signal }).then(
+      (canvas) => {
+        if (!canvas) return;
+        if (signal.aborted) {
+          canvas.width = canvas.height = 0;
+          return;
+        }
+        // 有缺失项时面板继续显示错误和重试按钮。
+        onScreenshotPreview(
+          canvas,
+          requestVersion,
+          partial || recognitionErrors.length > 0
+        );
+      }
+    );
+    return () => controller.abort();
+  }, [
+    onScreenshotPreview,
+    screenshotPreviewVersion,
+    requestVersion,
+    showBox,
+    busy,
+    sourceBusy,
+    error,
+    sourceError,
+    imageBlob,
+    items,
+    recognitionErrors,
+    selectedRegions,
+    currentRegionsKey,
+  ]);
+
   useEffect(() => {
     layoutRegionsRef.current = selectedRegions;
   }, [selectedRegions, requestVersion, currentRegionsKey]);
@@ -261,7 +322,7 @@ export default function ImageTranslateBox({
         return;
       }
 
-      const taskId = crypto.randomUUID();
+      const taskId = createImageTaskId();
       currentTaskIdRef.current = taskId;
       progressSequenceRef.current = 0;
       setRecognitionProgress(null);
@@ -305,11 +366,13 @@ export default function ImageTranslateBox({
         const response = await sendBgMsg(MSG_IMAGE_TRANSLATE_EXECUTE, {
           taskId,
           action: finalAction,
+          ...(onScreenshotPreview && { keepLineCoordinates: true }),
           dataUrl: isTranslateOnly ? undefined : dataUrl,
           items: isTranslateOnly ? items : undefined,
           selectedRegions:
             finalAction === "layout" ||
-            (recognitionIncludesLayout &&
+            // 截图的自动线框可能来自上轮的逐行 OCR。仅在用户手动选区后分区识别。
+            ((onScreenshotPreview || recognitionIncludesLayout) &&
               automaticLayoutRegions.has(layoutRegionsRef.current))
               ? undefined
               : (layoutRegionsRef.current ?? undefined),
@@ -325,12 +388,12 @@ export default function ImageTranslateBox({
           if (Array.isArray(response.result.recognitionErrors)) {
             setRecognitionErrors(response.result.recognitionErrors);
           }
-          if (response.result.layout?.regions) {
-            const replace = finalAction === "layout";
-            const regions = rememberLayout(
-              response.result.layout.regions,
-              replace
-            );
+          const replace = finalAction === "layout";
+          const layout = replace
+            ? manualLayoutRegions(response, i18n)
+            : response.result.layout?.regions;
+          if (layout?.length) {
+            const regions = rememberLayout(layout, replace);
             onLayoutDetected?.(regions, { replace });
           }
           const resItems = response.result.items || [];
@@ -380,6 +443,7 @@ export default function ImageTranslateBox({
       items,
       imageDataUrl,
       imageBlob,
+      onScreenshotPreview,
       onLayoutDetected,
       rememberLayout,
       recognitionIncludesLayout,
@@ -409,7 +473,7 @@ export default function ImageTranslateBox({
       const sourceText = targetItem.original || targetItem.text;
       if (!sourceText) return;
 
-      const taskId = crypto.randomUUID();
+      const taskId = createImageTaskId();
       currentTaskIdRef.current = taskId;
       progressSequenceRef.current = 0;
       setRecognitionProgress(null);
@@ -507,7 +571,7 @@ export default function ImageTranslateBox({
         ) {
           setItems(msg.args.items);
         }
-        if (msg.args.layout?.regions) {
+        if (msg.args.layout?.regions?.length) {
           const regions = rememberLayout(msg.args.layout.regions);
           onLayoutDetected?.(regions);
         }

@@ -9,11 +9,15 @@ import ImageTranslateContent from "./ImageTranslateContent";
 import DraggableResizable from "../Selection/DraggableResizable";
 import { sendBgMsg } from "../../libs/msg";
 import { MSG_IMAGE_TRANSLATE_EXECUTE } from "../../config/msg";
+import { renderTranslatedCanvas } from "../../libs/imageTranslate/synthesize";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.crypto = require("crypto").webcrypto;
 
 jest.mock("../../libs/msg", () => ({ sendBgMsg: jest.fn() }));
+jest.mock("../../libs/imageTranslate/synthesize", () => ({
+  renderTranslatedCanvas: jest.fn(),
+}));
 let mockProgressListener;
 jest.mock("../../libs/browser", () => ({
   browser: {
@@ -79,6 +83,167 @@ describe("ImageTranslateBox staged actions", () => {
     };
     act(() => root.render(<ImageTranslateBox {...props} />));
     sendBgMsg.mockClear();
+  });
+
+  test("translation and single-line retry get distinct task IDs without randomUUID", async () => {
+    const original = globalThis.crypto;
+    globalThis.crypto = {
+      getRandomValues: original.getRandomValues.bind(original),
+    };
+    try {
+      sendBgMsg.mockResolvedValueOnce({
+        success: true,
+        result: { items: [{ original: "hello", error: "timeout" }] },
+      });
+      await act(async () => header().onRunAction("all"));
+      sendBgMsg.mockResolvedValueOnce({
+        success: true,
+        result: { items: [{ translation: "你好" }] },
+      });
+      await act(async () => content().onRetryItem(0));
+      const [first, retry] = sendBgMsg.mock.calls.map(
+        ([, args]) => args.taskId
+      );
+      expect(first).toEqual(expect.stringMatching(/.+/));
+      expect(retry).toEqual(expect.stringMatching(/.+/));
+      expect(retry).not.toBe(first);
+      expect(content().items[0].translation).toBe("你好");
+    } finally {
+      globalThis.crypto = original;
+    }
+  });
+
+  test("screenshots reuse translated lines and discard late previews after a new crop", async () => {
+    const onScreenshotPreview = jest.fn();
+    const imageBlob = new Blob(["original"]);
+    const translated = document.createElement("canvas");
+    const poly = [
+      [2, 4],
+      [12, 4],
+      [12, 15],
+      [2, 15],
+    ];
+    const items = [{ original: "text", translation: "译文", poly }];
+    act(() =>
+      root.render(
+        <ImageTranslateBox
+          {...props}
+          imageBlob={imageBlob}
+          onScreenshotPreview={onScreenshotPreview}
+        />
+      )
+    );
+    sendBgMsg.mockResolvedValue({ success: true, result: { items } });
+    renderTranslatedCanvas.mockResolvedValueOnce(translated);
+    await act(async () => header().onRunAction("all"));
+    expect(sendBgMsg).toHaveBeenCalledTimes(1);
+    expect(sendBgMsg).toHaveBeenCalledWith(
+      MSG_IMAGE_TRANSLATE_EXECUTE,
+      expect.objectContaining({ keepLineCoordinates: true })
+    );
+    expect(renderTranslatedCanvas).toHaveBeenCalledWith(
+      imageBlob,
+      [{ source: "text", target: "译文", poly }],
+      { preservePolygons: [], signal: expect.any(AbortSignal) }
+    );
+    expect(onScreenshotPreview).toHaveBeenLastCalledWith(translated, 1, false);
+    let finish;
+    renderTranslatedCanvas.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    await act(async () => header().onRunAction("all"));
+    const { signal } = renderTranslatedCanvas.mock.calls[1][2];
+    expect(signal.aborted).toBe(false);
+    act(() =>
+      root.render(
+        <ImageTranslateBox
+          {...props}
+          requestVersion={2}
+          sourceBusy
+          onScreenshotPreview={onScreenshotPreview}
+        />
+      )
+    );
+    expect(signal.aborted).toBe(true);
+    await act(async () => finish(translated));
+    expect(translated.width).toBe(0);
+    expect(onScreenshotPreview).toHaveBeenLastCalledWith(null, 2);
+  });
+
+  test("screenshot OCR ignores automatic line boxes but honors edited regions", async () => {
+    const screenshot = { ...props, onScreenshotPreview: jest.fn() };
+    act(() =>
+      root.render(<ImageTranslateBox {...screenshot} selectedRegions={null} />)
+    );
+    sendBgMsg.mockResolvedValue({
+      success: true,
+      result: { items: [], layout: { regions } },
+    });
+    await act(async () => header().onRunAction("recognize"));
+    const detected = props.onLayoutDetected.mock.lastCall[0];
+    act(() =>
+      root.render(
+        <ImageTranslateBox
+          {...screenshot}
+          requestVersion={2}
+          selectedRegions={detected}
+        />
+      )
+    );
+    await act(async () => header().onRunAction("recognize"));
+    expect(sendBgMsg.mock.lastCall[1].selectedRegions).toBeUndefined();
+
+    const edited = detected.map((region) => ({ ...region, enabled: false }));
+    act(() =>
+      root.render(
+        <ImageTranslateBox {...screenshot} selectedRegions={edited} />
+      )
+    );
+    await act(async () => header().onRunAction("recognize"));
+    expect(sendBgMsg.mock.lastCall[1].selectedRegions).toEqual(edited);
+  });
+
+  test("redraws a screenshot locally but never replays an old preview after a failed retry", async () => {
+    const screenshot = {
+      ...props,
+      imageBlob: new Blob(["crop"]),
+      onScreenshotPreview: jest.fn(),
+    };
+    const item = {
+      original: "hi",
+      translation: "你好",
+      poly: [
+        [0, 0],
+        [60, 0],
+        [60, 20],
+        [0, 20],
+      ],
+    };
+    renderTranslatedCanvas.mockImplementation(async () =>
+      document.createElement("canvas")
+    );
+    sendBgMsg.mockResolvedValueOnce({
+      success: true,
+      result: { items: [item] },
+    });
+    act(() => root.render(<ImageTranslateBox {...screenshot} />));
+    await act(async () => header().onRunAction("all"));
+    await act(async () =>
+      root.render(
+        <ImageTranslateBox {...screenshot} screenshotPreviewVersion={1} />
+      )
+    );
+    expect(renderTranslatedCanvas).toHaveBeenCalledTimes(2);
+    expect(sendBgMsg).toHaveBeenCalledTimes(1);
+
+    sendBgMsg.mockResolvedValueOnce({ success: false, error: "failed" });
+    await act(async () => header().onRunAction("all"));
+    expect(content().error).toBe("failed");
+    expect(screenshot.onScreenshotPreview).toHaveBeenLastCalledWith(null, 1);
+    expect(renderTranslatedCanvas).toHaveBeenCalledTimes(2);
   });
 
   test("keeps only the title in the fixed header and puts settings and results in the scrollable body", () => {
@@ -589,6 +754,19 @@ describe("ImageTranslateBox staged actions", () => {
       header().onSettingChange({ ...scene, layoutApiSlug: "other-layout" })
     );
     expect(props.onSettingResetLayout).toHaveBeenCalledTimes(1);
+  });
+
+  test("an empty layout response leaves whole-image recognition available", async () => {
+    sendBgMsg.mockResolvedValueOnce({
+      success: true,
+      result: { layout: { regions: [] } },
+    });
+    await act(async () => header().onRunAction("layout"));
+    expect(content().error).toBeTruthy();
+    expect(props.onLayoutDetected).not.toHaveBeenCalled();
+    sendBgMsg.mockResolvedValueOnce({ success: true, result: { items: [] } });
+    await act(async () => header().onRunAction("recognize"));
+    expect(sendBgMsg.mock.lastCall[1].selectedRegions).toBeUndefined();
   });
 
   test("layout failure retries layout and ignores a cancelled late result", async () => {

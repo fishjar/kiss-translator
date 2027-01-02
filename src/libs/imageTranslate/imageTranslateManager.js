@@ -18,9 +18,13 @@ import { ImageHoverDetector } from "./imageHoverDetector";
 import { ScreenshotOverlay } from "./screenshotOverlay";
 import { ImageSourceHighlight } from "./imageSourceHighlight";
 import ImageLayoutOverlay from "../../views/ImageTranslate/ImageLayoutOverlay";
-import { readImageAsBlob } from "./imageReader";
 import ImageTranslate from "../../views/ImageTranslate";
-import { automaticLayoutRegions } from "./layoutSelection";
+import {
+  automaticLayoutRegions,
+  layoutDimensions,
+  readLayoutBlob,
+  watchImageSource,
+} from "./layoutSelection";
 
 export class ImageTranslateManager {
   #setting;
@@ -34,6 +38,7 @@ export class ImageTranslateManager {
 
   // 原图布局线框全局挂载
   #currentImageElement = null;
+  #sourceWatcher = null;
   #layoutOverlayContainer = null;
   #layoutOverlayReactRoot = null;
   #layoutRegions = [];
@@ -41,6 +46,7 @@ export class ImageTranslateManager {
   #sourceType = "image";
   #requestVersion = 0;
   #screenshotSession = 0;
+  #reusablePreviewVersion = null;
   #imageAction = "menu";
   #onScreenshotSessionChange;
   #screenshotActive = false;
@@ -85,9 +91,10 @@ export class ImageTranslateManager {
       rule: this.#rule,
       isIframe: this.#isIframe,
       i18n: this.#i18n,
-      onActivateImage: (imageElement) => {
+      onActivateImage: (imageElement, { inline = false } = {}) => {
         if (
           this.#sourceType === "screenshot" ||
+          (inline && this.#boxProps.showBox) ||
           (this.#currentImageElement &&
             imageElement !== this.#currentImageElement)
         ) {
@@ -134,11 +141,37 @@ export class ImageTranslateManager {
     return this.#prepareImage(imageElement, action);
   }
 
+  #showScreenshotPreview = (preview, version, partial = false) => {
+    if (
+      !this.#screenshotOverlay ||
+      this.#sourceType !== "screenshot" ||
+      version !== this.#boxProps.requestVersion
+    ) {
+      // 合成可能晚于重选或退出。只回收未被当前预览层持有的画布。
+      if (preview && !this.#screenshotOverlay?.ownsPreview(preview))
+        preview.width = preview.height = 0;
+      return;
+    }
+    const complete =
+      this.#screenshotOverlay.setPreview(preview) && preview && !partial;
+    this.#reusablePreviewVersion = complete ? version : null;
+    // 工具栏直译成功时只收起一次。纯文本服务保留面板，手动打开菜单也不再自动收起。
+    if (complete && this.#boxProps.initialAutoTranslate) {
+      this.#boxProps = {
+        ...this.#boxProps,
+        initialAutoTranslate: false,
+        boxVisible: false,
+      };
+      this.#render();
+    }
+  };
+
   #toggleBox() {
     if (!this.#boxProps.showBox) return false;
     this.#boxProps = {
       ...this.#boxProps,
       boxVisible: this.#boxProps.boxVisible === false,
+      initialAutoTranslate: false,
     };
     this.#render();
     return true;
@@ -148,7 +181,9 @@ export class ImageTranslateManager {
     this.#imageAction = action;
     const version = this.#boxProps.requestVersion;
     const isCurrent = () =>
-      this.#boxProps.showBox && this.#boxProps.requestVersion === version;
+      this.#boxProps.showBox &&
+      this.#boxProps.requestVersion === version &&
+      this.#sourceWatcher?.isCurrent();
     this.#boxProps = { ...this.#boxProps, sourceBusy: true, sourceError: "" };
     flushSync(() => this.#render());
     // 让弹框先完成绘制，再开始 Canvas 导出或跨域读取。
@@ -157,7 +192,7 @@ export class ImageTranslateManager {
     );
     if (!isCurrent()) return;
     try {
-      const { blob } = await readImageAsBlob(imageElement);
+      const blob = await readLayoutBlob(imageElement);
       if (!isCurrent()) return;
       this.#boxProps = {
         ...this.#boxProps,
@@ -214,6 +249,22 @@ export class ImageTranslateManager {
     if (!isCurrent()) return;
     this.#screenshotOverlay?.start({
       onToggleBox: () => isCurrent() && this.#toggleBox(),
+      onRedrawPreview: () => {
+        // 恢复原图时已释放画布。仅在同一选区的完整译文仍有效时让面板重绘，
+        // 不变更 requestVersion，否则会清空已有识别结果并重复请求。
+        if (
+          !isCurrent() ||
+          this.#reusablePreviewVersion !== this.#boxProps.requestVersion
+        )
+          return false;
+        this.#boxProps = {
+          ...this.#boxProps,
+          screenshotPreviewVersion:
+            (this.#boxProps.screenshotPreviewVersion || 0) + 1,
+        };
+        this.#render();
+        return true;
+      },
       onComplete: ({
         blob,
         action,
@@ -431,8 +482,7 @@ export class ImageTranslateManager {
       <ImageLayoutOverlay
         regions={this.#layoutRegions}
         imageRect={rect}
-        naturalWidth={this.#currentImageElement.naturalWidth}
-        naturalHeight={this.#currentImageElement.naturalHeight}
+        {...layoutDimensions(this.#currentImageElement)}
         visible={this.#showLayoutOverlay}
         onToggleRegion={(idx) => {
           this.#layoutRegions = this.#layoutRegions.map((r, i) =>
@@ -503,6 +553,10 @@ export class ImageTranslateManager {
     this.#currentImageElement = imageElement;
     this.#showLayoutOverlay = showLayoutOverlay;
     if (imageElement) {
+      // 面板打开后鼠标可以移到别处，因此需独立跟踪原节点，不能依赖当前悬停图片。
+      this.#sourceWatcher = watchImageSource(imageElement, () =>
+        this.closeBox()
+      );
       this.#sourceHighlight.highlight(imageElement);
     }
     if (selectedRegions && selectedRegions.length > 0) {
@@ -524,6 +578,8 @@ export class ImageTranslateManager {
     this.#boxProps = {
       showBox: true,
       boxVisible: true,
+      onScreenshotPreview:
+        sourceType === "screenshot" ? this.#showScreenshotPreview : undefined,
       imageBlob: blob,
       imageDataUrl: dataUrl,
       selectedRegions,
@@ -541,10 +597,15 @@ export class ImageTranslateManager {
    */
   closeBox({ keepScreenshotActive = false } = {}) {
     this.#screenshotSession++;
+    const sourceChanged =
+      this.#sourceWatcher && !this.#sourceWatcher.isCurrent();
+    this.#sourceWatcher?.disconnect();
+    this.#sourceWatcher = null;
     // 先作废所有回调，再同步提交关闭状态，立即取消组件持有的任务。
     this.#boxProps = {
       ...this.#boxProps,
       showBox: false,
+      onScreenshotPreview: undefined,
       imageBlob: null,
       imageDataUrl: null,
       selectedRegions: null,
@@ -554,7 +615,14 @@ export class ImageTranslateManager {
       requestVersion: ++this.#requestVersion,
     };
     flushSync(() => {
-      if (this.#currentImageElement && this.#layoutRegions.length) {
+      if (sourceChanged) {
+        this.#hoverDetector?.setLayoutState(
+          "idle",
+          [],
+          true,
+          this.#currentImageElement
+        );
+      } else if (this.#currentImageElement && this.#layoutRegions.length) {
         this.#hoverDetector?.setLayoutState(
           "active",
           this.#layoutRegions,
@@ -587,6 +655,12 @@ export class ImageTranslateManager {
    * 更新设置
    */
   updateSetting(setting) {
+    if (
+      this.#reusablePreviewVersion != null &&
+      JSON.stringify(this.#setting?.imageTranslateSetting) !==
+        JSON.stringify(setting?.imageTranslateSetting)
+    )
+      this.#reusablePreviewVersion = null;
     this.#setting = setting;
     this.#i18n = newI18n(this.#setting?.uiLang || "zh");
     const layoutChanged = this.#hoverDetector?.updateConfig(

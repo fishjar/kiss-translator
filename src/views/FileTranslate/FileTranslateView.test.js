@@ -2182,7 +2182,10 @@ describe("FileTranslatePage (M2 UI)", () => {
           })
       );
       await act(async () => button("一键翻译").click());
+      const { signal } = lib.synthesizeTranslatedImage.mock.calls[0][2];
+      expect(signal.aborted).toBe(false);
       await upload("replacement.png");
+      expect(signal.aborted).toBe(true);
       await act(async () => resolve(new Blob(["old image"])));
       expect(container.querySelector('img[alt="译图结果"]')).toBeNull();
       await openMenu();

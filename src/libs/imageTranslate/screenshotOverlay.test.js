@@ -4,7 +4,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import DraggableResizable from "../../views/Selection/DraggableResizable";
 import { ScreenshotOverlay } from "./screenshotOverlay";
-import { APP_CONSTS, MSG_CAPTURE_VISIBLE_TAB } from "../../config";
+import {
+  APP_CONSTS,
+  MSG_CAPTURE_VISIBLE_TAB,
+  MSG_IMAGE_TRANSLATE_CANCEL,
+} from "../../config";
 import { sendBgMsg } from "../msg";
 import { cropAndCompressImage } from "./imageReader";
 import { downloadImageBlob } from "./downloadImage";
@@ -254,6 +258,76 @@ describe("ScreenshotOverlay", () => {
     document.body.removeAttribute("style");
   });
 
+  test("decodes the capture without a page image URL and releases its pixels on close", async () => {
+    const original = global.createImageBitmap;
+    const bitmap = {
+      width: window.innerWidth * 2,
+      height: window.innerHeight * 2,
+      close: jest.fn(),
+    };
+    const drawImage = jest.fn();
+    const getContext = jest
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue({ drawImage });
+    global.createImageBitmap = jest.fn().mockResolvedValue(bitmap);
+    try {
+      sendBgMsg.mockResolvedValueOnce({
+        dataUrl: "data:image/png;base64,AAAA",
+      });
+      await act(async () => overlay.start(callbacks));
+      expect(global.createImageBitmap).toHaveBeenCalledWith(expect.any(Blob));
+      expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0);
+      expect(bitmap.close).toHaveBeenCalledTimes(1);
+      const background = root().querySelector(".kt-screenshot-background");
+      expect(background.style.backgroundImage).toBe("");
+      const canvas = getContext.mock.instances[0];
+      expect(canvas.isConnected).toBe(true);
+      expect(canvas.width).toBe(bitmap.width);
+      act(() => overlay.destroy());
+      expect(canvas.width).toBe(0);
+      expect(canvas.isConnected).toBe(false);
+    } finally {
+      getContext.mockRestore();
+      if (original) global.createImageBitmap = original;
+      else delete global.createImageBitmap;
+    }
+  });
+
+  test("releases a late preview when the selection no longer exists", async () => {
+    await act(async () => overlay.start(callbacks));
+    const late = document.createElement("canvas");
+    expect(overlay.setPreview(late)).toBe(false);
+    expect([late.width, late.height]).toEqual([0, 0]);
+    expect(root().querySelector(".kt-screenshot-preview")).toBeNull();
+  });
+
+  test("restores the original crop without translating again and releases replaced previews", () => {
+    const paint = () => {
+      const canvas = document.createElement("canvas");
+      act(() => overlay.setPreview(canvas));
+      return canvas;
+    };
+    const selected = () => root().querySelector(".kt-screenshot-preview");
+    const preview = paint();
+    expect(selected()).not.toBeNull();
+    expect(preview.isConnected).toBe(true);
+    const size = [preview.width, preview.height];
+    act(() => overlay.setPreview(preview));
+    expect([preview.width, preview.height]).toEqual(size);
+    expect(button("translate").title).toBe("恢复原图");
+    act(() => button("translate").click());
+    expect(selected()).toBeNull();
+    expect(preview.width).toBe(0);
+    expect(callbacks.onComplete).not.toHaveBeenCalled();
+    const second = paint();
+    drag(120, 135, 200, 250);
+    expect(selected()).toBeNull();
+    expect(second.width).toBe(0);
+    const last = paint();
+    act(() => overlay.destroy());
+    expect(last.width).toBe(0);
+  });
+
   test("uses one screenshot layer so page image styles cannot shift the selected pixels", () => {
     const background = root().querySelector(".kt-screenshot-background");
     expect(root().querySelector("img")).toBeNull();
@@ -472,6 +546,35 @@ describe("ScreenshotOverlay", () => {
     );
     expect(callbacks.onLayoutChange).toHaveBeenLastCalledWith(automatic);
     expect(automaticLayoutRegions.has(automatic)).toBe(false);
+  });
+
+  test("cancels screenshot layout analysis by its task ID without randomUUID", async () => {
+    const original = globalThis.crypto;
+    globalThis.crypto = {
+      getRandomValues: original.getRandomValues.bind(original),
+    };
+    try {
+      let finish;
+      sendBgMsg.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      await act(async () => button("layout").click());
+      const { taskId } = sendBgMsg.mock.calls.slice(-1)[0][1];
+      expect(taskId).toEqual(expect.stringMatching(/.+/));
+      act(() => button("layout").click());
+      expect(sendBgMsg).toHaveBeenLastCalledWith(MSG_IMAGE_TRANSLATE_CANCEL, {
+        taskId,
+      });
+      await act(async () =>
+        finish({ success: true, result: { layout: { regions } } })
+      );
+      expect(callbacks.onLayoutChange).not.toHaveBeenCalled();
+      expect(button("download").disabled).toBe(false);
+    } finally {
+      globalThis.crypto = original;
+    }
   });
 
   test("locks new selection, movement and resize during analysis and external tasks only", async () => {
@@ -705,6 +808,14 @@ describe("ScreenshotOverlay", () => {
       await act(async () => button("layout").click());
       expect(alertMock).toHaveBeenLastCalledWith("analysis failed");
       expect(root().querySelectorAll(".kt-screenshot-handle")).toHaveLength(8);
+      sendBgMsg.mockResolvedValueOnce({
+        success: true,
+        result: { layout: { regions: [] } },
+      });
+      await act(async () => button("layout").click());
+      expect(alertMock).toHaveBeenLastCalledWith("未在图片中识别到文本");
+      expect(callbacks.onLayoutChange).not.toHaveBeenCalled();
+      expect(button("layout").getAttribute("aria-pressed")).toBe("false");
       cropAndCompressImage.mockRejectedValueOnce(new Error("crop failed"));
       await act(async () => button("translate").click());
       expect(alertMock).toHaveBeenLastCalledWith("crop failed");

@@ -241,6 +241,65 @@ describe("pipelineCore", () => {
     expect(result.items[0].text).toContain("Hello world");
   });
 
+  test("inline maps individual OCR lines from the prepared crop back to the image", async () => {
+    const result = await executeImagePipeline({
+      imageBlob: new Blob(["source"]),
+      setting: mockSetting,
+      scene: {
+        recognitionService: {
+          apiSlug: "mock-ocr",
+          capability: "recognizeText",
+        },
+        toLang: "zh-CN",
+      },
+      selectedRegions: [
+        { order: 0, bbox: [0, 0, 100, 40], enabled: false },
+        { order: 1, bbox: [100, 50, 300, 200] },
+      ],
+      action: "inline",
+    });
+    expect(result.items).toHaveLength(2);
+    expect(result.items[0].poly).toEqual([
+      [105, 55],
+      [150, 55],
+      [150, 70],
+      [105, 70],
+    ]);
+    expect(result.items[1].poly[0]).toEqual([105, 80]);
+    expect(result.items[0].translation).toBe("译:Hello world");
+    expect(executeFileTranslation).toHaveBeenCalledTimes(2);
+  });
+
+  test("inline never uses layout bounds as text coordinates for text-only services", async () => {
+    const result = await executeImagePipeline({
+      imageBlob: new Blob(["source"]),
+      setting: mockSetting,
+      scene: {
+        recognitionService: { apiSlug: "mock-vlm", capability: "parseImage" },
+        layoutApiSlug: "mock-layout",
+      },
+      action: "inline",
+    });
+    expect(result.items[0].poly).toBeNull();
+    expect(executeFileTranslation).not.toHaveBeenCalled();
+  });
+
+  test("screenshots keep text-only translations in the panel without inventing line coordinates", async () => {
+    const result = await executeImagePipeline({
+      imageBlob: new Blob(["source"]),
+      setting: mockSetting,
+      scene: {
+        recognitionService: { apiSlug: "mock-vlm", capability: "parseImage" },
+        layoutApiSlug: "mock-layout",
+        toLang: "zh-CN",
+      },
+      action: "all",
+      keepLineCoordinates: true,
+    });
+    expect(result.items[0].poly).toBeNull();
+    expect(result.items[0].translation).toContain("译:");
+  });
+
   test("executeItemsTranslation translates items sequentially", async () => {
     const items = [{ text: "Item 1" }, { text: "Item 2" }];
     const progress = [];

@@ -7,6 +7,10 @@ import { logger } from "../log";
 import {
   automaticLayoutRegions,
   isStaleAutomaticLayout,
+  layoutDimensions,
+  manualLayoutRegions,
+  readLayoutBlob,
+  watchImageSource,
 } from "./layoutSelection";
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -19,6 +23,8 @@ import {
 } from "../../config";
 import { readImageAsBlob, blobToDataUrl } from "./imageReader";
 import { downloadImageBlob } from "./downloadImage";
+import { createImageTaskId } from "./taskId";
+import { InlineImages } from "./inlineImage";
 import {
   isApiConfigured,
   supportsApiCapability,
@@ -36,6 +42,7 @@ export class ImageHoverDetector {
   #i18n;
 
   #activeImage = null;
+  #sourceWatcher = null;
   #hoverTimer = null;
   #hideTimer = null;
   #container = null;
@@ -45,13 +52,24 @@ export class ImageHoverDetector {
   #managedLayout = false;
   #openRequest = null;
   #downloadVersion = 0;
+  #inline = new InlineImages((image) => {
+    if (this.#inline.get(image)?.status === "translated") {
+      const cached = this.#layoutCache.get(image);
+      if (cached) cached.visible = false;
+      if (image === this.#activeImage) this.#showLayoutOverlay = false;
+    }
+    if (image === this.#activeImage) {
+      // 节点换图后不能将旧线框按新地址重新缓存。
+      this.#getCachedLayout(image);
+      this.#renderButtons();
+    }
+  });
 
   // 布局分析状态
   #layoutState = "idle"; // "idle" | "loading" | "active"
   #layoutRegions = [];
   #showLayoutOverlay = true;
   #isPinned = false;
-  #abortController = null;
   #layoutTaskId = null;
 
   #handleMouseOver = null;
@@ -156,6 +174,7 @@ export class ImageHoverDetector {
     };
 
     this.#handleScrollOrResize = () => {
+      this.#inline.prune();
       if (this.#activeImage) {
         if (!this.#activeImage.isConnected) {
           this.#hideButtons(true);
@@ -196,6 +215,7 @@ export class ImageHoverDetector {
     });
 
     this.#mutationObserver = new MutationObserver(() => {
+      this.#inline.prune();
       if (this.#activeImage && !this.#activeImage.isConnected) {
         this.#hideButtons(true);
       }
@@ -241,6 +261,7 @@ export class ImageHoverDetector {
       style.display === "none" ||
       style.visibility === "hidden" ||
       (parseFloat(style.opacity) === 0 &&
+        this.#inline.get(el)?.status !== "translated" &&
         style.getPropertyValue("--kt-image-hover").trim() !== "1")
     ) {
       return false;
@@ -254,6 +275,19 @@ export class ImageHoverDetector {
     if (!this.#enabled || !this.#isEligibleImage(img)) return;
     if (this.#activeImage !== img) {
       this.#hideButtons(true);
+      const onSourceChange = () => {
+        // 只重置选区和旧任务。重建工具栏会丢失鼠标移出时已安排的隐藏操作。
+        this.#downloadVersion++;
+        this.setLayoutState("idle");
+        if (!img.complete || this.#activeImage !== img) return;
+        if (!this.#isEligibleImage(img)) {
+          this.#hideButtons(true);
+          return;
+        }
+        this.#sourceWatcher.disconnect();
+        this.#sourceWatcher = watchImageSource(img, onSourceChange);
+      };
+      this.#sourceWatcher = watchImageSource(img, onSourceChange);
       const cached = this.#getCachedLayout(img);
       if (cached) {
         this.#layoutState = "active";
@@ -305,7 +339,7 @@ export class ImageHoverDetector {
   }
 
   async #handleLayoutClick(action) {
-    if (this.#suspended) return;
+    if (this.#suspended || !this.#sourceWatcher?.isCurrent()) return;
     this.#onActivateImage?.(this.#activeImage);
     if (action === "cancel") {
       this.setLayoutState("idle");
@@ -320,6 +354,7 @@ export class ImageHoverDetector {
     }
 
     if (action === "start") {
+      this.#inline.clear(this.#activeImage);
       const activeApi = this.#getActiveLayoutApi();
       if (!activeApi) {
         // 未配置布局服务，弹窗提示并引导
@@ -337,13 +372,15 @@ export class ImageHoverDetector {
       this.#isPinned = true;
       this.#renderButtons();
 
-      const taskId = crypto.randomUUID();
+      const taskId = createImageTaskId();
       this.#layoutTaskId = taskId;
-      this.#abortController = new AbortController();
+      const isCurrent = () =>
+        this.#layoutTaskId === taskId && this.#sourceWatcher?.isCurrent();
       try {
-        const { blob } = await readImageAsBlob(this.#activeImage);
+        const blob = await readLayoutBlob(this.#activeImage);
+        if (!isCurrent()) return;
         const dataUrl = await blobToDataUrl(blob);
-        if (this.#layoutTaskId !== taskId) return;
+        if (!isCurrent()) return;
         const res = await sendBgMsg(MSG_IMAGE_TRANSLATE_EXECUTE, {
           taskId,
           action: "layout",
@@ -351,27 +388,12 @@ export class ImageHoverDetector {
           scene: this.#setting?.imageTranslateSetting,
         });
 
-        if (
-          this.#layoutTaskId !== taskId ||
-          this.#abortController?.signal?.aborted
-        ) {
-          return;
-        }
-
-        const regions = res?.result?.layout?.regions || [];
-        this.#layoutRegions = regions.map((r, i) => ({
-          ...r,
-          order: i,
-          enabled: true,
-        }));
+        if (!isCurrent()) return;
+        this.#layoutRegions = manualLayoutRegions(res, this.#i18n);
         this.#layoutState = "active";
         this.#showLayoutOverlay = true;
-        this.#cacheLayout();
       } catch (err) {
-        if (
-          this.#layoutTaskId === taskId &&
-          !this.#abortController?.signal?.aborted
-        ) {
+        if (isCurrent()) {
           logger
             .child("image-translate")
             .warn("[ImageHoverDetector] Layout analysis error:", err);
@@ -380,11 +402,11 @@ export class ImageHoverDetector {
               this.#i18n("image_process_failed", "分析布局失败，请重试")
           );
           this.#layoutState = "idle";
+          this.#isPinned = false;
         }
       } finally {
         if (this.#layoutTaskId === taskId) {
           this.#layoutTaskId = null;
-          this.#abortController = null;
           this.#renderButtons();
         }
       }
@@ -393,6 +415,7 @@ export class ImageHoverDetector {
 
   #toggleRegion(index) {
     if (!this.#layoutRegions[index]) return;
+    this.#inline.clear(this.#activeImage);
     automaticLayoutRegions.delete(this.#layoutRegions);
     this.#layoutRegions[index] = {
       ...this.#layoutRegions[index],
@@ -402,7 +425,7 @@ export class ImageHoverDetector {
   }
 
   #cacheLayout() {
-    if (this.#activeImage && this.#layoutState === "active") {
+    if (this.#layoutState === "active" && this.#sourceWatcher?.isCurrent()) {
       this.#layoutCache.set(this.#activeImage, {
         source: this.#activeImage.currentSrc || this.#activeImage.src,
         regions: this.#layoutRegions,
@@ -412,25 +435,39 @@ export class ImageHoverDetector {
     }
   }
 
+  #translateInline() {
+    const image = this.#activeImage;
+    if (
+      this.#suspended ||
+      !this.#sourceWatcher?.isCurrent() ||
+      this.#layoutState === "loading"
+    )
+      return;
+    const previous = this.#inline.get(image);
+    if (previous) {
+      this.#inline.clear(image);
+      if (previous.status !== "error") return;
+    }
+    // 收回面板管理的线框，原位翻译期间仍可通过菜单查看完整面板。
+    this.#onActivateImage?.(image, { inline: true });
+    const regions =
+      this.#layoutState === "active" ? this.#layoutRegions : undefined;
+    return this.#inline.translate(
+      image,
+      this.#setting?.imageTranslateSetting,
+      regions,
+      this.#i18n
+    );
+  }
+
   async #openBox(action) {
-    if (this.#suspended) return;
+    if (this.#suspended || !this.#sourceWatcher?.isCurrent()) return;
     if (action === "menu" && this.#onToggleBox?.(this.#activeImage)) return;
     if (this.#openRequest) return;
     const imageElement = this.#activeImage;
+    this.#inline.clear(imageElement);
     const selectedRegions =
       this.#layoutState === "active" ? this.#layoutRegions : null;
-    if (
-      action === "all" &&
-      selectedRegions?.every((r) => r.enabled === false)
-    ) {
-      alert(
-        this.#i18n(
-          "image_select_at_least_one_region",
-          "请至少选择一个区域进行翻译"
-        )
-      );
-      return;
-    }
     const request = {};
     this.#openRequest = request;
     this.#isPinned = true;
@@ -469,6 +506,7 @@ export class ImageHoverDetector {
     }
 
     const hasLayoutService = Boolean(this.#getActiveLayoutApi());
+    const inline = this.#inline.get(this.#activeImage);
 
     this.#reactRoot.render(
       <>
@@ -477,8 +515,7 @@ export class ImageHoverDetector {
           <ImageLayoutOverlay
             regions={this.#layoutRegions}
             imageRect={rect}
-            naturalWidth={this.#activeImage.naturalWidth}
-            naturalHeight={this.#activeImage.naturalHeight}
+            {...layoutDimensions(this.#activeImage)}
             visible={this.#showLayoutOverlay}
             onToggleRegion={(idx) => this.#toggleRegion(idx)}
           />
@@ -512,7 +549,13 @@ export class ImageHoverDetector {
           }}
           onMenuClick={() => this.#openBox("menu")}
           onLayoutClick={(action) => this.#handleLayoutClick(action)}
-          onTranslateClick={() => this.#openBox("all")}
+          onTranslateClick={() => this.#translateInline()}
+          translateState={inline?.status}
+          translateError={inline?.error}
+          onDismissError={() => {
+            if (inline) inline.error = "";
+            this.#renderButtons();
+          }}
           onDownloadClick={() => this.#downloadImage()}
         />
       </>
@@ -526,6 +569,7 @@ export class ImageHoverDetector {
   suspend() {
     this.#suspended = true;
     this.#hideButtons(true);
+    this.#inline.clearAll({ pendingOnly: true });
   }
 
   resume(imageElement = null) {
@@ -542,9 +586,9 @@ export class ImageHoverDetector {
       sendBgMsg(MSG_IMAGE_TRANSLATE_CANCEL, { taskId: this.#layoutTaskId });
       this.#layoutTaskId = null;
     }
-    this.#abortController?.abort();
-    this.#abortController = null;
     this.#cacheLayout();
+    this.#sourceWatcher?.disconnect();
+    this.#sourceWatcher = null;
     this.#openRequest = null;
     this.#managedLayout = false;
     this.#activeImage = null;
@@ -582,8 +626,6 @@ export class ImageHoverDetector {
         sendBgMsg(MSG_IMAGE_TRANSLATE_CANCEL, { taskId: this.#layoutTaskId });
         this.#layoutTaskId = null;
       }
-      this.#abortController?.abort();
-      this.#abortController = null;
     }
     this.#layoutState = state;
     this.#layoutRegions = regions;
@@ -596,12 +638,16 @@ export class ImageHoverDetector {
   }
 
   updateConfig(setting, rule) {
+    const sceneChanged =
+      JSON.stringify(this.#setting?.imageTranslateSetting) !==
+      JSON.stringify(setting?.imageTranslateSetting);
     const previousLayout = JSON.stringify([
       this.#setting?.imageTranslateSetting?.layoutApiSlug,
       this.#getActiveLayoutApi(),
     ]);
     this.#setting = setting;
     this.#rule = rule;
+    if (sceneChanged || !this.#enabled) this.#inline.clearAll();
     const layoutChanged =
       previousLayout !==
       JSON.stringify([
@@ -622,6 +668,7 @@ export class ImageHoverDetector {
 
   destroy() {
     this.#hideButtons(true);
+    this.#inline.clearAll();
     if (this.#handleMouseOver) {
       document.removeEventListener("mouseover", this.#handleMouseOver, true);
       document.removeEventListener("mouseout", this.#handleMouseOut, true);

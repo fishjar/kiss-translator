@@ -15,8 +15,8 @@ import Typography from "@mui/material/Typography";
 import {
   CloseRoundedIcon,
   DragIndicatorRoundedIcon,
+  ImageRoundedIcon,
 } from "../../components/icons";
-import Logo from "../../components/Logo";
 
 import {
   OPT_LANGS_FROM_REVERSED as OPT_LANGS_FROM,
@@ -381,7 +381,8 @@ export default function ImageTranslateHeader({
           fontSize="small"
           sx={{ color: "text.secondary", cursor: "grab" }}
         />
-        <Logo size={20} style={{ flexShrink: 0 }} />
+        {/* 截图面板会挂在限制 img-src 的页面内，内联 SVG 无需加载 data: 图标。 */}
+        <ImageRoundedIcon fontSize="small" color="primary" />
         <Typography variant="subtitle2" fontWeight={600}>
           {i18n("image_translate_title", "图片翻译")}
         </Typography>

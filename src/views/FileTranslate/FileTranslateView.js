@@ -2343,6 +2343,7 @@ export default function FileTranslateView() {
           setProgress([0, 0]);
           const blob = await synthesizeTranslatedImage(file, selected, {
             fontFamily,
+            signal: abort.signal,
             preservePolygons: nextRows
               .filter(
                 (row) => row.enabled === false && hasImagePolygon(row.poly)

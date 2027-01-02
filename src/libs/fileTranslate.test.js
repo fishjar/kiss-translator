@@ -13,6 +13,7 @@ import {
   layoutImageText,
 } from "./fileTranslate";
 import { apiTranslate } from "../apis";
+import { renderTranslatedCanvas } from "./imageTranslate/synthesize";
 
 jest.mock("../fileTranslation/client", () =>
   jest.requireActual("./fileTranslationService")
@@ -27,10 +28,15 @@ test("image synthesis restores excluded polygons after drawing neighboring trans
   const operations = [];
   const context = {
     drawImage: jest.fn((source) => operations.push(["draw", source])),
-    fillRect: jest.fn(() => operations.push(["mask"])),
+    canvas: image,
+    putImageData: jest.fn(() => operations.push(["mask"])),
     fillText: jest.fn(() => operations.push(["text"])),
     clearRect: jest.fn(),
-    getImageData: () => ({ data: [255, 255, 255, 255] }),
+    getImageData: (x, y, width, height) => ({
+      width,
+      height,
+      data: new Uint8ClampedArray(width * height * 4).fill(255),
+    }),
     measureText: () => ({ width: 10 }),
     save: jest.fn(),
     beginPath: jest.fn(),
@@ -66,12 +72,19 @@ test("image synthesis restores excluded polygons after drawing neighboring trans
     [40, 30],
     [25, 30],
   ];
+  // 识别失败的行与禁用分区有交集，两者的顶点顺序相反。
+  const failed = Object.freeze([
+    [20, 15],
+    [20, 25],
+    [30, 25],
+    [30, 15],
+  ]);
   try {
     const result = await synthesizeTranslatedImage(
       new Blob(["image"]),
       [{ source: "selected", target: "translated", poly }],
       {
-        preservePolygons: [excluded],
+        preservePolygons: [excluded, failed],
       }
     );
     expect(result.type).toBe("image/png");
@@ -83,11 +96,17 @@ test("image synthesis restores excluded polygons after drawing neighboring trans
       "clip",
       "draw",
     ]);
-    expect(context.moveTo).toHaveBeenCalledWith(25, 10);
+    expect(context.moveTo.mock.calls).toEqual([
+      [25, 10],
+      [20, 15],
+    ]);
     expect(context.lineTo.mock.calls).toEqual([
       [40, 10],
       [40, 30],
       [25, 30],
+      [30, 15],
+      [30, 25],
+      [20, 25],
     ]);
     expect(context.clearRect).toHaveBeenCalledWith(0, 0, 100, 100);
     expect(context.drawImage).toHaveBeenLastCalledWith(image, 0, 0, 100, 100);
@@ -99,6 +118,106 @@ test("image synthesis restores excluded polygons after drawing neighboring trans
     globalThis.createImageBitmap = originalBitmap;
   }
 });
+
+test("returns no preview and releases the canvas when no OCR box can be drawn", async () => {
+  const originalBitmap = globalThis.createImageBitmap;
+  const image = { width: 100, height: 80, close: jest.fn() };
+  globalThis.createImageBitmap = jest.fn(async () => image);
+  const context = { drawImage: jest.fn(), getImageData: jest.fn() };
+  const getContext = jest
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue(context);
+  try {
+    const preview = await renderTranslatedCanvas(new Blob(["image"]), [
+      {
+        target: "outside",
+        poly: [
+          [120, 10],
+          [150, 10],
+          [150, 40],
+          [120, 40],
+        ],
+      },
+      {
+        target: "too small",
+        poly: [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ],
+      },
+    ]);
+    expect(preview).toBeNull();
+    expect(context.getImageData).not.toHaveBeenCalled();
+    expect(getContext.mock.instances[0].width).toBe(0);
+    expect(image.close).toHaveBeenCalledTimes(1);
+  } finally {
+    getContext.mockRestore();
+    globalThis.createImageBitmap = originalBitmap;
+  }
+});
+
+test.each(["putImageData", "fillText"])(
+  "cancelling after the first %s skips remaining work and frees the canvas",
+  async (stage) => {
+    const originalBitmap = globalThis.createImageBitmap;
+    const image = { width: 100, height: 80, close: jest.fn() };
+    globalThis.createImageBitmap = jest.fn(async () => image);
+    const controller = new AbortController();
+    let elapsed = 0;
+    const clock = jest
+      .spyOn(performance, "now")
+      .mockImplementation(() => elapsed);
+    const context = {
+      canvas: image,
+      drawImage: jest.fn(),
+      getImageData: (x, y, width, height) => ({
+        width,
+        height,
+        data: new Uint8ClampedArray(width * height * 4).fill(255),
+      }),
+      putImageData: jest.fn(),
+      measureText: () => ({ width: 10 }),
+      fillText: jest.fn(),
+    };
+    // 模拟一次耗时绘制，取消消息需等主线程让出后才能执行。
+    context[stage].mockImplementationOnce(() => {
+      elapsed = 50;
+      setTimeout(() => controller.abort(), 0);
+    });
+    const getContext = jest
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(context);
+    const row = {
+      target: "text",
+      poly: [
+        [1, 1],
+        [90, 1],
+        [90, 30],
+        [1, 30],
+      ],
+    };
+    try {
+      const preview = await renderTranslatedCanvas(
+        new Blob(["image"]),
+        [row, row],
+        {
+          signal: controller.signal,
+        }
+      );
+      expect(preview).toBeNull();
+      expect(controller.signal.aborted).toBe(true);
+      expect(context[stage]).toHaveBeenCalledTimes(1);
+      expect(getContext.mock.instances[0].width).toBe(0);
+      expect(image.close).toHaveBeenCalledTimes(1);
+    } finally {
+      getContext.mockRestore();
+      clock.mockRestore();
+      globalThis.createImageBitmap = originalBitmap;
+    }
+  }
+);
 
 describe("layoutImageText", () => {
   // Monospace stand-in: every character is half the font size wide.
@@ -196,6 +315,15 @@ describe("layoutImageText", () => {
       fontSize: Math.round(40 * 0.72),
       lines: ["Observation"],
     });
+  });
+
+  test("preserves title hierarchy at double resolution without enlarging narrow screenshots", () => {
+    const size = (height, edge) =>
+      layoutImageText("标题", 800, height, measure, edge).fontSize;
+    expect(size(150, 1280)).toBe(size(75, 640) * 2);
+    expect(size(140, 1280)).toBeGreaterThan(size(96, 1280));
+    expect(size(140, 360)).toBe(64);
+    expect(size(1000, 8000)).toBe(256);
   });
 
   test("splits a word wider than the box instead of overflowing it", () => {
