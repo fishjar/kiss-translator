@@ -1,3 +1,4 @@
+import { useLayoutEffect, useState } from "react";
 import TranBtn from "./TranBtn";
 import TranBox from "./TranBox";
 import useTranBoxState from "../../hooks/useTranBoxState";
@@ -19,6 +20,7 @@ import { newI18n } from "../../config";
  * @param {Object} props.langDetector - Language detector settings.
  */
 export default function Selection({
+  onFirstShow,
   contextMenuType,
   tranboxSetting,
   transApis,
@@ -30,7 +32,6 @@ export default function Selection({
   extStyles,
   rule,
 }) {
-  const i18n = newI18n(uiLang || "zh");
   // 1. Manage the panel's size, position, simple mode, and hide-on-blur setting.
   const {
     boxSize,
@@ -81,6 +82,17 @@ export default function Selection({
     uiLang,
   });
 
+  // Keep the selection and shortcut hooks live. Connect before rendering the
+  // first button or panel so focus and style insertion see a live document.
+  const [mounted, setMounted] = useState(false);
+  useLayoutEffect(() => {
+    if (mounted || (!showBtn && !showBox)) return;
+    onFirstShow?.();
+    setMounted(true);
+  }, [mounted, showBtn, showBox, onFirstShow]);
+  if (!mounted) return null;
+
+  const i18n = newI18n(uiLang || "zh");
   return (
     <SettingProvider context="tranbox">
       <ThemeProvider styles={extStyles}>
