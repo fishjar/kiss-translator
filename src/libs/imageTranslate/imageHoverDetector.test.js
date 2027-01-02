@@ -43,6 +43,48 @@ describe("page image hover", () => {
     image.remove();
   });
 
+  test("mounts only for an eligible hover and observes removal only while active", async () => {
+    act(() => detector.destroy());
+    const root = () => document.querySelector(".kt-image-hover-root");
+    const observe = jest.spyOn(MutationObserver.prototype, "observe");
+    const disconnect = jest.spyOn(MutationObserver.prototype, "disconnect");
+    try {
+      detector = new ImageHoverDetector({ setting: {}, rule: {}, onOpenBox });
+      image.className = "avatar";
+      act(() => detector.resume(image));
+      expect(root()).toBeNull();
+      expect(observe).not.toHaveBeenCalled();
+
+      image.className = "";
+      act(() =>
+        image.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))
+      );
+      const host = root();
+      expect(host).not.toBeNull();
+      expect(download()).not.toBeNull();
+      expect(observe).toHaveBeenCalledTimes(1);
+      disconnect.mockClear();
+      await act(async () => image.remove());
+      expect(download()).toBeNull();
+      expect(disconnect).toHaveBeenCalled();
+
+      document.body.appendChild(image);
+      act(() => detector.resume(image));
+      expect(root()).toBe(host);
+      expect(download()).not.toBeNull();
+      expect(observe).toHaveBeenCalledTimes(2);
+    } finally {
+      observe.mockRestore();
+      disconnect.mockRestore();
+    }
+  });
+
+  test("a late resume cannot mount controls after teardown", () => {
+    act(() => detector.destroy());
+    act(() => detector.resume(image));
+    expect(document.querySelector(".kt-image-hover-root")).toBeNull();
+  });
+
   test("downloads unscaled image pixels without opening translation", async () => {
     act(() => detector.resume(image));
     await act(async () => download().click());

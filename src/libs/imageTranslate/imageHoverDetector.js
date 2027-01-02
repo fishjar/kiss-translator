@@ -82,7 +82,6 @@ export class ImageHoverDetector {
 
     if (this.#isIframe) return;
 
-    this.#initContainer();
     this.#bindEvents();
   }
 
@@ -200,10 +199,6 @@ export class ImageHoverDetector {
         this.#hideButtons(true);
       }
     });
-    this.#mutationObserver.observe(document.body || document.documentElement, {
-      childList: true,
-      subtree: true,
-    });
   }
 
   #isEligibleImage(el) {
@@ -251,9 +246,24 @@ export class ImageHoverDetector {
 
   #showButtonsForImage(img) {
     // 右键打开翻译也会恢复悬停检测，按钮显示仍须遵守站点规则。
-    if (!this.#enabled || !this.#isEligibleImage(img)) return;
+    // A late screenshot or menu callback must not recreate a destroyed root.
+    if (
+      !this.#mutationObserver ||
+      !this.#enabled ||
+      !this.#isEligibleImage(img)
+    )
+      return;
     if (this.#activeImage !== img) {
       this.#hideButtons(true);
+      if (!this.#reactRoot) this.#initContainer();
+      // Only an active image can be removed. Keep the first hover synchronous.
+      this.#mutationObserver.observe(
+        document.body || document.documentElement,
+        {
+          childList: true,
+          subtree: true,
+        }
+      );
       const cached = this.#getCachedLayout(img);
       if (cached) {
         this.#layoutState = "active";
@@ -547,6 +557,7 @@ export class ImageHoverDetector {
     this.#cacheLayout();
     this.#openRequest = null;
     this.#managedLayout = false;
+    this.#mutationObserver?.disconnect();
     this.#activeImage = null;
     this.#isPointerOnButtons = false;
     this.#isPinned = false;
@@ -630,7 +641,7 @@ export class ImageHoverDetector {
       window.removeEventListener("scroll", this.#handleScrollOrResize, true);
       window.removeEventListener("resize", this.#handleScrollOrResize);
     }
-    this.#mutationObserver?.disconnect();
+    this.#mutationObserver = null;
     this.#reactRoot?.unmount();
     this.#container?.remove();
     this.#container = null;

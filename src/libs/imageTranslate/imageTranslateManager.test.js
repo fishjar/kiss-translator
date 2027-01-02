@@ -177,7 +177,7 @@ describe("ImageTranslateManager", () => {
     act(() => manager.destroy());
   });
 
-  test("opening an image directly keeps disabled hover buttons hidden after layout detection", async () => {
+  function createHoverImage() {
     const image = document.createElement("img");
     Object.defineProperties(image, {
       complete: { value: true },
@@ -193,6 +193,11 @@ describe("ImageTranslateManager", () => {
       height: 300,
     });
     document.body.appendChild(image);
+    return image;
+  }
+
+  test("opening an image directly keeps disabled hover buttons hidden after layout detection", async () => {
+    const image = createHoverImage();
     const manager = new ImageTranslateManager({
       setting: {},
       rule: { imageTransOpen: "false" },
@@ -709,6 +714,11 @@ describe("ImageTranslateManager", () => {
       isIframe: false,
     });
     act(() => manager.openBox({ blob: new Blob(["image"]) }));
+    const image = createHoverImage();
+    act(() =>
+      image.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))
+    );
+    expect(document.querySelector(".kt-image-hover-root > *")).not.toBeNull();
     let finishCapture;
     mockSendBgMsg.mockImplementation(() => {
       const host = document.getElementById(APP_CONSTS.imageBoxID);
