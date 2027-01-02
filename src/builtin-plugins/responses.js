@@ -37,6 +37,7 @@ import {
 import { decodeHTMLTranslationText, decodeHTMLEntities } from "../libs/html";
 import { geminiResponseText } from "../builtin-plugins/gemini";
 import { claudeResponseText } from "../builtin-plugins/claude";
+import { parseDeeplFreeResponse } from "./deepl-free";
 
 // 厂家结果和历史写入在原生适配器内处理；场景只接收统一译文。
 function parseGoogleResponse(res) {
@@ -84,12 +85,6 @@ function parseDeeplResponse(res) {
     item.text,
     item.detected_source_language,
   ]);
-}
-
-function parseDeeplfreeResponse(res) {
-  return [
-    [res?.result?.texts?.map((item) => item.text).join(" "), res?.result?.lang],
-  ];
 }
 
 function parseDeeplxResponse(res) {
@@ -272,7 +267,7 @@ export const nativeResponseParsers = {
   [OPT_TRANS_MICROSOFT]: parseMicrosoftResponse,
   [OPT_TRANS_AZUREAI]: parseMicrosoftResponse,
   [OPT_TRANS_DEEPL]: parseDeeplResponse,
-  [OPT_TRANS_DEEPLFREE]: parseDeeplfreeResponse,
+  [OPT_TRANS_DEEPLFREE]: parseDeeplFreeResponse,
   [OPT_TRANS_DEEPLX]: parseDeeplxResponse,
   [OPT_TRANS_BAIDU]: parseBaiduResponse,
   [OPT_TRANS_TENCENT]: parseTencentResponse,
