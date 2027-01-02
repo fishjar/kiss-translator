@@ -1587,6 +1587,11 @@ describe("TranslatorManager SPA lifecycle", () => {
     const manager = createManager({ isIframe: true });
     manager.start();
 
+    expect(InputTranslator).not.toHaveBeenCalled();
+    expect(PopupManager).not.toHaveBeenCalled();
+    expect(FabManager).not.toHaveBeenCalled();
+    expect(TransboxManager).toHaveBeenCalledTimes(1);
+
     for (const action of [
       "transinput-toggle",
       "input-translate",
