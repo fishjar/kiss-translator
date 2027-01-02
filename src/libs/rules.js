@@ -285,6 +285,13 @@ export const deriveRuleContext = (
   // Apply global, subscribed and personal rules in increasing priority.
   const inherited = mergeRules(globalRule, matchedSubRule);
   const finalRule = mergeRules(inherited, matchedPersonalRule);
+  // 启动期只读元数据（类似 terminologySources）：标记 transOpen 是否由站点级规则显式覆盖，
+  // 供按语言自动翻译判定优先级（不持久化到存储）
+  finalRule.transOpenExplicit = Boolean(
+    (matchedPersonalRule?.transOpen &&
+      matchedPersonalRule.transOpen !== GLOBAL_KEY) ||
+      (matchedSubRule?.transOpen && matchedSubRule.transOpen !== GLOBAL_KEY)
+  );
   finalRule.terminologySources = [
     matchedPersonalRule,
     matchedSubRule,
@@ -402,6 +409,16 @@ const applySavedRule = (rules, curRule) => {
             ? "false"
             : DEFAULT_RULE[key];
       newRule[key] = value === globalRule[key] ? DEFAULT_RULE[key] : value;
+      return;
+    }
+    if (
+      key === "transOpen" &&
+      mergedRule[key] === "false" &&
+      (curRule.explicitTransOpen === true || rule?.transOpen === "false")
+    ) {
+      // 仅当调用方显式标记用户在当前站点关闭翻译（或已有个人站点规则本身已显式关闭）时
+      // 保留 "false"；保存无关字段时继承自全局的 "false" 仍压缩为 "*"，避免阻断自动翻译或破坏全局继承
+      newRule[key] = "false";
       return;
     }
     newRule[key] =

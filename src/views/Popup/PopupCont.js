@@ -175,9 +175,11 @@ export default function PopupCont({
   const [translationBusy, setTranslationBusy] = useState(false);
   const [translationTogglePending, setTranslationTogglePending] =
     useState(false);
+  const [transOpenToggled, setTransOpenToggled] = useState(false);
   const busyTimerRef = useRef(null);
   const timersRef = useRef(new Map());
   const translationTogglePendingRef = useRef(false);
+  const transOpenToggledRef = useRef(false);
   const savePendingRef = useRef(false);
   const blacklistPendingRef = useRef(false);
   const editorPendingRef = useRef(false);
@@ -226,6 +228,10 @@ export default function PopupCont({
     visibleRef.current = isVisible;
     touchActivityRef.current += 1;
   }, [isVisible, targetTab?.id, documentInfo?.token]);
+  useEffect(() => {
+    transOpenToggledRef.current = false;
+    setTransOpenToggled(false);
+  }, [targetTab?.id, documentInfo?.token]);
 
   useEffect(() => {
     let active = true;
@@ -576,6 +582,10 @@ export default function PopupCont({
           ...previous,
           transOpen: enabled ? "true" : "false",
         }));
+        // 记录用户在弹窗中显式切换过本页翻译开关，供保存站点规则时区分显式关闭与全局继承
+        transOpenToggledRef.current = true;
+        setTransOpenToggled(true);
+        setSaveStatus("idle");
         busyTimerRef.current = window.setTimeout(
           () => setTranslationBusy(false),
           enabled ? 900 : 0
@@ -660,14 +670,21 @@ export default function PopupCont({
         savedRule[name] = ruleRef.current[name];
       }
     }
+    // 仅当用户在当前弹窗中显式关闭过翻译且当前仍为关闭态时，向保存逻辑声明显式关闭
+    const ruleToSave =
+      transOpenToggledRef.current && savedRule.transOpen === "false"
+        ? { ...savedRule, explicitTransOpen: true }
+        : savedRule;
     try {
       const response =
         isExt && isContent
-          ? await sendBgMsg(MSG_SAVE_RULE, savedRule)
-          : await saveRule(savedRule);
+          ? await sendBgMsg(MSG_SAVE_RULE, ruleToSave)
+          : await saveRule(ruleToSave);
       if (response?.error) throw new Error(response.error);
       if (!activeRef.current) return;
       setBaselineRule(savedRule);
+      transOpenToggledRef.current = false;
+      setTransOpenToggled(false);
       setSavedPatterns((previous) => [
         ...new Set([...previous, savedRule.pattern]),
       ]);
@@ -791,7 +808,7 @@ export default function PopupCont({
   const hasSavedRule =
     savedPatterns.includes(siteRulePattern) ||
     savedPatterns.includes(selectedDomain);
-  const saved = hasSavedRule && !dirtyFields.length;
+  const saved = hasSavedRule && !dirtyFields.length && !transOpenToggled;
   const blockedControls = isInCurrentBlacklist || !canTranslatePage;
   const fieldLabels = {
     fromLang: i18n("from_lang"),

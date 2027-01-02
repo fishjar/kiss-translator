@@ -281,6 +281,7 @@ test.each([
   { words: { invalid: { examples: "invalid" } } },
   { terminology: { formatVersion: 2, tables: [] } },
   { setting: { transApis: [], prompts: [null] } },
+  { setting: { transApis: [], autoTranslateLangs: "zh-CN" } },
   { disabledSubRules: { invalid: [123] } },
 ])("rejects malformed snapshots before writing %p", async (patch) => {
   const backup = { ...(await createBackup()), ...patch };
@@ -631,4 +632,21 @@ test("marks restored unsynced datasets as pendingUpload so first sync does not o
   });
   expect(sync.syncMeta[KV_WORDS_KEY].updateAt).toBeGreaterThan(0);
   expect(scheduleDataSync).toHaveBeenCalledWith(["words"]);
+});
+
+test("preserves autoTranslateLangs across backup export and restore", async () => {
+  await storage.setObj(STOKEY_SETTING, {
+    ...DEFAULT_SETTING,
+    autoTranslateLangs: ["zh-CN", "ja"],
+  });
+  await storage.setObj(STOKEY_FAB, fab);
+  const backup = parseOverviewBackup(await exportOverviewBackup());
+  expect(backup.setting.autoTranslateLangs).toEqual(["zh-CN", "ja"]);
+
+  localStorage.clear();
+  await restoreOverviewBackup(backup, ["setting"], "replace");
+  expect((await storage.getObj(STOKEY_SETTING)).autoTranslateLangs).toEqual([
+    "zh-CN",
+    "ja",
+  ]);
 });

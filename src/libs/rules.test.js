@@ -518,6 +518,135 @@ describe("rules enabled state", () => {
     }
   );
 
+  test("preserves an explicit site transOpen: false saved from popup even when global transOpen is false", async () => {
+    getRulesWithDefault.mockResolvedValue([
+      { ...GLOBLA_RULE, transOpen: "false" },
+    ]);
+
+    await saveRule({
+      pattern: "item.jd.com",
+      transOpen: "false",
+      explicitTransOpen: true,
+    });
+
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules[0]).toMatchObject({
+      pattern: "item.jd.com",
+      transOpen: "false",
+    });
+    expect(savedRules[0]).not.toHaveProperty("explicitTransOpen");
+
+    const { effective } = deriveRuleContext("https://item.jd.com/1001.html", {
+      personalRules: savedRules,
+    });
+    expect(effective.transOpen).toBe("false");
+    expect(effective.transOpenExplicit).toBe(true);
+  });
+
+  test("compresses inherited transOpen: false to * when saving unrelated fields without explicitTransOpen", async () => {
+    getRulesWithDefault.mockResolvedValue([
+      { ...GLOBLA_RULE, transOpen: "false" },
+    ]);
+
+    await saveRule({
+      pattern: "item.jd.com",
+      apiSlug: OPT_TRANS_TENCENT,
+      transOpen: "false",
+    });
+
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules[0]).toMatchObject({
+      pattern: "item.jd.com",
+      apiSlug: OPT_TRANS_TENCENT,
+      transOpen: "*",
+    });
+
+    // 不阻断按语言自动翻译
+    const { effective } = deriveRuleContext("https://item.jd.com/1001.html", {
+      personalRules: savedRules,
+    });
+    expect(effective.transOpen).toBe("false");
+    expect(effective.transOpenExplicit).toBe(false);
+
+    // 后续开启全局 transOpen: "true" 时仍可正常继承
+    const rulesWithGlobalOn = savedRules.map((item) =>
+      item.pattern === "*" ? { ...item, transOpen: "true" } : item
+    );
+    const afterGlobalEnable = deriveRuleContext(
+      "https://item.jd.com/1001.html",
+      { personalRules: rulesWithGlobalOn }
+    ).effective;
+    expect(afterGlobalEnable.transOpen).toBe("true");
+  });
+
+  test("preserves existing explicit personal site transOpen: false when saving unrelated fields", async () => {
+    getRulesWithDefault.mockResolvedValue([
+      { pattern: "item.jd.com", transOpen: "false" },
+      { ...GLOBLA_RULE, transOpen: "false" },
+    ]);
+
+    await saveRule({
+      pattern: "item.jd.com",
+      apiSlug: OPT_TRANS_TENCENT,
+      transOpen: "false",
+    });
+
+    const savedRules = (await saveEdit.mock.results[0].value).value;
+    expect(savedRules[0]).toMatchObject({
+      pattern: "item.jd.com",
+      apiSlug: OPT_TRANS_TENCENT,
+      transOpen: "false",
+    });
+  });
+
+  test("preserves explicit transOpen: false for ://host/ site rules and in-place legacy host updates", async () => {
+    getRulesWithDefault.mockResolvedValue([
+      { ...GLOBLA_RULE, transOpen: "false" },
+    ]);
+
+    await saveRule({
+      pattern: "://item.jd.com/",
+      transOpen: "false",
+      explicitTransOpen: true,
+    });
+
+    const createdRules = (await saveEdit.mock.results[0].value).value;
+    expect(createdRules[0]).toMatchObject({
+      pattern: "://item.jd.com/",
+      transOpen: "false",
+    });
+    expect(createdRules[0]).not.toHaveProperty("explicitTransOpen");
+    expect(
+      deriveRuleContext("https://item.jd.com/1001.html", {
+        personalRules: createdRules,
+      }).effective
+    ).toMatchObject({
+      transOpen: "false",
+      transOpenExplicit: true,
+    });
+
+    // 已有旧裸域规则显式关闭翻译时，通过新格式 ://host/ 保存无关字段应原位更新并继续保留 transOpen: "false"
+    getRulesWithDefault.mockResolvedValue([
+      { ...GLOBLA_RULE, transOpen: "false" },
+      { pattern: "item.jd.com", selector: "+.article", transOpen: "false" },
+    ]);
+
+    await saveRule({
+      pattern: "://item.jd.com/",
+      apiSlug: OPT_TRANS_TENCENT,
+      transOpen: "false",
+    });
+
+    const updatedRules = (await saveEdit.mock.results[1].value).value;
+    expect(updatedRules).toHaveLength(2);
+    expect(updatedRules[1]).toMatchObject({
+      pattern: "item.jd.com",
+      selector: "+.article",
+      apiSlug: OPT_TRANS_TENCENT,
+      transOpen: "false",
+    });
+  });
+
   test("normalizes enabled field when checking imported rules", () => {
     const rules = checkRules([
       {

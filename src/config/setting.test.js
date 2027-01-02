@@ -42,6 +42,8 @@ describe("translation box defaults", () => {
 
   test("does not ignore any language by default", () => {
     expect(DEFAULT_TRANBOX_SETTING.skipLangs).toEqual([]);
+    expect(DEFAULT_SETTING.skipLangs).toEqual([]);
+    expect(DEFAULT_SETTING.autoTranslateLangs).toEqual([]);
   });
 
   test("does not remember the subtitle position by default", () => {

@@ -2828,6 +2828,96 @@ describe("PopupCont capability parity", () => {
     view.cleanup();
   });
 
+  test("only marks explicitTransOpen when the user explicitly disabled translation in the popup", async () => {
+    const processActions = jest.fn(({ action, args }) =>
+      action === MSG_TRANS_TOGGLE
+        ? { rule: { transOpen: args.enabled ? "true" : "false" } }
+        : { rule: args }
+    );
+    const view = renderPopupCont(
+      {
+        rule: { transOpen: "false", apiSlug: "google" },
+        setting: {
+          transApis: [
+            { apiSlug: "google", apiName: "google", apiType: "Google" },
+            { apiSlug: "deepl", apiName: "deepl", apiType: "Google" },
+          ],
+        },
+        processActions,
+      },
+      { statefulRule: true }
+    );
+    try {
+      await flushEffects();
+      // 未切换翻译开关、仅修改服务并保存时，不应携带 explicitTransOpen
+      const deeplRadio = [
+        ...view.container.querySelectorAll('.kt-popup-service[role="radio"]'),
+      ].find((el) => el.textContent.includes("deepl"));
+      await act(async () => deeplRadio.click());
+      await act(async () =>
+        view.container.querySelector(".kt-popup-save-button").click()
+      );
+      expect(saveRule).toHaveBeenCalledTimes(1);
+      expect(saveRule.mock.calls[0][0]).toMatchObject({
+        pattern: "://example.com/",
+        apiSlug: "deepl",
+        transOpen: "false",
+      });
+      expect(saveRule.mock.calls[0][0]).not.toHaveProperty("explicitTransOpen");
+
+      // 在已有站点规则下，显式开启再关闭翻译后，保存按钮可点击并携带 explicitTransOpen: true
+      const toggleButton = view.container.querySelector(
+        ".kt-popup-translate-button"
+      );
+      await act(async () => toggleButton.click());
+      await act(async () => toggleButton.click());
+      const saveButton = view.container.querySelector(".kt-popup-save-button");
+      expect(saveButton.disabled).toBe(false);
+      await act(async () => saveButton.click());
+      expect(saveRule).toHaveBeenCalledTimes(2);
+      expect(saveRule.mock.calls[1][0]).toMatchObject({
+        pattern: "://example.com/",
+        transOpen: "false",
+        explicitTransOpen: true,
+      });
+      expect(saveButton.disabled).toBe(true);
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  test("does not mark explicitTransOpen when toggling translation fails", async () => {
+    const processActions = jest.fn(() => {
+      throw new Error("toggle failed");
+    });
+    const view = renderPopupCont(
+      {
+        rule: { transOpen: "false", apiSlug: "google" },
+        setting: {
+          transApis: [
+            { apiSlug: "google", apiName: "google", apiType: "Google" },
+            { apiSlug: "deepl", apiName: "deepl", apiType: "Google" },
+          ],
+        },
+        processActions,
+      },
+      { statefulRule: true }
+    );
+    try {
+      await flushEffects();
+      await act(async () =>
+        view.container.querySelector(".kt-popup-translate-button").click()
+      );
+      await act(async () =>
+        view.container.querySelector(".kt-popup-save-button").click()
+      );
+      expect(saveRule).toHaveBeenCalledTimes(1);
+      expect(saveRule.mock.calls[0][0]).not.toHaveProperty("explicitTransOpen");
+    } finally {
+      view.cleanup();
+    }
+  });
+
   test("adopts an older confirmed change after a newer request was rejected", async () => {
     let finishFirstAction;
     const processActions = jest
