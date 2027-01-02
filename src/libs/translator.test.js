@@ -3304,6 +3304,23 @@ describe("Translator rule styles", () => {
       window.PointerEvent = savedPointer;
     });
 
+    test("keeps newly inserted paragraphs tappable after full-page translation stops", async () => {
+      const translator = createTranslator();
+      expect(translator.setTouchMode("tap")).toBe("tap");
+      await flushMutations();
+      translator.disable();
+      apiTranslate.mockClear();
+      const next = document.createElement("p");
+      next.textContent = "Next touch paragraph";
+      document.getElementById("root").append(next);
+      await flushMutations();
+      expect(apiTranslate).not.toHaveBeenCalled();
+      tap(next);
+      await flushMutations();
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate.mock.calls[0][0].text).toBe("Next touch paragraph");
+    });
+
     test.each([true, false])(
       "touch uses its service snapshot and protects terms once (independent=%s)",
       async (independent) => {
@@ -6389,6 +6406,192 @@ describe("Translator rule styles", () => {
     }
   );
 
+  describe("suspending unused page observers", () => {
+    test.each([true, false])(
+      "rebuilds the live index after disable (preInit=%s)",
+      async (preInit) => {
+        document.body.innerHTML =
+          '<main id="root"><p>Old paragraph</p><p>Removed paragraph</p></main>';
+        const root = document.getElementById("root");
+        const translator = createTranslator({}, { preInit });
+        await flushMutations();
+        const observe = jest.spyOn(IntersectionObserver.prototype, "observe");
+        const disconnect = jest.spyOn(MutationObserver.prototype, "disconnect");
+        try {
+          root.firstChild.firstChild.data = "Queued before disable";
+          await Promise.resolve();
+          translator.disable();
+          translator.disable();
+          root.lastChild.remove();
+          root.firstChild.textContent = "Edited while disabled";
+          root.insertAdjacentHTML("beforeend", "<p>Added while disabled</p>");
+          await flushMutations();
+          expect(disconnect).toHaveBeenCalledTimes(1);
+          expect(observe).not.toHaveBeenCalled();
+          expect(root.querySelector(".kiss-translator-wrapper")).toBeNull();
+
+          apiTranslate.mockClear();
+          translator.enable();
+          await flushMutations();
+          expect(
+            apiTranslate.mock.calls.map(([args]) => args.text).sort()
+          ).toEqual(["Added while disabled", "Edited while disabled"]);
+          expect(
+            root.querySelectorAll(".kiss-translator-wrapper")
+          ).toHaveLength(2);
+        } finally {
+          observe.mockRestore();
+          disconnect.mockRestore();
+        }
+      }
+    );
+
+    test("keeps observing new content for highlights after disabling translation", async () => {
+      document.body.innerHTML = '<main id="root"><p>Start here</p></main>';
+      const translator = createTranslator(
+        { highlightWords: OPT_HIGHLIGHT_WORDS_BEFORETRANS },
+        {},
+        ["library"]
+      );
+      await flushMutations();
+      translator.disable();
+      document
+        .getElementById("root")
+        .insertAdjacentHTML("beforeend", "<p>New library</p>");
+      await flushMutations();
+      expect(
+        document.querySelector(".kiss-translator-highlight").textContent
+      ).toBe("library");
+    });
+  });
+
+  describe("idle page initialization", () => {
+    let roots;
+    let targets;
+
+    beforeEach(() => {
+      document.body.innerHTML = '<main id="root"><p>Before edits</p></main>';
+      roots = jest.spyOn(MutationObserver.prototype, "observe");
+      targets = jest.spyOn(IntersectionObserver.prototype, "observe");
+    });
+
+    afterEach(() => {
+      roots.mockRestore();
+      targets.mockRestore();
+    });
+
+    test("defers indexing until enable and translates the current DOM once", async () => {
+      const translator = createTranslator(
+        { transOpen: "false" },
+        { preInit: true }
+      );
+      document.querySelector("p").textContent = "Updated paragraph";
+      await flushMutations();
+      expect(roots).not.toHaveBeenCalled();
+      expect(targets).not.toHaveBeenCalled();
+      translator.enable();
+      translator.enable();
+      await flushMutations();
+      expect(roots).toHaveBeenCalledTimes(1);
+      expect(targets).toHaveBeenCalledTimes(1);
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "Updated paragraph" })
+      );
+    });
+
+    test.each([
+      { highlightWords: OPT_HIGHLIGHT_WORDS_BEFORETRANS },
+      { highlightWords: OPT_HIGHLIGHT_WORDS_BOTH },
+      { injectCss: "p { color: blue; }" },
+      { isPlainText: true },
+      { hasShadowroot: "true" },
+      { scanAll: "true" },
+    ])("keeps early initialization for %j", (rule) => {
+      createTranslator({ transOpen: "false", ...rule }, { preInit: true });
+      expect(roots).toHaveBeenCalledWith(
+        document.getElementById("root"),
+        expect.objectContaining({ subtree: true })
+      );
+      expect(apiTranslate).not.toHaveBeenCalled();
+    });
+
+    test("builds the first viewport observer with the latest API margin", () => {
+      const margins = [];
+      const Original = global.IntersectionObserver;
+      global.IntersectionObserver = class extends Original {
+        constructor(callback, options) {
+          super(callback);
+          margins.push(options.rootMargin);
+        }
+      };
+      const api = createApiSetting(DEFAULT_API_SETTING.apiSlug);
+      try {
+        const translator = createTranslator(
+          { transOpen: "false" },
+          { preInit: true, transApis: [{ ...api, rootMargin: 2000 }] }
+        );
+        translator.updateApiSettings([{ ...api, rootMargin: 0 }]);
+        translator.enable();
+        expect(margins).toEqual(["0px 0px 0px 0px"]);
+      } finally {
+        global.IntersectionObserver = Original;
+      }
+    });
+
+    test("ignores late viewport notifications while editing rules", () => {
+      const translator = createTranslator();
+      const observer = targets.mock.instances[0];
+      const target = document.querySelector("p");
+      translator.beginRuleEditing();
+      observer.callback([{ target, isIntersecting: true }]);
+      expect(() =>
+        translator.updateRule({ textStyle: "underline" })
+      ).not.toThrow();
+    });
+
+    test.each([true, false])(
+      "respects preInit=%s on a large document",
+      (preInit) => {
+        const aside = document.createElement("aside");
+        aside.innerHTML = "<span></span>".repeat(3500);
+        document.body.append(aside);
+        createTranslator({ transOpen: "false" }, { preInit });
+        expect(roots).toHaveBeenCalledTimes(preInit ? 1 : 0);
+      }
+    );
+
+    test("starts observing when hover is enabled on an idle page", async () => {
+      const translator = createTranslator(
+        { transOpen: "false" },
+        {
+          preInit: true,
+          mouseHoverSetting: { displayMode: "bubble" },
+        }
+      );
+      expect(roots).not.toHaveBeenCalled();
+      translator.toggleMouseHover();
+      await hoverNode(document.querySelector("p"));
+      await flushAsync();
+      expect(roots).toHaveBeenCalledTimes(1);
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+    });
+
+    test("starts highlighting when an idle rule begins to require it", () => {
+      const translator = createTranslator(
+        { transOpen: "false" },
+        { preInit: true },
+        ["before"]
+      );
+      expect(roots).not.toHaveBeenCalled();
+      translator.updateRule({ highlightWords: OPT_HIGHLIGHT_WORDS_BOTH });
+      expect(roots).toHaveBeenCalledTimes(1);
+      expect(
+        document.querySelector(".kiss-translator-highlight").textContent
+      ).toBe("Before");
+    });
+  });
+
   describe("favorite highlights on dynamic pages", () => {
     const highlight = `.${Translator.KISS_CLASS.highlight}`;
     const changeFavorite = (word, isFavorite) => {
@@ -7434,6 +7637,73 @@ describe("Translator rule styles", () => {
     ).toBe("Delayed translation");
     expect(target.contains(wrapper)).toBe(true);
   });
+
+  test.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])(
+    "resolves the first nested hover once (preInit=%s, shortcut=%s)",
+    async (preInit, shortcut) => {
+      document.body.innerHTML =
+        '<main id="root"><p>Hello <em>nested</em> hover</p></main>';
+      const translator = createTranslator(
+        { transOpen: "false" },
+        {
+          preInit,
+          mouseHoverSetting: {
+            useMouseHover: true,
+            mouseHoverKey: shortcut ? ["ControlLeft"] : [],
+            displayMode: "bubble",
+          },
+        }
+      );
+
+      await hoverNode(document.querySelector("em"));
+      await flushAsync();
+      expect(apiTranslate).toHaveBeenCalledTimes(shortcut ? 0 : 1);
+      if (shortcut) {
+        for (const type of ["keydown", "keyup"]) {
+          window.dispatchEvent(
+            new KeyboardEvent(type, { code: "ControlLeft", bubbles: true })
+          );
+        }
+      }
+      await flushAsync();
+
+      expect(apiTranslate).toHaveBeenCalledTimes(1);
+      expect(apiTranslate).toHaveBeenCalledWith(
+        expect.objectContaining({ text: expect.stringContaining("Hello") })
+      );
+      expect(translator.rule.transOpen).toBe("false");
+    }
+  );
+
+  test.each(["stop", "toggle"])(
+    "cancels a pending hover on %s",
+    async (action) => {
+      document.body.innerHTML = '<main id="root"><p>Pending hover</p></main>';
+      const translator = createTranslator(
+        { transOpen: "false" },
+        {
+          preInit: false,
+          mouseHoverSetting: { useMouseHover: true, displayMode: "bubble" },
+        }
+      );
+      document
+        .querySelector("p")
+        .dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+      if (action === "stop") {
+        translator.stop();
+      } else {
+        translator.toggleMouseHover();
+        translator.toggleMouseHover();
+      }
+      await flushAsync();
+      expect(apiTranslate).not.toHaveBeenCalled();
+    }
+  );
 
   test("shows mouse hover bubble without inserting translation wrappers", async () => {
     document.body.innerHTML =

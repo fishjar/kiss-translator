@@ -420,7 +420,7 @@ export const DEFAULT_SETTING = {
   transInterval: 100, // 两次段落翻译执行之间的等待延迟
   langDetector: "-", // 主动检测源语言的外部 API 服务选择 ("-" 表示由翻译 API 本身自动判定)
   mouseHoverSetting: DEFAULT_MOUSE_HOVER_SETTING, // 鼠标悬浮段落翻译的详细配置
-  preInit: true, // 是否在 DOMContentLoaded 之前预先加载核心拦截脚本以加快翻译响应
+  preInit: true, // Prepare styles at DOM ready and pre-scan large pages or features that need it.
   transAllnow: false, // 兜底机制：无匹配规则下是否强行全页面立即翻译
   subtitleSetting: DEFAULT_SUBTITLE_SETTING, // 字幕翻译模块的具体参数设置
   logLevel: LogLevel.INFO.value, // 扩展运行时的全局调试日志级别
