@@ -13454,6 +13454,39 @@ describe("Translator rule styles", () => {
     });
   });
 
+  test("reobserves each visible target once when parent and child text change together", async () => {
+    document.body.innerHTML =
+      '<main id="root"><div id="parent">The parent text<p id="child">The child text</p></div></main>';
+    createTranslator({});
+    await flushMutations();
+
+    const parent = document.getElementById("parent");
+    const child = document.getElementById("child");
+    const observe = jest
+      .spyOn(global.IntersectionObserver.prototype, "observe")
+      .mockImplementation(() => {});
+    try {
+      parent.firstChild.data = "Changed parent text";
+      child.firstChild.data = "Changed child text";
+      await flushMutations();
+      expect(observe.mock.calls.map(([node]) => node.id)).toEqual([
+        "parent",
+        "child",
+      ]);
+
+      observe.mockClear();
+      child.firstChild.data = "Another child update";
+      parent.firstChild.data = "Another parent update";
+      await flushMutations();
+      expect(observe.mock.calls.map(([node]) => node.id)).toEqual([
+        "child",
+        "parent",
+      ]);
+    } finally {
+      observe.mockRestore();
+    }
+  });
+
   test("reuses layout and content-role caches across batched rescan mutations", async () => {
     const style = document.createElement("style");
     style.textContent = "div { display: block; } span { display: inline; }";
