@@ -1530,7 +1530,12 @@ describe("lookup panel playback ownership", () => {
       expect(video.play).not.toHaveBeenCalled();
 
       const panel = document.querySelector(".kiss-word-tooltip");
-      point(panel, "pointerleave");
+      expect(panel).not.toBeNull();
+      await tick(1999);
+      expect(document.querySelector(".kiss-word-tooltip")).toBe(panel);
+      expect(video.play).not.toHaveBeenCalled();
+      await tick(1);
+      expect(document.querySelector(".kiss-word-tooltip")).toBeNull();
       expect(video.play).toHaveBeenCalledTimes(1);
     } finally {
       document.removeEventListener("kiss-add-word", onAddWord);
@@ -1734,5 +1739,174 @@ describe("lookup panel playback ownership", () => {
     expect(hint.textContent).toBe("INVALID_SUBTITLE_PHRASE");
     await tick(2000);
     expect(document.querySelector(".kiss-word-selection-hint")).toBeNull();
+  });
+
+  test("entering the tooltip after releasing a phrase drag outside cancels auto-close until leaving", async () => {
+    setupWithCues([
+      { start: 0, end: 1000, text: "never give up", translation: "A译" },
+    ]);
+    point(caption, "pointerenter");
+    expect(paused).toBe(true);
+    const words = caption.querySelectorAll(".kiss-subtitle-word");
+    words[1].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+    words[2].dispatchEvent(makeMousePointer("pointermove", 60, 100));
+    point(caption, "pointerleave");
+    document.dispatchEvent(makeMousePointer("pointerup", 400, 100));
+    await tick(0);
+
+    const panel = document.querySelector(".kiss-word-tooltip");
+    expect(panel).not.toBeNull();
+    await tick(1000);
+    expect(document.querySelector(".kiss-word-tooltip")).toBe(panel);
+    expect(video.play).not.toHaveBeenCalled();
+
+    point(panel, "pointerenter");
+    await tick(10000);
+    expect(document.querySelector(".kiss-word-tooltip")).toBe(panel);
+    expect(video.play).not.toHaveBeenCalled();
+
+    point(panel, "pointerleave");
+    expect(document.querySelector(".kiss-word-tooltip")).toBeNull();
+    expect(video.play).toHaveBeenCalledTimes(1);
+  });
+
+  test("releasing a phrase drag on blank caption space closes tooltip and resumes only after leaving", async () => {
+    setupWithCues(
+      [{ start: 0, end: 1000, text: "never give up", translation: "A译" }],
+      false,
+      { hoverLookupCloseDelay: 3 }
+    );
+    point(caption, "pointerenter");
+    expect(paused).toBe(true);
+    const words = caption.querySelectorAll(".kiss-subtitle-word");
+    words[1].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+    words[2].dispatchEvent(makeMousePointer("pointermove", 60, 100));
+    caption.dispatchEvent(makeMousePointer("pointerup", 80, 100));
+    await tick(0);
+
+    const panel = document.querySelector(".kiss-word-tooltip");
+    expect(panel).not.toBeNull();
+    await tick(5000);
+    expect(document.querySelector(".kiss-word-tooltip")).toBe(panel);
+    expect(video.play).not.toHaveBeenCalled();
+
+    // 模拟从字幕空白区域移出（不经过单词节点的 pointerleave）
+    point(caption, "pointerleave");
+    await tick(2999);
+    expect(document.querySelector(".kiss-word-tooltip")).toBe(panel);
+    expect(video.play).not.toHaveBeenCalled();
+    await tick(1);
+    expect(document.querySelector(".kiss-word-tooltip")).toBeNull();
+    expect(video.play).toHaveBeenCalledTimes(1);
+  });
+
+  test("does not resume manually paused video when phrase tooltip auto-closes", async () => {
+    // (a) 在字幕框外松手
+    setupWithCues(
+      [{ start: 0, end: 1000, text: "never give up", translation: "A译" }],
+      true
+    );
+    point(caption, "pointerenter");
+    let words = caption.querySelectorAll(".kiss-subtitle-word");
+    words[1].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+    words[2].dispatchEvent(makeMousePointer("pointermove", 60, 100));
+    point(caption, "pointerleave");
+    document.dispatchEvent(makeMousePointer("pointerup", 400, 100));
+    await tick(0);
+    expect(document.querySelector(".kiss-word-tooltip")).not.toBeNull();
+    await tick(2000);
+    expect(document.querySelector(".kiss-word-tooltip")).toBeNull();
+    expect(video.play).not.toHaveBeenCalled();
+
+    // (b) 在字幕空白处松手后移出
+    manager.destroy();
+    setupWithCues(
+      [{ start: 0, end: 1000, text: "never give up", translation: "A译" }],
+      true
+    );
+    point(caption, "pointerenter");
+    words = caption.querySelectorAll(".kiss-subtitle-word");
+    words[1].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+    words[2].dispatchEvent(makeMousePointer("pointermove", 60, 100));
+    caption.dispatchEvent(makeMousePointer("pointerup", 80, 100));
+    await tick(0);
+    point(caption, "pointerleave");
+    await tick(2000);
+    expect(document.querySelector(".kiss-word-tooltip")).toBeNull();
+    expect(video.play).not.toHaveBeenCalled();
+  });
+
+  test("binds hover and phrase lookups to the rendered cue when currentTime advances before timeupdate", async () => {
+    const prevUrl = window.location.href;
+    const events = [];
+    const onAddWord = (event) => events.push(event.detail);
+    document.addEventListener("kiss-add-word", onAddWord);
+    window.history.replaceState({}, "", "/watch?v=testVideo123");
+    try {
+      setupWithCues([
+        { start: 5000, end: 10000, text: "never give up", translation: "A译" },
+        {
+          start: 10001,
+          end: 19000,
+          text: "totally different line",
+          translation: "B译",
+        },
+      ]);
+      video.currentTime = 5.5;
+      manager.onTimeUpdate();
+      expect(caption.textContent).toContain("never give up");
+
+      // 模拟播放时间已进入下一句但尚未收到 timeupdate 刷新画面
+      video.currentTime = 12;
+      point(caption, "pointerenter");
+      let words = caption.querySelectorAll(".kiss-subtitle-word");
+      point(words[1], "pointerenter");
+      await tick(100);
+      video.dispatchEvent(new Event("timeupdate"));
+      await tick(200);
+
+      expect(events[0]).toEqual(
+        expect.objectContaining({
+          word: "give",
+          timestamp: 5000,
+          examples: [{ eng: "never give up", chs: "A译" }],
+          source: {
+            sentence: "never give up",
+            url: "https://www.youtube.com/watch?v=testVideo123&t=5s",
+          },
+        })
+      );
+
+      // 重置回 A 句并验证短语划选同样绑定当前已渲染的 A 句
+      events.length = 0;
+      document.querySelector(".kiss-word-tooltip-close")?.click();
+      point(caption, "pointerleave");
+      video.currentTime = 5.5;
+      video.dispatchEvent(new Event("timeupdate"));
+      expect(caption.textContent).toContain("never give up");
+
+      video.currentTime = 12;
+      point(caption, "pointerenter");
+      words = caption.querySelectorAll(".kiss-subtitle-word");
+      words[1].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+      words[2].dispatchEvent(makeMousePointer("pointermove", 60, 100));
+      document.dispatchEvent(makeMousePointer("pointerup", 80, 100));
+      await tick(0);
+
+      expect(events[0]).toEqual(
+        expect.objectContaining({
+          word: "give up",
+          timestamp: 5000,
+          examples: [{ eng: "never give up", chs: "A译" }],
+          source: {
+            sentence: "never give up",
+            url: "https://www.youtube.com/watch?v=testVideo123&t=5s",
+          },
+        })
+      );
+    } finally {
+      window.history.replaceState({}, "", prevUrl);
+      document.removeEventListener("kiss-add-word", onAddWord);
+    }
   });
 });

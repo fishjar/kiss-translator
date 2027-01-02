@@ -1038,3 +1038,62 @@ test("supports ZWNJ, ZWJ, middle dot, hyphenated words on selection and shows lo
   controller.destroy();
   expect(document.querySelector(".kiss-word-selection-hint")).toBeNull();
 });
+
+test("scheduleClose delays dismissal after phrase lookup and cancels when entering tooltip", async () => {
+  const { controller, onClose } = setup({ closeDelay: 2 });
+  controller.lookupPhrase("hello world", {
+    timestamp: 0,
+    subtitleContext: { text: "hello world", translation: "", start: 0 },
+  });
+  await flush();
+  const panel = controller.tooltipEl;
+  expect(panel).not.toBeNull();
+
+  controller.scheduleClose();
+  await advance(1999);
+  expect(controller.isOpen).toBe(true);
+  await advance(1);
+  expect(controller.isOpen).toBe(false);
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  onClose.mockClear();
+  controller.lookupPhrase("hello world", {
+    timestamp: 0,
+    subtitleContext: { text: "hello world", translation: "", start: 0 },
+  });
+  await flush();
+  const nextPanel = controller.tooltipEl;
+  controller.scheduleClose();
+  await advance(1000);
+  pointer(nextPanel, "pointerenter");
+  await advance(10000);
+  expect(controller.tooltipEl).toBe(nextPanel);
+  expect(onClose).not.toHaveBeenCalled();
+
+  pointer(nextPanel, "pointerleave");
+  expect(controller.isOpen).toBe(false);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("scheduleClose respects tooltip relatedTarget and fallbackDelayMs when closeDelay is zero", async () => {
+  const { controller, onClose } = setup({ closeDelay: 0 });
+  controller.lookupPhrase("hello world", {
+    timestamp: 0,
+    subtitleContext: { text: "hello world", translation: "", start: 0 },
+  });
+  await flush();
+  const panel = controller.tooltipEl;
+
+  controller.scheduleClose(panel);
+  await advance(5000);
+  expect(controller.tooltipEl).toBe(panel);
+  expect(onClose).not.toHaveBeenCalled();
+
+  controller.scheduleClose(null, { fallbackDelayMs: 2000 });
+  await advance(1999);
+  expect(controller.tooltipEl).toBe(panel);
+  expect(onClose).not.toHaveBeenCalled();
+  await advance(1);
+  expect(controller.isOpen).toBe(false);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

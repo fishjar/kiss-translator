@@ -557,23 +557,35 @@ export class WordTooltipController {
     }, 300);
   }
 
+  // 在指针已不在单词/字幕框或气泡内时按延时安排关闭；
+  // fallbackDelayMs 仅用于 closeDelayMs 为 0 且刚弹出短语气泡时，避免松手瞬间同步关闭并中止查词请求
+  scheduleClose(relatedTarget = null, { fallbackDelayMs = 0 } = {}) {
+    if (
+      this.destroyed ||
+      !this.isOpen ||
+      this.inTooltip ||
+      (relatedTarget instanceof Node && this.tooltipEl?.contains(relatedTarget))
+    ) {
+      return;
+    }
+    const delayMs = this.closeDelayMs > 0 ? this.closeDelayMs : fallbackDelayMs;
+    if (delayMs === 0) {
+      this.hideWordTooltip(relatedTarget);
+      return;
+    }
+    if (this.closeTimeout !== null) return;
+    this.closeTimeout = setTimeout(() => {
+      this.closeTimeout = null;
+      this.hideWordTooltip();
+    }, delayMs);
+  }
+
   #handleWordHoverOut(event) {
     const target = event.currentTarget;
     target.classList.remove("kiss-word-hover");
     if (this.activeWordEl === target) this.activeWordEl = null;
     this.#cancelTimers();
-    if (
-      event.relatedTarget instanceof Node &&
-      this.tooltipEl?.contains(event.relatedTarget)
-    )
-      return;
-    if (!this.isOpen || this.inTooltip) return;
-    if (this.closeDelayMs === 0) this.hideWordTooltip(event.relatedTarget);
-    else
-      this.closeTimeout = setTimeout(
-        () => this.hideWordTooltip(),
-        this.closeDelayMs
-      );
+    this.scheduleClose(event.relatedTarget);
   }
 
   async #resolveFallbackPhraseDefinition(word, subtitleContext, signal) {
