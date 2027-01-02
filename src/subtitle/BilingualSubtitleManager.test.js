@@ -1449,4 +1449,290 @@ describe("lookup panel playback ownership", () => {
     callerController.abort();
     expect(capturedSignal.aborted).toBe(true);
   });
+
+  const makeMousePointer = (type, clientX, clientY) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    Object.defineProperty(event, "pointerType", { value: "mouse" });
+    Object.defineProperty(event, "button", { value: 0 });
+    Object.defineProperty(event, "clientX", { value: clientX });
+    Object.defineProperty(event, "clientY", { value: clientY });
+    return event;
+  };
+
+  const setupWithCues = (cues, initiallyPaused = false, overrides = {}) => {
+    video = createVideoElement();
+    paused = initiallyPaused;
+    Object.defineProperty(video, "paused", {
+      get: () => paused,
+      configurable: true,
+    });
+    video.pause = jest.fn(() => {
+      paused = true;
+    });
+    video.play = jest.fn(() => {
+      paused = false;
+      video.dispatchEvent(new Event("play"));
+      return Promise.resolve();
+    });
+    manager = new BilingualSubtitleManager({
+      videoEl: video,
+      formattedSubtitles: cues,
+      setting: {
+        ...setting,
+        hoverLookupMode: "on",
+        hoverLookupCloseDelay: 2,
+        ...overrides,
+      },
+    });
+    manager.start();
+    caption = document.querySelector(".kiss-caption-window");
+    word = caption.querySelector(".kiss-subtitle-word");
+  };
+
+  test("snapshots subtitle context on phrase drag start and keeps playback paused until gesture completes", async () => {
+    const events = [];
+    const onAddWord = (event) => events.push(event.detail);
+    document.addEventListener("kiss-add-word", onAddWord);
+    try {
+      setupWithCues([
+        { start: 0, end: 1000, text: "never give up", translation: "A译" },
+        {
+          start: 1001,
+          end: 9000,
+          text: "totally different line",
+          translation: "B译",
+        },
+      ]);
+      point(caption, "pointerenter");
+      expect(paused).toBe(true);
+      const words = caption.querySelectorAll(".kiss-subtitle-word");
+      words[1].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+      words[2].dispatchEvent(makeMousePointer("pointermove", 60, 100));
+      point(caption, "pointerleave");
+      expect(video.play).not.toHaveBeenCalled();
+      expect(paused).toBe(true);
+
+      video.currentTime = 1.5;
+      video.dispatchEvent(new Event("timeupdate"));
+      document.dispatchEvent(makeMousePointer("pointerup", 400, 100));
+      await tick(0);
+
+      expect(events).toEqual([
+        expect.objectContaining({
+          word: "give up",
+          timestamp: 0,
+          examples: [{ eng: "never give up", chs: "A译" }],
+          source: expect.objectContaining({ sentence: "never give up" }),
+        }),
+      ]);
+      expect(caption.textContent).toContain("totally different line");
+      expect(video.play).not.toHaveBeenCalled();
+
+      const panel = document.querySelector(".kiss-word-tooltip");
+      point(panel, "pointerleave");
+      expect(video.play).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("kiss-add-word", onAddWord);
+    }
+  });
+
+  test.each(["pointercancel", "blur"])(
+    "clears highlights, flushes deferred render, and resumes playback on %s mid-phrase drag",
+    async (cancelEvent) => {
+      apiMicrosoftDict.mockClear();
+      setupWithCues([
+        { start: 0, end: 1000, text: "never give up", translation: "A译" },
+        {
+          start: 1001,
+          end: 9000,
+          text: "totally different line",
+          translation: "B译",
+        },
+      ]);
+      point(caption, "pointerenter");
+      const words = caption.querySelectorAll(".kiss-subtitle-word");
+      words[1].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+      words[2].dispatchEvent(makeMousePointer("pointermove", 60, 100));
+      point(caption, "pointerleave");
+      video.currentTime = 1.5;
+      video.dispatchEvent(new Event("timeupdate"));
+      expect(video.play).not.toHaveBeenCalled();
+      expect(caption.textContent).toContain("never give up");
+
+      if (cancelEvent === "blur") {
+        window.dispatchEvent(new Event("blur"));
+      } else {
+        document.dispatchEvent(makeMousePointer("pointercancel", 60, 100));
+      }
+      await tick(0);
+
+      expect(apiMicrosoftDict).not.toHaveBeenCalled();
+      expect(caption.querySelectorAll(".kiss-word-phrase-select")).toHaveLength(
+        0
+      );
+      expect(caption.textContent).toContain("totally different line");
+      expect(video.play).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test("does not persist partial streaming translation when auto-favoriting a hovered word", async () => {
+    const { saveEdit } = require("../libs/storage.js");
+    saveEdit.mockClear();
+    const deferred = createDeferred();
+    apiTranslate.mockImplementationOnce(({ onStreamChunk }) => {
+      onStreamChunk({ text: "你", isComplete: false });
+      return deferred.promise;
+    });
+    setupWithCues(
+      [{ start: 0, end: 1000, text: "hello world", translation: "" }],
+      true,
+      {
+        autoFavWord: true,
+      }
+    );
+    await tick(0);
+    await open();
+
+    expect(saveEdit).toHaveBeenCalled();
+    const updater = saveEdit.mock.calls[0][1];
+    const nextWords = updater({});
+    expect(nextWords.hello.examples).toEqual([{ eng: "hello world", chs: "" }]);
+    deferred.resolve({ trText: "你好世界" });
+    await deferred.promise;
+  });
+
+  test("treats a fast vertical drag across wrapped lines as caption dragging instead of phrase selection", async () => {
+    apiMicrosoftDict.mockClear();
+    setupWithCues(
+      [
+        {
+          start: 0,
+          end: 1000,
+          text: "one two three four five six",
+          translation: "",
+        },
+      ],
+      true
+    );
+    const paper = document.querySelector(".kiss-caption-paper");
+    const container = document.querySelector(".kiss-caption-container");
+    Object.defineProperty(container, "clientHeight", {
+      value: 400,
+      configurable: true,
+    });
+    Object.defineProperty(paper, "offsetHeight", {
+      value: 40,
+      configurable: true,
+    });
+    container.getBoundingClientRect = () => ({ bottom: 400 });
+    paper.getBoundingClientRect = () => ({ bottom: 400 - getCaptionBottom() });
+
+    const words = caption.querySelectorAll(".kiss-subtitle-word");
+    const initialBottom = getCaptionBottom();
+    words[4].dispatchEvent(makeMousePointer("pointerdown", 100, 200));
+    words[1].dispatchEvent(makeMousePointer("pointermove", 100, 165));
+    document.dispatchEvent(makeMousePointer("pointermove", 100, 140));
+    document.dispatchEvent(makeMousePointer("pointerup", 100, 140));
+    await tick(0);
+
+    expect(getCaptionBottom()).toBeGreaterThan(initialBottom);
+    expect(apiMicrosoftDict).not.toHaveBeenCalled();
+  });
+
+  test("preserves active phrase selection across streaming translation updates and flushes after release", async () => {
+    apiMicrosoftDict.mockClear();
+    const cues = [
+      { start: 0, end: 1000, text: "never give up hope", translation: "译" },
+    ];
+    setupWithCues(cues);
+    point(caption, "pointerenter");
+    let words = caption.querySelectorAll(".kiss-subtitle-word");
+    words[0].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+    words[1].dispatchEvent(makeMousePointer("pointermove", 60, 100));
+
+    cues[0].translation = "译文更长";
+    manager.appendSubtitles([cues[0]]);
+    expect(caption.querySelectorAll(".kiss-word-phrase-select")).toHaveLength(
+      2
+    );
+
+    words = caption.querySelectorAll(".kiss-subtitle-word");
+    words[3].dispatchEvent(makeMousePointer("pointermove", 200, 100));
+    document.dispatchEvent(makeMousePointer("pointerup", 200, 100));
+    await tick(0);
+
+    expect(apiMicrosoftDict).toHaveBeenCalledWith("never give up hope");
+    expect(caption.textContent).toContain("译文更长");
+  });
+
+  test("keeps the open tooltip mounted without re-querying during streaming translation updates", async () => {
+    apiMicrosoftDict.mockClear();
+    const cues = [
+      { start: 0, end: 1000, text: "hello world", translation: "你" },
+    ];
+    setupWithCues(cues);
+    point(caption, "pointerenter");
+    point(caption.querySelector(".kiss-subtitle-word"), "pointerenter");
+    await tick(300);
+    const firstTooltip = document.querySelector(".kiss-word-tooltip");
+    expect(apiMicrosoftDict).toHaveBeenCalledTimes(1);
+
+    for (const nextTranslation of ["你好", "你好世界"]) {
+      cues[0].translation = nextTranslation;
+      manager.appendSubtitles([cues[0]]);
+      point(caption.querySelector(".kiss-subtitle-word"), "pointerenter");
+      await tick(300);
+    }
+
+    expect(apiMicrosoftDict).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".kiss-word-tooltip")).toBe(firstTooltip);
+    expect(
+      firstTooltip.querySelector(".kiss-word-example-translation").textContent
+    ).toBe("你好世界");
+  });
+
+  test("allows drag-selecting a single hyphenated word and shows localized hint on invalid phrase selection", async () => {
+    apiMicrosoftDict.mockClear();
+    setupWithCues(
+      [{ start: 0, end: 1000, text: "a well-known fact", translation: "" }],
+      true,
+      {
+        i18n: (key, fallback) =>
+          key === "subtitle_phrase_invalid_hint"
+            ? "INVALID_SUBTITLE_PHRASE"
+            : fallback,
+      }
+    );
+    let words = caption.querySelectorAll(".kiss-subtitle-word");
+    words[1].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+    words[2].dispatchEvent(makeMousePointer("pointermove", 60, 100));
+    document.dispatchEvent(makeMousePointer("pointerup", 60, 100));
+    await tick(0);
+    expect(apiMicrosoftDict).toHaveBeenCalledWith("well-known");
+
+    manager.destroy();
+    apiMicrosoftDict.mockClear();
+    setupWithCues(
+      [{ start: 0, end: 1000, text: "Well, you know", translation: "" }],
+      true,
+      {
+        i18n: (key, fallback) =>
+          key === "subtitle_phrase_invalid_hint"
+            ? "INVALID_SUBTITLE_PHRASE"
+            : fallback,
+      }
+    );
+    words = caption.querySelectorAll(".kiss-subtitle-word");
+    words[0].dispatchEvent(makeMousePointer("pointerdown", 10, 100));
+    words[2].dispatchEvent(makeMousePointer("pointermove", 120, 100));
+    document.dispatchEvent(makeMousePointer("pointerup", 120, 100));
+    await tick(0);
+    expect(apiMicrosoftDict).not.toHaveBeenCalled();
+    const hint = document.querySelector(".kiss-word-selection-hint");
+    expect(hint).not.toBeNull();
+    expect(hint.textContent).toBe("INVALID_SUBTITLE_PHRASE");
+    await tick(2000);
+    expect(document.querySelector(".kiss-word-selection-hint")).toBeNull();
+  });
 });

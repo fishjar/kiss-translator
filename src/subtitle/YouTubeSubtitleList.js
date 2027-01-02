@@ -1807,6 +1807,7 @@ export class YouTubeSubtitleList {
           translation: sub.translation || "",
           start: sub.start,
           url: this._buildVideoUrl(sub.start),
+          isTranslating: Boolean(sub.isTranslating || sub._isDraftTranslation),
         })
       );
     } else {
@@ -1933,8 +1934,18 @@ export class YouTubeSubtitleList {
     if (targetIndex === -1) return;
 
     // 修改本地缓存数据
-    this.bilingualSubtitles[targetIndex].translation = translation;
+    const targetSubtitle = this.bilingualSubtitles[targetIndex];
+    targetSubtitle.translation = translation;
     this._updateDownloadButtonsState();
+    this._wordTooltipController?.updateActiveSubtitleContext({
+      text: targetSubtitle.text || "",
+      translation: targetSubtitle.translation || "",
+      start: targetSubtitle.start,
+      url: this._buildVideoUrl(targetSubtitle.start),
+      isTranslating: Boolean(
+        targetSubtitle.isTranslating || targetSubtitle._isDraftTranslation
+      ),
+    });
 
     // 获取缓存的 li 节点引用进行局部修改，只更新当前可见行；不可见字幕稍后会根据数据源重新渲染。
     const item = this._cachedSubtitleItems[targetIndex];
@@ -2212,8 +2223,12 @@ export class YouTubeSubtitleList {
 
     // 关键修正：在 CSV 文本头部硬性追加 UTF-8 BOM 字符 "\uFEFF"，
     // 使得导出的中文 CSV 文件在 Windows 版 Microsoft Excel 双击直接打开时能够被正确识别编码，彻底告别乱码。
+    const escapedTitle = String(this._getYouTubeVideoTitle() || "").replace(
+      /"/g,
+      '""'
+    );
     const csvContent = [
-      `"${this._getYouTubeVideoTitle()}",,,,,,,`,
+      `"${escapedTitle}",,,,,,,`,
       `"${videoId ? `https://www.youtube.com/watch?v=${videoId}` : "生词本"}",,,,,,,`,
       `,,,,,,,,`,
       header,

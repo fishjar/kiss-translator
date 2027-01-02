@@ -30,6 +30,7 @@ import Link from "@mui/material/Link";
 import Alert from "@mui/material/Alert";
 import {
   isSingleChineseChar,
+  isValidWord,
   isValidWordOrPhrase,
   normalizePhrase,
 } from "../../libs/utils";
@@ -57,9 +58,79 @@ function getSafeSourceUrl(value) {
 }
 
 /**
- * 解析导入的 CSV / TXT 文本为二维字段记录数组：
+ * 解析单行（逗号或制表符分隔）的列数组；若引号未闭合则保留前导引号，
+ * 让上层词元校验把它视为异常行丢弃而不吞并后续有效行。
+ */
+function parseSingleLineColumns(line) {
+  const columns = [];
+  let field = "";
+  let inQuotes = false;
+  let fieldHasContent = false;
+  let afterClosingQuote = false;
+  let quoteStartIndex = -1;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+          afterClosingQuote = true;
+          quoteStartIndex = -1;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"' && !fieldHasContent && !afterClosingQuote) {
+      field = "";
+      inQuotes = true;
+      quoteStartIndex = i;
+      continue;
+    }
+
+    if (ch === "," || ch === "\t") {
+      columns.push(field);
+      field = "";
+      fieldHasContent = false;
+      afterClosingQuote = false;
+      continue;
+    }
+
+    if (afterClosingQuote && ch === " ") {
+      continue;
+    }
+
+    if (!fieldHasContent && ch === " ") {
+      field += ch;
+      continue;
+    }
+
+    fieldHasContent = true;
+    afterClosingQuote = false;
+    field += ch;
+  }
+
+  if (inQuotes && quoteStartIndex !== -1) {
+    columns.push(line.slice(quoteStartIndex));
+  } else {
+    columns.push(field);
+  }
+  return columns;
+}
+
+/**
+ * 解析导入的 CSV / TSV / TXT 文本为二维字段记录数组：
  * - 自动去除文件开头的 UTF-8 BOM（\uFEFF）并兼容 CRLF / LF；
- * - 正确处理双引号包裹字段、转义引号（""）以及含换行符的带引号释义/例句列，避免跨行字段被拆成伪记录。
+ * - 正确处理双引号包裹字段、转义引号（""）以及含换行符的带引号释义/例句列，避免跨行字段被拆成伪记录；
+ * - 制表符（\t）在引号外同样作为列分隔符，避免把 TSV 的词和释义拼成一个短语；
+ * - 若文件末尾仍有未闭合引号，则仅对异常起始行之后的尾部按行回退解析，避免吞并后续正常行。
  */
 function parseImportedCsvRecords(rawData) {
   const text = String(rawData || "").replace(/^\uFEFF/, "");
@@ -69,6 +140,7 @@ function parseImportedCsvRecords(rawData) {
   let inQuotes = false;
   let fieldHasContent = false;
   let afterClosingQuote = false;
+  let recordStartIndex = 0;
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -95,7 +167,7 @@ function parseImportedCsvRecords(rawData) {
       continue;
     }
 
-    if (ch === ",") {
+    if (ch === "," || ch === "\t") {
       row.push(field);
       field = "";
       fieldHasContent = false;
@@ -111,14 +183,15 @@ function parseImportedCsvRecords(rawData) {
       field = "";
       fieldHasContent = false;
       afterClosingQuote = false;
+      recordStartIndex = i + 1;
       continue;
     }
 
-    if (afterClosingQuote && (ch === " " || ch === "\t")) {
+    if (afterClosingQuote && ch === " ") {
       continue;
     }
 
-    if (!fieldHasContent && (ch === " " || ch === "\t")) {
+    if (!fieldHasContent && ch === " ") {
       field += ch;
       continue;
     }
@@ -128,7 +201,13 @@ function parseImportedCsvRecords(rawData) {
     field += ch;
   }
 
-  if (row.length > 0 || field.length > 0) {
+  if (inQuotes) {
+    // 行首引号到文件末尾仍未闭合：从该异常记录起点按行回退，保住后续词条
+    const tailLines = text.slice(recordStartIndex).split(/\r\n|\r|\n/);
+    for (const line of tailLines) {
+      if (line.length > 0) records.push(parseSingleLineColumns(line));
+    }
+  } else if (row.length > 0 || field.length > 0) {
     row.push(field);
     records.push(row);
   }
@@ -432,13 +511,21 @@ export default function FavWords() {
   };
 
   // Parse the first CSV/TXT column and wait for persistence before releasing the action.
-  // 使用多语种词元校验规则与字幕收藏保持一致，并跳过导出 CSV 的表头行。
+  // 使用多语种词元校验规则与字幕收藏保持一致，兼容旧版带连字符词缀（排除纯连字符），
+  // 并在检测到导出 CSV 表头时丢弃表头及其之前的视频标题/链接元数据行。
   const handleImport = (data) =>
     persistWords(async () => {
-      const newWords = parseImportedCsvRecords(data)
-        .filter((columns) => !isExportedCsvHeader(columns))
+      const records = parseImportedCsvRecords(data);
+      const headerIndex = records.findIndex(isExportedCsvHeader);
+      const dataRecords =
+        headerIndex !== -1 ? records.slice(headerIndex + 1) : records;
+      const newWords = dataRecords
         .map((columns) => normalizePhrase(columns[0]))
-        .filter(isValidSubtitleWordOrPhrase);
+        .filter(
+          (word) =>
+            isValidSubtitleWordOrPhrase(word) ||
+            (/[a-zA-Z]/.test(word) && isValidWord(word))
+        );
       await mergeWords(newWords);
     });
 

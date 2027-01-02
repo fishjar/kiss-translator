@@ -765,3 +765,276 @@ test("aborts in-flight translatePhrase fallback signal when closing or switching
 
   document.removeEventListener("kiss-add-word", addWordHandler);
 });
+
+test("snapshots subtitle context and timestamp on pointerenter before the 300ms hover delay", async () => {
+  let currentContext = {
+    text: "Never give up.",
+    translation: "永不放弃。",
+    start: 1000,
+    url: "https://www.youtube.com/watch?v=abc&t=1s",
+  };
+  let currentTimestamp = 1000;
+  const addWordHandler = jest.fn();
+  document.addEventListener("kiss-add-word", addWordHandler);
+  const { words } = setup({
+    getTimestamp: () => currentTimestamp,
+    getSubtitleContext: () => currentContext,
+  });
+
+  pointer(words[0], "pointerenter");
+  await advance(100);
+  currentTimestamp = 9000;
+  currentContext = {
+    text: "Totally different line.",
+    translation: "完全不同的句子。",
+    start: 9000,
+    url: "https://www.youtube.com/watch?v=abc&t=9s",
+  };
+  await advance(200);
+
+  expect(addWordHandler).toHaveBeenCalledWith(
+    expect.objectContaining({
+      detail: expect.objectContaining({
+        word: "hello",
+        timestamp: 1000,
+        examples: [{ eng: "Never give up.", chs: "永不放弃。" }],
+        source: {
+          sentence: "Never give up.",
+          url: "https://www.youtube.com/watch?v=abc&t=1s",
+        },
+      }),
+    })
+  );
+  document.removeEventListener("kiss-add-word", addWordHandler);
+});
+
+test("does not auto-favorite failed phrase lookups or persist partial streaming translations", async () => {
+  const { saveFavoriteWordIfMissing } = require("./favoriteWords.js");
+  const { controller } = setup({
+    autoFavWord: true,
+    translatePhrase: jest.fn().mockResolvedValue(""),
+  });
+
+  // (a) 词典请求失败且短语翻译回退为空
+  saveFavoriteWordIfMissing.mockClear();
+  apiMicrosoftDict.mockRejectedValueOnce(new Error("offline"));
+  controller.lookupPhrase("give up", {
+    subtitleContext: {
+      text: "never give up",
+      translation: "",
+      start: 0,
+      url: "",
+    },
+  });
+  await flush();
+  await flush();
+  expect(saveFavoriteWordIfMissing).not.toHaveBeenCalled();
+
+  // (b) 词典返回 null 且短语翻译回退为空
+  saveFavoriteWordIfMissing.mockClear();
+  apiMicrosoftDict.mockResolvedValueOnce(null);
+  controller.lookupPhrase("look up", {
+    subtitleContext: {
+      text: "look up words",
+      translation: "",
+      start: 0,
+      url: "",
+    },
+  });
+  await flush();
+  await flush();
+  expect(saveFavoriteWordIfMissing).not.toHaveBeenCalled();
+
+  // (c) 非中文目标语言下翻译为空或失败
+  controller.destroy();
+  const nonZh = setup({
+    autoFavWord: true,
+    getTranslationConfig: () => ({
+      apiSetting: { apiSlug: "google", apiType: "Google" },
+      fromLang: "en",
+      toLang: "es",
+    }),
+  });
+  saveFavoriteWordIfMissing.mockClear();
+  apiTranslate.mockResolvedValueOnce({ trText: "" });
+  nonZh.controller.lookupPhrase("give up", {
+    subtitleContext: {
+      text: "never give up",
+      translation: "",
+      start: 0,
+      url: "",
+    },
+  });
+  await flush();
+  expect(saveFavoriteWordIfMissing).not.toHaveBeenCalled();
+
+  apiTranslate.mockRejectedValueOnce(new Error("network down"));
+  nonZh.controller.lookupPhrase("give up", {
+    subtitleContext: {
+      text: "never give up",
+      translation: "",
+      start: 0,
+      url: "",
+    },
+  });
+  await flush();
+  expect(saveFavoriteWordIfMissing).not.toHaveBeenCalled();
+
+  // (d) 流式翻译未完成时，不把半截译文写入收藏；气泡内仍显示并可原地更新
+  nonZh.controller.destroy();
+  const streaming = setup({ autoFavWord: true });
+  saveFavoriteWordIfMissing.mockClear();
+  apiMicrosoftDict.mockResolvedValueOnce({ trs: [{ def: "你好" }] });
+  await streaming.controller.showWordTooltip("hello", {
+    subtitleContext: {
+      text: "hello world",
+      translation: "你",
+      start: 0,
+      url: "https://www.youtube.com/watch?v=abc",
+      isTranslating: true,
+    },
+  });
+  expect(saveFavoriteWordIfMissing).toHaveBeenCalledWith(
+    "hello",
+    expect.objectContaining({
+      examples: [{ eng: "hello world", chs: "" }],
+    })
+  );
+  expect(
+    streaming.controller.tooltipEl.querySelector(
+      ".kiss-word-example-translation"
+    ).textContent
+  ).toBe("你");
+  streaming.controller.updateActiveSubtitleContext({
+    text: "hello world",
+    translation: "你好世界",
+    start: 0,
+    url: "https://www.youtube.com/watch?v=abc",
+    isTranslating: false,
+  });
+  expect(
+    streaming.controller.tooltipEl.querySelector(
+      ".kiss-word-example-translation"
+    ).textContent
+  ).toBe("你好世界");
+});
+
+test("updates tooltip example translation in place without re-querying during streaming updates", async () => {
+  let ctx = {
+    text: "hello world",
+    translation: "你",
+    start: 0,
+    url: "https://www.youtube.com/watch?v=abc",
+    isTranslating: true,
+  };
+  const { controller, words } = setup({
+    getTimestamp: () => 0,
+    getSubtitleContext: () => ctx,
+  });
+  await open(words[0]);
+  const firstTooltip = controller.tooltipEl;
+  expect(apiMicrosoftDict).toHaveBeenCalledTimes(1);
+
+  ctx = { ...ctx, translation: "你好" };
+  pointer(words[0], "pointerenter");
+  await advance(300);
+  expect(apiMicrosoftDict).toHaveBeenCalledTimes(1);
+  expect(controller.tooltipEl).toBe(firstTooltip);
+  expect(
+    controller.tooltipEl.querySelector(".kiss-word-example-translation")
+      .textContent
+  ).toBe("你好");
+
+  ctx = { ...ctx, translation: "你好世界", isTranslating: false };
+  controller.updateActiveSubtitleContext(ctx);
+  expect(apiMicrosoftDict).toHaveBeenCalledTimes(1);
+  expect(controller.tooltipEl).toBe(firstTooltip);
+  expect(
+    controller.tooltipEl.querySelector(".kiss-word-example-translation")
+      .textContent
+  ).toBe("你好世界");
+});
+
+test("wrapWordsWithSpans escapes HTML-like text safely and preserves non-ASCII word joiners", () => {
+  const container = document.createElement("div");
+  const samples = [
+    "使用 </div> 标签",
+    "写 <!-- 注释 --> 结束后还有文字",
+    "<?php echo 1; ?> 之后",
+    "a < b && c > d",
+    "</标签>后文",
+    "<img src=x onerror=alert(1)>",
+    "&#60;x&#62;",
+    "it's fine",
+  ];
+  for (const sample of samples) {
+    container.innerHTML = wrapWordsWithSpans(sample);
+    expect(container.textContent).toBe(sample);
+    expect(container.querySelectorAll(":not(span)")).toHaveLength(0);
+  }
+  container.innerHTML = wrapWordsWithSpans("it's fine");
+  expect(container.querySelector("span").dataset.word).toBe("it's");
+
+  for (const token of ["می\u200cخواهم", "क्\u200dया", "col·legi"]) {
+    container.innerHTML = wrapWordsWithSpans(token);
+    const spans = Array.from(container.querySelectorAll(".kiss-subtitle-word"));
+    expect(spans).toHaveLength(1);
+    expect(spans[0].dataset.word).toBe(token);
+  }
+  container.innerHTML = wrapWordsWithSpans("well-known");
+  expect(
+    Array.from(container.querySelectorAll(".kiss-subtitle-word")).map(
+      (el) => el.dataset.word
+    )
+  ).toEqual(["well", "known"]);
+});
+
+test("supports ZWNJ, ZWJ, middle dot, hyphenated words on selection and shows localized invalid selection hint", async () => {
+  const i18n = jest.fn((key, fallback) =>
+    key === "subtitle_phrase_invalid_hint" ? "INVALID_PHRASE_HINT" : fallback
+  );
+  const { controller } = setup({ i18n });
+  const root = document.querySelector("#words");
+
+  const selectText = (text) => {
+    root.textContent = text;
+    const textNode = root.firstChild;
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, textNode.length);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    selection.removeAllRanges();
+  };
+
+  for (const phrase of [
+    "well-known",
+    "می\u200cخواهم بروم",
+    "क्\u200dया है",
+    "col·legi nou",
+  ]) {
+    apiMicrosoftDict.mockClear();
+    selectText(phrase);
+    await flush();
+    expect(apiMicrosoftDict).toHaveBeenCalledWith(phrase);
+  }
+
+  controller.hideWordTooltip();
+  apiMicrosoftDict.mockClear();
+  selectText("Well, you know");
+  await flush();
+  expect(apiMicrosoftDict).not.toHaveBeenCalled();
+  expect(controller.isOpen).toBe(false);
+  const hint = document.querySelector(".kiss-word-selection-hint");
+  expect(hint).not.toBeNull();
+  expect(hint.textContent).toBe("INVALID_PHRASE_HINT");
+  await advance(2000);
+  expect(document.querySelector(".kiss-word-selection-hint")).toBeNull();
+
+  selectText("top 10 songs");
+  expect(document.querySelector(".kiss-word-selection-hint")).not.toBeNull();
+  controller.destroy();
+  expect(document.querySelector(".kiss-word-selection-hint")).toBeNull();
+});

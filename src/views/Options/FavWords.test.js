@@ -408,3 +408,66 @@ test("round-trips multilingual favorited words and phrases through CSV export an
   act(() => root.unmount());
   container.remove();
 });
+
+test("skips sidebar CSV video title rows and handles TSV, unclosed quotes, affixes, and joiners", async () => {
+  const mergeWords = jest.fn().mockResolvedValue(undefined);
+  useFavWords.mockReturnValue({
+    favList: [],
+    wordList: [],
+    mergeWords,
+    clearWords: jest.fn(),
+  });
+  useSetting.mockReturnValue({
+    setting: {
+      transApis: [],
+      prompts: [],
+      subtitleSetting: {},
+      tranboxSetting: {},
+    },
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<FavWords />));
+
+  const runImport = async (data) => {
+    mergeWords.mockClear();
+    await act(async () => {
+      await mockImport(data);
+    });
+    return mergeWords.mock.calls[0]?.[0];
+  };
+
+  const makeSidebarCsv = (titleLine) =>
+    [
+      `\uFEFF${titleLine},,,,,,,`,
+      `"https://www.youtube.com/watch?v=x",,,,,,,`,
+      `,,,,,,,,`,
+      "Word,Phonetic,Definition,Example1,Translation1,Example2,Translation2,Video Link",
+      `"give up","","","","","","",""`,
+    ].join("\n");
+
+  expect(await runImport(makeSidebarCsv('"Never Gonna Give You Up"'))).toEqual([
+    "give up",
+  ]);
+  expect(await runImport(makeSidebarCsv('"Despacito"'))).toEqual(["give up"]);
+  expect(await runImport(makeSidebarCsv('"""A"", ""B"""'))).toEqual([
+    "give up",
+  ]);
+
+  expect(await runImport("apple\tpomme\ngive up\trenoncer")).toEqual([
+    "apple",
+    "give up",
+  ]);
+  expect(await runImport('"apple\nbanana\ncherry\ngive up')).toEqual([
+    "banana",
+    "cherry",
+    "give up",
+  ]);
+  expect(await runImport("pre-\n-ing\n-\n---")).toEqual(["pre-", "-ing"]);
+  expect(
+    await runImport("می\u200cخواهم بروم\nक्\u200dया है\ncol·legi nou")
+  ).toEqual(["می\u200cخواهم بروم", "क्\u200dया है", "col·legi nou"]);
+
+  act(() => root.unmount());
+  container.remove();
+});

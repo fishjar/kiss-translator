@@ -4,10 +4,14 @@ import { normalizePhrase } from "../libs/utils.js";
 export const SUBTITLE_WORD_CHAR =
   "(?![\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}])\\p{L}\\p{M}*";
 
-// 仅剥离首尾标点与符号，避免误剥 NFD 组合重音符或阿拉伯语发音符号（\p{M}）
-const SUBTITLE_PHRASE_EDGE_PUNCT_RE = /^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu;
+// 词内连接符：允许直/弯撇号、波斯语 ZWNJ (U+200C)、印地语 ZWJ (U+200D) 与加泰罗尼亚语中点 ·
+export const SUBTITLE_WORD_INNER_JOINER = "['’\\u200C\\u200D·]";
+
+// 仅剥离首尾标点、符号与零宽连接符，避免误剥 NFD 组合重音符或阿拉伯语发音符号（\p{M}）
+const SUBTITLE_PHRASE_EDGE_PUNCT_RE =
+  /^[\p{P}\p{S}\u200C\u200D]+|[\p{P}\p{S}\u200C\u200D]+$/gu;
 const SUBTITLE_PHRASE_TOKEN_RE = new RegExp(
-  `^(?:${SUBTITLE_WORD_CHAR})+(?:['’-](?:${SUBTITLE_WORD_CHAR})+)*$`,
+  `^(?:${SUBTITLE_WORD_CHAR})+(?:['’\\-\\u200C\\u200D·](?:${SUBTITLE_WORD_CHAR})+)*$`,
   "u"
 );
 
@@ -55,12 +59,27 @@ export function sanitizeSubtitleTranslation(translation) {
   return text;
 }
 
-export function buildSubtitleExample(subtitleContext) {
+export function isIncompleteSubtitleTranslation(subtitleContext) {
+  return Boolean(
+    subtitleContext?.isTranslating ||
+      subtitleContext?._isDraftTranslation ||
+      subtitleContext?.translationComplete === false
+  );
+}
+
+export function buildSubtitleExample(
+  subtitleContext,
+  { omitIncompleteTranslation = false } = {}
+) {
   const eng = String(subtitleContext?.text || "")
     .replace(/\s+/g, " ")
     .trim();
   if (!eng) return null;
-  const chs = sanitizeSubtitleTranslation(subtitleContext?.translation);
+  const chs =
+    omitIncompleteTranslation &&
+    isIncompleteSubtitleTranslation(subtitleContext)
+      ? ""
+      : sanitizeSubtitleTranslation(subtitleContext?.translation);
   return { eng, chs };
 }
 
@@ -83,7 +102,11 @@ export function isValidSubtitlePhrase(str) {
   const normalized = normalizePhrase(str);
   if (!normalized || normalized.length > 100) return false;
   const tokens = normalized.split(" ");
-  if (tokens.length < 2 || tokens.length > 8) return false;
+  // 划选单个连字符复合词（如 well-known）也按短语查询处理
+  const isSingleHyphenatedWord = tokens.length === 1 && tokens[0].includes("-");
+  if (!isSingleHyphenatedWord && (tokens.length < 2 || tokens.length > 8)) {
+    return false;
+  }
   return tokens.every((token) => SUBTITLE_PHRASE_TOKEN_RE.test(token));
 }
 

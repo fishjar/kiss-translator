@@ -1690,3 +1690,61 @@ test("disables export buttons when subtitles or raw events are not ready and ena
 
   list.destroy();
 });
+
+test("preserves HTML-like characters safely in sidebar translations with hover lookup enabled", () => {
+  jest.useFakeTimers();
+  const video = createVideoElement();
+  const list = new YouTubeSubtitleList(video, (key) => key, {
+    enableHoverLookup: true,
+  });
+  try {
+    const samples = [
+      "使用 </div> 标签",
+      "写 <!-- 注释 --> 结束后还有文字",
+      "</标签>后文",
+      "<img src=x onerror=alert(1)>",
+    ];
+    list.initialize(
+      [{ start: 0, end: 1000, text: "hello world", translation: samples[0] }],
+      [],
+      100
+    );
+    renderVisibleSubtitleItems(list);
+    jest.advanceTimersByTime(32);
+
+    const translationEl = document.querySelector(".kiss-youtube-translation");
+    for (const sample of samples) {
+      list.updateSingleSubtitle({ start: 0, translation: sample });
+      expect(translationEl.textContent).toBe(sample);
+      expect(translationEl.querySelectorAll(":not(span)")).toHaveLength(0);
+    }
+  } finally {
+    list.destroy();
+    jest.useRealTimers();
+  }
+});
+
+test("escapes double quotes in video title when exporting vocabulary CSV", () => {
+  const video = createVideoElement();
+  const titleEl = document.createElement("yt-formatted-string");
+  titleEl.textContent = 'My "Cool" Video';
+  const h1 = document.createElement("h1");
+  h1.appendChild(titleEl);
+  document.body.appendChild(h1);
+
+  const list = new YouTubeSubtitleList(video, (key) => key);
+  const downloadSpy = jest
+    .spyOn(list, "_downloadFile")
+    .mockImplementation(() => {});
+  try {
+    list.vocabulary = [{ word: "give up", definition: "放弃" }];
+    list.exportVocabularyAsCsv();
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    const csv = downloadSpy.mock.calls[0][0];
+    const firstLine = csv.replace(/^\uFEFF/, "").split("\n")[0];
+    expect(firstLine).toBe('"My ""Cool"" Video",,,,,,,');
+  } finally {
+    downloadSpy.mockRestore();
+    list.destroy();
+  }
+});

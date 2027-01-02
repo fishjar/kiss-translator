@@ -2818,6 +2818,16 @@ export const I18N = {
     vi: "Chưa có từ nào. Di chuột vào từ hoặc chọn cụm từ trong phụ đề để thêm.",
     ru: `Слов пока нет. Наведите на слово или выделите фразу в субтитрах, чтобы добавить.`,
   },
+  subtitle_phrase_invalid_hint: {
+    zh: `请选择 2~8 个不含标点或数字的词语，或单个连字符词`,
+    en: `Select a phrase of 2–8 words without punctuation or digits, or a hyphenated word.`,
+    zh_TW: `請選擇 2~8 個不含標點或數字的詞語，或單個連字號詞`,
+    ja: `句読点や数字を含まない 2〜8 語のフレーズ、またはハイフン付きの語を選択してください。`,
+    ko: `문장부호나 숫자가 없는 2~8개 단어 구문 또는 하이픈으로 연결된 단어를 선택하세요.`,
+    tr: `Noktalama işareti veya rakam içermeyen 2-8 kelimelik bir ifade ya da tireli bir kelime seçin.`,
+    vi: "Hãy chọn cụm 2–8 từ không chứa dấu câu hay chữ số, hoặc một từ có dấu gạch nối.",
+    ru: `Выберите фразу из 2–8 слов без знаков препинания и цифр или слово с дефисом.`,
+  },
   touch_setting: {
     zh: `触屏设置`,
     en: `Touch Setting`,

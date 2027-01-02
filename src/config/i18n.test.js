@@ -9,6 +9,7 @@ import { SUBTITLE_PLAYGROUND_I18N } from "./locales/subtitlePlayground";
 import { TERMINOLOGY_PLAYGROUND_I18N } from "./locales/terminologyPlayground";
 import { CUSTOM_API_HELP_I18N } from "./locales/customApiHelp";
 import { I18N, UI_LANGS, newI18n } from "./i18n";
+import { AR_I18N } from "./i18n.ar";
 import { RU_I18N } from "./i18n.ru";
 import { TEXTAREA_GRIP_STYLE_KEYS } from "./textareaGripStyles";
 
@@ -221,4 +222,27 @@ test("ships native Russian and Arabic translations for sync status labels", () =
   );
   expect(fallbackRu).toEqual([]);
   expect(fallbackAr).toEqual([]);
+});
+
+test("ships native Arabic, Russian, and full locale parity for subtitle vocabulary labels", () => {
+  const keys = [
+    "favorite_word_examples",
+    "subtitle_example",
+    "vocabulary_empty_tip",
+    "subtitle_phrase_invalid_hint",
+  ];
+  const locales = UI_LANGS.map(([locale]) => locale);
+  const missing = [];
+  for (const key of keys) {
+    for (const locale of locales) {
+      if (!I18N[key]?.[locale]?.trim()) {
+        missing.push(`${key}:${locale}`);
+      }
+    }
+    expect(AR_I18N[key]?.trim()).toBeTruthy();
+    expect(AR_I18N[key]).not.toBe(I18N[key]?.en);
+    expect(I18N[key]?.ru?.trim()).toBeTruthy();
+    expect(I18N[key]?.ru).not.toBe(I18N[key]?.en);
+  }
+  expect(missing).toEqual([]);
 });
