@@ -3,7 +3,6 @@ import { blockTask } from "./tasks";
 import { asrFailure } from "./status";
 import { ASR_SAMPLE_RATE, ASR_MAX_WAV_BYTES } from "./audioChunks";
 import { AsrPcmPipeline } from "./pcmPipeline";
-import { IncrementalAacDecoder } from "./aacDecoder";
 import { AudioDownloadManager } from "./downloadManager";
 import { asrCacheSignatures } from "./signatures";
 import { normalizeCachedChunk } from "./cacheStore";
@@ -11,7 +10,6 @@ import { readAsrCache } from "./cacheRecovery";
 import { AsrPauseGate } from "./pause";
 import { missingIntervals, coverageProgress } from "./coverage";
 import { transcribeAudioChunk } from "./transcribeChunk";
-import { remuxAac, cropAacSentence } from "./audioExport";
 import {
   isLocalAsrService,
   asrChunkDurationSeconds,
@@ -104,8 +102,11 @@ export class AsrVideoSession {
     getAsrContext,
     recognize = transcribeAudioChunk,
     createDownload = (options) => new AudioDownloadManager(options),
-    createDecoder = (callback, signal) =>
-      new IncrementalAacDecoder(callback, signal),
+    // Subtitle playback and cache hits do not need the MP4 decoder.
+    createDecoder = (callback, signal) => {
+      const { IncrementalAacDecoder } = require("./aacDecoder");
+      return new IncrementalAacDecoder(callback, signal);
+    },
     createPipeline = (...args) => new AsrPcmPipeline(...args),
   }) {
     Object.assign(this, {
@@ -1468,6 +1469,7 @@ export class AsrVideoSession {
                 const startMs = chunk.startSample / 16,
                   endMs = chunk.endSample / 16;
                 try {
+                  const { cropAacSentence } = require("./audioExport");
                   const result = await cropAacSentence(
                     download.segmentsFor(startMs, endMs, { signal }),
                     startMs,
@@ -1876,6 +1878,7 @@ export class AsrVideoSession {
       try {
         await lease.ready;
         this.check();
+        const { cropAacSentence } = require("./audioExport");
         const result = await cropAacSentence(
           download.segmentsFor(cue.start, cue.end, { signal }),
           cue.start,
@@ -1917,6 +1920,7 @@ export class AsrVideoSession {
         this.check();
         if (controller.signal.aborted)
           throw new DOMException("Cancelled", "AbortError");
+        const { remuxAac } = require("./audioExport");
         const result = await remuxAac(
           download.segmentsFor(0, Infinity, { signal: controller.signal }),
           {
