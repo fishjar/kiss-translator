@@ -2,7 +2,6 @@ import { persistSubtitlePosition, runSubtitle } from "./subtitle.js";
 import { saveEdit } from "../libs/storage.js";
 import { logger } from "../libs/log.js";
 import { STOKEY_SETTING } from "../config/storage.js";
-import { YouTubeInitializer } from "./YouTubeCaptionProvider.js";
 
 jest.mock("../libs/storage.js", () => ({
   saveEdit: jest.fn(),
@@ -27,9 +26,12 @@ jest.mock("../injectors/index.js", () => ({
   INJECTOR: { subtitle: "subtitle" },
 }));
 
-jest.mock("./YouTubeCaptionProvider.js", () => ({
-  YouTubeInitializer: jest.fn(),
-}));
+const mockStartYouTube = jest.fn();
+const mockLoadPlayer = jest.fn();
+jest.mock("./YouTubeCaptionProvider.js", () => {
+  mockLoadPlayer();
+  return { YouTubeInitializer: mockStartYouTube };
+});
 
 describe("persistSubtitlePosition", () => {
   let setting;
@@ -109,6 +111,15 @@ describe("runSubtitle", () => {
     jest.clearAllMocks();
   });
 
+  test.each([
+    ["https://example.org/", true],
+    ["https://www.youtube.com/watch?v=video-1", false],
+  ])("skips the player on %s with enabled=%s", async (href, enabled) => {
+    await runSubtitle({ href, setting: { subtitleSetting: { enabled } } });
+    expect(mockLoadPlayer).not.toHaveBeenCalled();
+    expect(mockStartYouTube).not.toHaveBeenCalled();
+  });
+
   test.each(["disabled-api", "missing-api"])(
     "does not fall back when the selected service %s is unavailable",
     (selectedSlug) => {
@@ -135,7 +146,7 @@ describe("runSubtitle", () => {
         },
       });
 
-      expect(YouTubeInitializer).not.toHaveBeenCalled();
+      expect(mockStartYouTube).not.toHaveBeenCalled();
       expect(logger.error).toHaveBeenCalledWith(
         "start subtitle provider failed",
         expect.any(Error)
@@ -143,23 +154,26 @@ describe("runSubtitle", () => {
     }
   );
 
-  test("starts only the selected available service with the aligned runtime slug", () => {
-    const selected = { apiSlug: "selected", apiType: "Microsoft" };
-    const other = { apiSlug: "other", apiType: "Google" };
-    runSubtitle({
-      href: "https://www.youtube.com/watch?v=video-1",
-      setting: {
-        subtitleSetting: { enabled: true, apiSlug: selected.apiSlug },
-        transApis: [other, selected],
-      },
-    });
-    expect(YouTubeInitializer).toHaveBeenCalledTimes(1);
-    expect(YouTubeInitializer).toHaveBeenCalledWith(
-      expect.objectContaining({
-        apiSlug: selected.apiSlug,
-        apiSetting: selected,
-        transApis: [other, selected],
-      })
-    );
-  });
+  test.each(["www", "m"])(
+    "starts the selected service on %s.youtube.com",
+    (host) => {
+      const selected = { apiSlug: "selected", apiType: "Microsoft" };
+      const other = { apiSlug: "other", apiType: "Google" };
+      runSubtitle({
+        href: `https://${host}.youtube.com/watch?v=video-1`,
+        setting: {
+          subtitleSetting: { enabled: true, apiSlug: selected.apiSlug },
+          transApis: [other, selected],
+        },
+      });
+      expect(mockStartYouTube).toHaveBeenCalledTimes(1);
+      expect(mockStartYouTube).toHaveBeenCalledWith(
+        expect.objectContaining({
+          apiSlug: selected.apiSlug,
+          apiSetting: selected,
+          transApis: [other, selected],
+        })
+      );
+    }
+  );
 });
